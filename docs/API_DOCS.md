@@ -260,6 +260,66 @@ GET/PUT成功时 `data` 为如下数组（示例编号以实际返回值为准�
 内部接口 `GET /internal/windows/ids?restaurantIds=1,2` 同时服务于账号范围候选与经营报表的
 餐厅范围展开，只返回档口主键，必须携带 `X-Internal-Token`。
 
+## 管理端系统日志与审计上报（2026-11-30）
+
+审计流水存放于独立库 `audit_db.management_audit_log`，由统计服务统一写入与查询；
+各业务服务只负责产生事件，不直连该库。
+
+| 方法与路径 | 权限及行为 |
+| --- | --- |
+| `GET /statistics/admin/audit-logs?from&to&actorUserId&action&targetType&targetId&outcome&keyword&page&size` | 仅 `SYSTEM_ADMIN`；按发生时间倒序分页，`size` 默认 20、上限 200 |
+| `POST /internal/audit/events` | 仅供内网调用，必须携带 `X-Internal-Token`；无网关注册，外部不可达 |
+
+写入链路：
+
+1. 业务服务在管理动作处调用 `ManagementAuditLogger.record(...)`，服务端解析
+   `SecurityContextHolder` 得到操作者与角色快照，绝不采信请求体里的操作者标识。
+2. 同一次调用写两路：`AUDIT` 日志通道（logback 分流到 `logs/audit/<服务名>-audit.log`），
+   以及交给 `AuditPublisher` 异步入库。
+3. `AuditPublisher` 用有界队列把 HTTP 调用从业务线程剥离；失败重试三次后落
+   `logs/audit/pending.log`，由后台线程按分钟回放。
+
+约定：
+
+- `from`、`to` 使用 ISO 日期时间，`from` 含、`to` 不含；均可省略。
+- `outcome` 只接受 `SUCCESS` / `FAILURE`，其他值返回空结果而非报错。
+- `keyword` 在 `action`、`service_name`、`target_type`、`target_id`、`actor_role` 上做模糊匹配，
+  输入里的 `%` 与 `_` 会被转义，不会被当成通配符。
+- 幂等键是 `event_id`，重复投递命中唯一索引后静默跳过，不会覆盖既有行的任何字段。
+- 接口与数据库账号都没有修改、删除能力；`audit_writer` 只授 `INSERT` / `SELECT`。
+- 审计查询不对总经理开放。若需要「本档口被谁改过」这类窄口径视图，应另建业务变更记录，
+  不要放宽本接口。
+
+响应示例：
+
+```json
+{
+  "records": [
+    {
+      "auditId": 128,
+      "eventId": "user-service:5f3a1c7e-...",
+      "requestId": "b2d9f0c4a1e84b7c",
+      "occurredAt": "2026-11-30T17:12:41.882",
+      "serviceName": "user-service",
+      "actorUserId": 3,
+      "actorRole": "SYSTEM_ADMIN",
+      "action": "USER_ROLE_CHANGE",
+      "targetType": "USER",
+      "targetId": "12",
+      "outcome": "SUCCESS",
+      "errorCode": null,
+      "beforeState": "{\"roleCode\":\"CUSTOMER\"}",
+      "afterState": "{\"roleCode\":\"RESTAURANT_MANAGER\"}",
+      "clientIp": "10.20.3.51",
+      "userAgent": "Mozilla/5.0 ..."
+    }
+  ],
+  "total": 431,
+  "page": 1,
+  "size": 20
+}
+```
+
 ## 餐厅门面图片绑定（2026-11-28）
 
 新增前已核对：档口与菜品均有图片绑定入口，餐厅只有随 `PUT /products/admin/restaurants/{id}`
