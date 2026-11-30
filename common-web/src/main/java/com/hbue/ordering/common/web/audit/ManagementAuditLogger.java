@@ -1,18 +1,29 @@
 package com.hbue.ordering.common.web.audit;
 
+import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+
+import java.time.Instant;
+import java.util.UUID;
 
 /**
- * 管理操作审计日志记录器。
+ * 管理操作审计记录器。
  *
- * <p>Phase 1 的审计先落结构化日志（后续阶段再落审计表），固定字段：
- * {@code actorUserId}、{@code roleCode}、{@code action}、{@code targetType}、
- * {@code targetId}、{@code before}、{@code after}、{@code result}。</p>
+ * <p>一次调用产生两路痕迹，互为备份：</p>
+ * <ol>
+ *   <li>结构化日志写入 {@code AUDIT} 通道，由 logback 分流到 {@code logs/audit/audit.log}；</li>
+ *   <li>同一条事件交给 {@link AuditPublisher} 异步入库，供管理端「系统日志」页查询。</li>
+ * </ol>
  *
  * <p>日志只允许追加：本类不提供任何修改或删除历史记录的入口。</p>
  *
@@ -34,6 +45,40 @@ public class ManagementAuditLogger {
     private static final String ROLE_PREFIX = "ROLE_";
 
     /**
+     * 网关与上游透传的请求串联标识键。
+     */
+    private static final String REQUEST_ID_KEY = "requestId";
+
+    /**
+     * 代理链中记录真实来源 IP 的请求头。
+     */
+    private static final String FORWARDED_FOR_HEADER = "X-Forwarded-For";
+
+    /**
+     * 审计事件上报器。
+     */
+    private final AuditPublisher publisher;
+
+    /**
+     * 当前服务名，用于在审计行里区分动作来源。
+     */
+    private final String serviceName;
+
+    /**
+     * 创建审计记录器。
+     *
+     * @param publisher   审计事件上报器
+     * @param serviceName 当前服务名
+     */
+    public ManagementAuditLogger(
+            AuditPublisher publisher,
+            @Value("${spring.application.name:unknown}") String serviceName
+    ) {
+        this.publisher = publisher;
+        this.serviceName = serviceName;
+    }
+
+    /**
      * 记录一次管理操作。
      *
      * @param actorUserId 操作者用户 ID
@@ -53,33 +98,85 @@ public class ManagementAuditLogger {
             Object after,
             boolean success
     ) {
+        record(actorUserId, action, targetType, targetId, before, after, success, null);
+    }
+
+    /**
+     * 记录一次管理操作，并补充失败时的业务错误码。
+     *
+     * <p>失败也要记：越权尝试、参数校验不过、状态机拒绝推进，这些恰恰是排查内部风险时
+     * 最需要的那部分痕迹。</p>
+     *
+     * @param actorUserId 操作者用户 ID
+     * @param action      操作动作
+     * @param targetType  目标类型
+     * @param targetId    目标 ID
+     * @param before      变更前状态
+     * @param after       变更后状态
+     * @param success     操作是否成功
+     * @param errorCode   失败时的业务错误码
+     */
+    public void record(
+            Long actorUserId,
+            String action,
+            String targetType,
+            Object targetId,
+            Object before,
+            Object after,
+            boolean success,
+            String errorCode
+    ) {
+        String roleCode = currentRoleCode();
+        String requestId = MDC.get(REQUEST_ID_KEY);
+
         AUDIT_LOG.info(
                 "audit actorUserId={} roleCode={} action={} targetType={} "
-                        + "targetId={} before={} after={} result={}",
+                        + "targetId={} before={} after={} result={} errorCode={} requestId={}",
                 actorUserId,
-                currentRoleCode(),
+                roleCode,
                 action,
                 targetType,
                 targetId,
                 before,
                 after,
-                success ? "SUCCESS" : "FAILURE"
+                success ? AuditEvent.SUCCESS : AuditEvent.FAILURE,
+                errorCode,
+                requestId
         );
+
+        publisher.publish(new AuditEvent(
+                serviceName + ":" + UUID.randomUUID(),
+                requestId,
+                Instant.now(),
+                serviceName,
+                actorUserId,
+                roleCode,
+                action,
+                targetType,
+                targetId == null ? null : String.valueOf(targetId),
+                success ? AuditEvent.SUCCESS : AuditEvent.FAILURE,
+                errorCode,
+                before,
+                after,
+                currentClientIp(),
+                currentUserAgent()
+        ));
     }
 
     /**
      * 从当前认证信息的权限集合中取出首个带 {@code ROLE_} 前缀的角色编码。
      *
-     * <p>不根据请求参数推断操作者角色；当前认证上下文缺失或没有角色权限时返回 unknown。</p>
+     * <p>不根据请求参数推断操作者角色；当前认证上下文缺失或没有角色权限时返回
+     * {@code ANONYMOUS}，与该字段「未解析为匿名」的语义一致。</p>
      *
-     * @return 角色编码；无法确定时返回 unknown
+     * @return 角色编码；无法确定时返回 ANONYMOUS
      */
     private String currentRoleCode() {
         Authentication authentication = SecurityContextHolder
                 .getContext()
                 .getAuthentication();
         if (authentication == null || authentication.getAuthorities() == null) {
-            return "unknown";
+            return AuditEvent.ANONYMOUS;
         }
         for (GrantedAuthority authority : authentication.getAuthorities()) {
             String name = authority.getAuthority();
@@ -87,6 +184,63 @@ public class ManagementAuditLogger {
                 return name.substring(ROLE_PREFIX.length());
             }
         }
-        return "unknown";
+        return AuditEvent.ANONYMOUS;
+    }
+
+    /**
+     * 取请求来源 IP。
+     *
+     * <p>经过网关或反向代理时 {@code remoteAddr} 是代理地址，因此优先取
+     * {@code X-Forwarded-For} 的第一段。取不到时返回 null，不猜测。</p>
+     *
+     * @return 来源 IP；非 Web 线程或无法获取时为 null
+     */
+    private String currentClientIp() {
+        HttpServletRequest request = currentRequest();
+        if (request == null) {
+            return null;
+        }
+        String forwarded = request.getHeader(FORWARDED_FOR_HEADER);
+        if (forwarded != null && !forwarded.isBlank()) {
+            int comma = forwarded.indexOf(',');
+            String first = comma > 0 ? forwarded.substring(0, comma) : forwarded;
+            String trimmed = first.trim();
+            if (!trimmed.isEmpty()) {
+                return trimmed;
+            }
+        }
+        return request.getRemoteAddr();
+    }
+
+    /**
+     * 取客户端标识并按字段长度截断。
+     *
+     * @return User-Agent；非 Web 线程或为空时为 null
+     */
+    private String currentUserAgent() {
+        HttpServletRequest request = currentRequest();
+        if (request == null) {
+            return null;
+        }
+        String agent = request.getHeader("User-Agent");
+        if (agent == null || agent.isBlank()) {
+            return null;
+        }
+        return agent.length() <= AuditEvent.USER_AGENT_MAX_LENGTH
+                ? agent
+                : agent.substring(0, AuditEvent.USER_AGENT_MAX_LENGTH);
+    }
+
+    /**
+     * 取当前线程绑定的请求。
+     *
+     * @return 当前 HTTP 请求；定时任务或异步线程中为 null
+     */
+    private HttpServletRequest currentRequest() {
+        RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
+        if (attributes instanceof ServletRequestAttributes servletAttributes) {
+            return servletAttributes.getRequest();
+        }
+        return null;
     }
 }
