@@ -60,6 +60,19 @@ public class UserDirectoryServiceImpl implements UserDirectoryService {
     private static final Integer STATUS_DISABLED = 0;
 
     /**
+     * 可以持有数据范围的业务角色。
+     *
+     * <p>数据范围只对需要经营餐厅或档口的角色有意义：顾客没有业务数据，
+     * 系统管理员按职责分离不接触业务范围。候选检索与写入校验共用同一集合，
+     * 避免前端过滤与后端授权规则分叉。</p>
+     */
+    private static final List<String> SCOPE_TARGET_ROLE_CODES = List.of(
+            RoleCode.STALL_MANAGER.getCode(),
+            RoleCode.RESTAURANT_MANAGER.getCode(),
+            RoleCode.GENERAL_MANAGER.getCode()
+    );
+
+    /**
      * 账号数据访问接口。
      */
     private final UserMapper userMapper;
@@ -142,7 +155,8 @@ public class UserDirectoryServiceImpl implements UserDirectoryService {
      *
      * <p>持有全平台范围的总经理检索全平台账号；餐厅经理只检索已持有本餐厅或
      * 其下属档口范围的账号。餐厅范围会先经 product-service 展开为档口集合，
-     * 这样仅持有档口范围的档口负责人也能被经理检索到。</p>
+     * 这样仅持有档口范围的档口负责人也能被经理检索到。两条路径都只返回
+     * 档口负责人、餐厅经理、总经理，顾客与系统管理员不会成为范围授予目标。</p>
      *
      * @param operatorId 操作者用户 ID
      * @param keyword    关键词，可为空
@@ -166,13 +180,12 @@ public class UserDirectoryServiceImpl implements UserDirectoryService {
         UserScopeSnapshot operatorScopes =
                 userDataScopeService.loadSnapshot(operatorId);
 
-        // 全平台范围：可检索全平台账号，不附加范围过滤。
+        // 全平台范围：可检索全平台账号，但仍只保留可持有数据范围的业务角色。
         if (operatorScopes.isPlatformScope()) {
-            List<UserDO> rows = userMapper.selectAdminDirectoryPage(
+            List<UserDO> rows = userMapper.selectScopeCandidatePage(
+                    SCOPE_TARGET_ROLE_CODES,
                     pattern,
                     trimmedKeyword,
-                    null,
-                    null,
                     beforeId,
                     limit + 1
             );
@@ -197,6 +210,7 @@ public class UserDirectoryServiceImpl implements UserDirectoryService {
         }
 
         List<UserDO> rows = userMapper.selectScopedUserCandidates(
+                SCOPE_TARGET_ROLE_CODES,
                 new ArrayList<>(restaurantIds),
                 new ArrayList<>(windowIds),
                 pattern,

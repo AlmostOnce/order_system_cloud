@@ -49,6 +49,15 @@ class UserDirectoryServiceImplTest {
 
     private static final String INTERNAL_TOKEN = "test-internal-token";
 
+    /**
+     * 与业务实现一致的可持有数据范围角色集合。
+     */
+    private static final List<String> SCOPE_TARGET_ROLES = List.of(
+            "STALL_MANAGER",
+            "RESTAURANT_MANAGER",
+            "GENERAL_MANAGER"
+    );
+
     @Mock
     private UserMapper userMapper;
 
@@ -170,15 +179,15 @@ class UserDirectoryServiceImplTest {
     }
 
     /**
-     * 总经理持有全平台范围时可检索全平台账号，不应调用商品服务展开档口。
+     * 总经理持有全平台范围时可检索全平台账号，但仍只返回可持有范围的业务角色。
      */
     @Test
     void shouldSearchAllUsersForPlatformScope() {
         when(userDataScopeService.loadSnapshot(OPERATOR_ID))
                 .thenReturn(new UserScopeSnapshot(
                         OPERATOR_ID, true, Set.of(), Set.of()));
-        when(userMapper.selectAdminDirectoryPage(
-                isNull(), isNull(), isNull(), isNull(), isNull(), eq(21)
+        when(userMapper.selectScopeCandidatePage(
+                eq(SCOPE_TARGET_ROLES), isNull(), isNull(), isNull(), eq(21)
         )).thenReturn(List.of());
 
         AdminUserPageVO page = service.listScopeCandidates(
@@ -188,7 +197,7 @@ class UserDirectoryServiceImplTest {
         verify(windowInternalClient, never())
                 .getWindowIdsByRestaurants(anyList(), anyString());
         verify(userMapper, never()).selectScopedUserCandidates(
-                anyList(), anyList(), any(), any(), any(), anyInt());
+                anyList(), anyList(), anyList(), any(), any(), any(), anyInt());
     }
 
     /**
@@ -203,6 +212,7 @@ class UserDirectoryServiceImplTest {
                 List.of(1L), INTERNAL_TOKEN
         )).thenReturn(ApiResponse.success(List.of(7L)));
         when(userMapper.selectScopedUserCandidates(
+                eq(SCOPE_TARGET_ROLES),
                 eq(List.of(1L)),
                 eq(List.of(9L, 7L)),
                 isNull(),
@@ -216,6 +226,7 @@ class UserDirectoryServiceImplTest {
 
         assertFalse(page.hasMore());
         verify(userMapper).selectScopedUserCandidates(
+                eq(SCOPE_TARGET_ROLES),
                 eq(List.of(1L)),
                 eq(List.of(9L, 7L)),
                 isNull(),
@@ -240,7 +251,7 @@ class UserDirectoryServiceImplTest {
         assertEquals(0, page.items().size());
         assertFalse(page.hasMore());
         verify(userMapper, never()).selectScopedUserCandidates(
-                anyList(), anyList(), any(), any(), any(), anyInt());
+                anyList(), anyList(), anyList(), any(), any(), any(), anyInt());
     }
 
     /**
@@ -264,7 +275,7 @@ class UserDirectoryServiceImplTest {
         assertEquals(CommonErrorCode.SERVICE_UNAVAILABLE.code(),
                 exception.getErrorCode().code());
         verify(userMapper, never()).selectScopedUserCandidates(
-                anyList(), anyList(), any(), any(), any(), anyInt());
+                anyList(), anyList(), anyList(), any(), any(), any(), anyInt());
     }
 
     /**

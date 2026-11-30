@@ -663,6 +663,51 @@ public interface UserMapper extends BaseMapper<UserDO> {
     );
 
     /**
+     * 持有全平台范围的总经理检索可授予数据范围的候选账号。
+     *
+     * <p>与账号目录的区别是只返回可持有数据范围的业务角色：档口负责人、餐厅经理、
+     * 总经理。顾客没有业务数据，系统管理员按职责分离不参与业务范围，二者即使存在
+     * 历史范围记录也不应继续出现在授予候选列表中。</p>
+     *
+     * <p>排序与游标语义与 {@link #selectAdminDirectoryPage} 一致，保证翻页稳定。</p>
+     *
+     * @param roleCodes 允许成为范围目标的角色编码集合，由 Service 以常量传入
+     * @param pattern   已转义并加前后通配符的关键词匹配串；null 表示不按关键词筛选
+     * @param keyword   去空格后的原始关键词，用于用户号精确匹配
+     * @param beforeId  上一页末条主键；null 表示第一页
+     * @param limit     Service 已限制的取数上限，包含用于判断 hasMore 的额外一条
+     * @return 按主键倒序排列的候选账号记录，最多 limit 条
+     */
+    @Select("""
+            <script>
+            SELECT
+                user_id, user_uuid, user_no, username, role_code, email,
+                email_verified_at, status, created_at
+            FROM users
+            WHERE deleted_at IS NULL
+              AND role_code IN
+              <foreach collection="roleCodes" item="roleCode" open="(" separator="," close=")">#{roleCode}</foreach>
+            <if test="pattern != null">
+                AND (
+                    username LIKE #{pattern} ESCAPE '!'
+                    OR email LIKE #{pattern} ESCAPE '!'
+                    OR user_no = #{keyword}
+                )
+            </if>
+            <if test="beforeId != null">AND user_id &lt; #{beforeId}</if>
+            ORDER BY user_id DESC
+            LIMIT #{limit}
+            </script>
+            """)
+    java.util.List<UserDO> selectScopeCandidatePage(
+            @Param("roleCodes") java.util.List<String> roleCodes,
+            @Param("pattern") String pattern,
+            @Param("keyword") String keyword,
+            @Param("beforeId") Long beforeId,
+            @Param("limit") int limit
+    );
+
+    /**
      * 餐厅经理的候选账号游标分页查询。
      *
      * <p>只返回“已持有本餐厅或其下属档口范围”的账号：通过 {@code EXISTS} 子查询
@@ -670,8 +715,12 @@ public interface UserMapper extends BaseMapper<UserDO> {
      * 传入。调用方必须保证餐厅集合与档口集合至少一个非空；两者都为空时不应执行本查询，
      * 否则会退化为全表扫描并产生空授权集合。</p>
      *
+     * <p>结果同样限制在可持有数据范围的业务角色内，避免历史遗留的顾客或系统管理员
+     * 范围记录把无关账号带回候选列表。</p>
+     *
      * <p>排序与游标语义与 {@link #selectAdminDirectoryPage} 一致，保证翻页稳定。</p>
      *
+     * @param roleCodes     允许成为范围目标的角色编码集合，由 Service 以常量传入
      * @param restaurantIds 操作者持有的餐厅范围；空集合表示没有餐厅范围
      * @param windowIds     操作者持有的档口范围；空集合表示没有档口范围
      * @param pattern       已转义并加前后通配符的关键词匹配串；null 表示不按关键词筛选
@@ -687,6 +736,8 @@ public interface UserMapper extends BaseMapper<UserDO> {
                 u.email_verified_at, u.status, u.created_at
             FROM users u
             WHERE u.deleted_at IS NULL
+              AND u.role_code IN
+              <foreach collection="roleCodes" item="roleCode" open="(" separator="," close=")">#{roleCode}</foreach>
               AND EXISTS (
                   SELECT 1 FROM user_data_scopes s
                   WHERE s.user_id = u.user_id
@@ -716,6 +767,7 @@ public interface UserMapper extends BaseMapper<UserDO> {
             </script>
             """)
     java.util.List<UserDO> selectScopedUserCandidates(
+            @Param("roleCodes") java.util.List<String> roleCodes,
             @Param("restaurantIds") java.util.List<Long> restaurantIds,
             @Param("windowIds") java.util.List<Long> windowIds,
             @Param("pattern") String pattern,

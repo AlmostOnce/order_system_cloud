@@ -94,6 +94,27 @@ class UserScopeAdministrationServiceImplTest {
     }
 
     /**
+     * 顾客不是业务管理角色，不允许写入数据范围。
+     */
+    @Test
+    void shouldRejectScopeGrantToCustomer() {
+        stubTargetUser("CUSTOMER");
+
+        BusinessException exception = assertThrows(
+                BusinessException.class,
+                () -> service.replaceScopes(
+                        OPERATOR_ID,
+                        TARGET_USER_ID,
+                        request("RESTAURANT", 1L)
+                )
+        );
+
+        assertEquals(CommonErrorCode.BAD_REQUEST.code(),
+                exception.getErrorCode().code());
+        verify(userDataScopeService, never()).replaceScopes(any(), anyList());
+    }
+
+    /**
      * 授予者不得越出自身范围授予。
      */
     @Test
@@ -363,14 +384,23 @@ class UserScopeAdministrationServiceImplTest {
     }
 
     /**
-     * 让目标用户存在。
+     * 让目标用户存在且默认可持有数据范围。
      */
     private void stubTargetUser() {
+        stubTargetUser("STALL_MANAGER");
+    }
+
+    /**
+     * 让目标用户以指定角色存在。
+     *
+     * @param roleCode 目标角色编码
+     */
+    private void stubTargetUser(String roleCode) {
         when(userService.getUserById(TARGET_USER_ID)).thenReturn(
                 UserBasicVO.builder()
                         .userId(TARGET_USER_ID)
                         .username("target-user")
-                        .roleCode("CUSTOMER")
+                        .roleCode(roleCode)
                         .build()
         );
     }

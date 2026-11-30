@@ -2,6 +2,7 @@ package com.hbue.ordering.user.service.impl;
 
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
+import com.hbue.ordering.common.core.role.RoleCode;
 import com.hbue.ordering.common.core.scope.DataScopeType;
 import com.hbue.ordering.common.core.scope.UserScopeSnapshot;
 import com.hbue.ordering.common.response.ApiResponse;
@@ -9,6 +10,7 @@ import com.hbue.ordering.common.web.audit.ManagementAuditLogger;
 import com.hbue.ordering.product.api.client.WindowInternalClient;
 import com.hbue.ordering.product.api.vo.RestaurantInfoVO;
 import com.hbue.ordering.product.api.vo.WindowInfoVO;
+import com.hbue.ordering.user.api.vo.UserBasicVO;
 import com.hbue.ordering.user.dto.request.UserScopeSaveRequest;
 import com.hbue.ordering.user.model.UserDataScopeDO;
 import com.hbue.ordering.user.service.UserDataScopeService;
@@ -30,8 +32,9 @@ import java.util.Set;
  * <p>授予者的可授范围完全由其在 user-service 的范围快照决定，实现
  * "只能授予自己已具备的范围"：全平台范围可授予任意范围，餐厅范围可授予
  * 本餐厅及其下属档口。越界、对本人操作返回 403；引用对象不存在返回 400；
- * 目标用户不存在返回 404；product-service 不可用返回 503。范围写入后记录变更前后
- * 快照用于审计；本服务不改变目标用户的角色，也不把客户端提供的范围当作授权依据。</p>
+ * 目标用户不存在返回 404；目标角色为顾客或系统管理员时返回 400；product-service
+ * 不可用返回 503。范围写入后记录变更前后快照用于审计；本服务不改变目标用户的角色，
+ * 也不把客户端提供的范围当作授权依据。</p>
  *
  * @author order-system
  * @date 2026-10-13
@@ -64,6 +67,19 @@ public class UserScopeAdministrationServiceImpl
      * 全平台范围的引用值，按约定固定为 0。
      */
     private static final long PLATFORM_SCOPE_REF = 0L;
+
+    /**
+     * 允许持有数据范围的业务角色。
+     *
+     * <p>顾客没有可管理的业务数据；系统管理员按职责分离只管理账号，不接触业务范围。
+     * 候选检索会提前隐藏这两类账号，写入接口也必须做同样校验，防止绕过页面直接调用
+     * 接口制造无意义或越权的范围记录。</p>
+     */
+    private static final Set<String> SCOPE_TARGET_ROLE_CODES = Set.of(
+            RoleCode.STALL_MANAGER.getCode(),
+            RoleCode.RESTAURANT_MANAGER.getCode(),
+            RoleCode.GENERAL_MANAGER.getCode()
+    );
 
     /**
      * 用户数据范围业务服务。
@@ -148,9 +164,9 @@ public class UserScopeAdministrationServiceImpl
     ) {
         requireOperator(operatorId);
         rejectSelfOperation(operatorId, targetUserId);
-        requireTargetUser(targetUserId);
+        requireScopeEligibleTarget(requireTargetUser(targetUserId));
 
-        // 空请求按清空范围处理；操作者和目标用户先完成身份及资源校验。
+        // 空请求按清空范围处理；此时目标用户已确认存在且属于可持有范围的业务角色。
         List<UserScopeSaveRequest.ScopeItem> items =
                 request == null || request.getScopes() == null
                         ? List.of()
@@ -454,11 +470,14 @@ public class UserScopeAdministrationServiceImpl
     }
 
     /**
-     * 校验目标用户存在。
+     * 校验目标用户存在并返回其基础信息。
+     *
+     * <p>返回角色编码供写入前的目标角色校验使用，避免一次请求重复查询用户表。</p>
      *
      * @param targetUserId 目标用户 ID
+     * @return 目标用户基础信息
      */
-    private void requireTargetUser(Long targetUserId) {
+    private UserBasicVO requireTargetUser(Long targetUserId) {
         if (targetUserId == null) {
             throw new BusinessException(
                     CommonErrorCode.BAD_REQUEST,
@@ -466,7 +485,25 @@ public class UserScopeAdministrationServiceImpl
             );
         }
         // 目标用户不存在时抛出 404。
-        userService.getUserById(targetUserId);
+        return userService.getUserById(targetUserId);
+    }
+
+    /**
+     * 校验目标用户角色可以持有数据范围。
+     *
+     * <p>顾客没有可管理的业务数据，系统管理员按职责分离不接触业务范围。即使绕过管理端
+     * 直接调用接口，也不能给这两类账号写入范围；历史遗留范围仍可通过撤销接口清理。</p>
+     *
+     * @param targetUser 目标用户基础信息
+     */
+    private void requireScopeEligibleTarget(UserBasicVO targetUser) {
+        if (targetUser == null
+                || !SCOPE_TARGET_ROLE_CODES.contains(targetUser.getRoleCode())) {
+            throw new BusinessException(
+                    CommonErrorCode.BAD_REQUEST,
+                    "数据范围只能授予档口负责人、餐厅经理或总经理"
+            );
+        }
     }
 
     /**
