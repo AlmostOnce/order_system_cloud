@@ -1,6 +1,7 @@
 package com.hbue.ordering.statistics.config;
 
 import com.hbue.ordering.common.redis.RedisOperationsService;
+import com.hbue.ordering.common.web.security.JwtUserIdentity;
 import com.hbue.ordering.statistics.security.StatisticsSecurityErrorHandler;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -65,14 +66,19 @@ public class StatisticsSecurityConfig {
     }
 
     /**
-     * 验签后再检查 jti 黑名单；任何 Redis 访问故障按无效令牌处理。
+     * 验签后再检查 jti 黑名单，并把公开 UUID 解析为内部用户主键；任何身份或 Redis 故障按无效令牌处理。
+     *
+     * <p>访问令牌的 sub 只含公开 UUID，不能直接当作内部用户 ID。管理端报表需要按内部主键
+     * 查询数据范围，因此必须与订单服务一致，在验签和黑名单校验通过后调用
+     * {@link JwtUserIdentity#toInternalPrincipal} 生成服务端认证主体。</p>
      */
     @Bean
     JwtDecoder statisticsJwtDecoder(ResourceLoader resources,
                                     @Value("${security.jwt.public-key-location}") String keyLocation,
                                     @Value("${security.jwt.issuer}") String issuer,
                                     @Value("${security.jwt.blacklist-key-prefix:auth:access-token:blacklist:}") String blacklistPrefix,
-                                    RedisOperationsService redis) {
+                                    RedisOperationsService redis,
+                                    JwtUserIdentity userIdentity) {
         try (InputStream input = resources.getResource(keyLocation).getInputStream()) {
             RSAPublicKey key = Objects.requireNonNull(RsaKeyConverters.x509().convert(input), "RSA 公钥不能为空");
             NimbusJwtDecoder decoder = NimbusJwtDecoder.withPublicKey(key).build();
@@ -88,7 +94,8 @@ public class StatisticsSecurityConfig {
                 } catch (RuntimeException exception) {
                     throw new JwtException("无法校验访问令牌黑名单", exception);
                 }
-                return verified;
+                // 校验通过的公开身份再解析为内部用户主键；失败时抛 JwtException 拒绝请求。
+                return userIdentity.toInternalPrincipal(verified);
             };
         } catch (Exception exception) {
             throw new IllegalStateException("读取统计服务 JWT RSA 公钥失败", exception);

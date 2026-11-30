@@ -70,8 +70,7 @@ public class OrderWindowNameServiceImpl implements OrderWindowNameService {
      * @param windowIds 档口 ID 列表
      * @return 档口 ID 到名称的映射
      */
-    @Override
-    public Map<Long, String> loadNames(List<Long> windowIds) {
+    private Map<Long, String> loadNames(List<Long> windowIds) {
         Map<Long, String> names = new HashMap<>();
         if (windowIds == null || windowIds.isEmpty()) {
             return names;

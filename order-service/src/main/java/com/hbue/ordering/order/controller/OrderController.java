@@ -4,21 +4,17 @@ package com.hbue.ordering.order.controller;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.order.dto.request.OrderCreateRequest;
 import com.hbue.ordering.order.dto.request.OrderStatusUpdateRequest;
-import com.hbue.ordering.order.service.OrderSalesReportService;
 import com.hbue.ordering.order.service.OrderService;
-import com.hbue.ordering.order.vo.AdminSalesReportVO;
 import com.hbue.ordering.order.vo.OrderDetailVO;
 import com.hbue.ordering.order.vo.OrderPageVO;
 import com.hbue.ordering.order.vo.OrderStatusVO;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
-import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 
-import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -37,21 +33,17 @@ import java.util.List;
 public class OrderController {
 
     private final OrderService orderService;
-    private final OrderSalesReportService orderSalesReportService;
     private final com.hbue.ordering.order.service.OrderWindowNameService windowNames;
 
     /**
      * 创建订单 HTTP 接口控制器。
      *
-     * @param orderService            订单业务服务
-     * @param orderSalesReportService 经营报表业务服务
-     * @param windowNames             店铺名称补全服务
+     * @param orderService 订单业务服务
+     * @param windowNames  店铺名称补全服务
      */
     public OrderController(OrderService orderService,
-                           OrderSalesReportService orderSalesReportService,
                            com.hbue.ordering.order.service.OrderWindowNameService windowNames) {
         this.orderService = orderService;
-        this.orderSalesReportService = orderSalesReportService;
         this.windowNames = windowNames;
     }
 
@@ -228,32 +220,5 @@ public class OrderController {
         // 先分页再批量补名称：一页最多 50 个窗口，复用现有批量接口。
         return ApiResponse.success(new OrderPageVO(
                 windowNames.enrich(page.items()), page.nextCursor(), page.hasMore()));
-    }
-
-    /**
-     * 管理端经营报表。
-     *
-     * <p>档口负责人、餐厅经理与总经理可访问；指定档口时校验该档口在操作者范围内，
-     * 未指定时按操作者范围汇总。所有金额、订单数、份数与客单价均由服务端聚合后返回，
-     * 前端只做展示与时间筛选。</p>
-     *
-     * @param jwt      当前登录操作者 JWT
-     * @param windowId 可选档口 ID；为空表示按操作者范围汇总
-     * @param from     区间起点，ISO 日期时间
-     * @param to       区间终点（不含），ISO 日期时间
-     * @return 经营报表
-     */
-    @PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER')")
-    @GetMapping("/admin/sales-report")
-    public ApiResponse<AdminSalesReportVO> salesReport(
-            @AuthenticationPrincipal Jwt jwt,
-            @RequestParam(name = "windowId", required = false) Long windowId,
-            @RequestParam(name = "from")
-            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
-            @RequestParam(name = "to")
-            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to
-    ) {
-        Long operatorId = Long.valueOf(jwt.getSubject());
-        return ApiResponse.success(orderSalesReportService.summarize(operatorId, windowId, from, to));
     }
 }

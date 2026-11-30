@@ -69,7 +69,7 @@
 | 10 | `file-service`         | 9102     | `file_db` + 文件存储           | B，已有实现                               | 上传校验、存储抽象、fileKey 引用；头像/窗口/菜品/评价图片复用                                                                                                              |
 | 11 | `notification-service` | 9107     | `notification_db` + Redis      | C，第一阶段及学生端接入已实现             | MQ 幂等落库、游标分页、已读/未读、一次性票据 WebSocket、断线补查；聊天未实现                                                                                               |
 | 12 | `search-service`       | 9106     | Elasticsearch + Redis 同步锁   | C，首期及学生端接入已实现                 | 中文搜索、店内筛选、单菜品增量/窗口刷新、别名切换全量重建、定时对账                                                                                                        |
-| 13 | `statistics-service`   | 9111     | `statistics_db` + Redis        | C，首期代码与开发库迁移已完成，待运行验收 | 学生端累计菜品榜、窗口与菜品月售；MySQL 读模型为重建来源，Redis ZSet 为榜单缓存；管理端经营报表后续规划                                                                    |
+| 13 | `statistics-service`   | 9111     | `statistics_db` + Redis        | C，首期代码与开发库迁移已完成，待运行验收 | 学生端累计菜品榜、窗口与菜品月售；管理端经营报表按档口聚合销售额/订单数/份数；MySQL 读模型为重建来源，Redis ZSet 为榜单缓存 |
 | 14 | `recommendation-service` | 9112   | `recommendation_db`            | 首期源码已落地；数据库迁移与运行验收待做 | 订单、收藏和商品投影；学生首页推荐                                                                                                                                        |
 | 15 | `coupon-service`       | 9113     | `coupon_db`                    | B，首期源码已落地；开发库迁移待核验       | 平台预算满减券、学生领券、Seata 锁券/关单释放、支付 Outbox 核销；Vue 管理端尚未接入                                                                                        |
 
@@ -265,7 +265,7 @@ JWT。
 | 4  | 图片上传                            | **`file-service`（独立）**                       | 横切复用（头像/菜品图/评论图）                                                   |
 | 5  | 站内消息推送                        | **`notification-service`（独立）**               | WebSocket 长连接练习                                                             |
 | 6  | 菜单搜索                            | **`search-service`（独立，首期及学生端已实现）** | ES 检索；MySQL 为准，RocketMQ 驱动索引刷新                                       |
-| 7  | 销量读模型与后续经营报表            | **`statistics-service`（独立）**                 | 首期已提供学生端累计榜及月售查询；管理端报表后续扩展                             |
+| 7  | 销量读模型与经营报表                | **`statistics-service`（独立）**                 | 学生端累计榜及月售查询；管理端经营报表统一由统计服务输出，订单服务只发布已支付事实 |
 | 8  | 订单超时自动取消（15 分钟，待实现） | `order-service`                                  | 现有取消涉及跨服务库存回补，后续定时入口应复用取消及一致性规则，不能仅本地改状态 |
 | 9  | 余额 + 余额流水                     | `user-service`                                   | 必须与余额字段同事务，拆开会制造无收益的分布式事务                               |
 | 10 | 餐厅（食堂）层级                    | `product-service`                                | 见 4.3，拆开只多一跳                                                             |

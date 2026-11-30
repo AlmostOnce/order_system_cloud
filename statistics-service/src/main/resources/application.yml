@@ -43,6 +43,9 @@ security:
     issuer: ${JWT_ISSUER:http://localhost:9094}
     public-key-location: ${JWT_PUBLIC_KEY_LOCATION:file:/home/user/.config/order-system/keys/jwt-public.pem}
     blacklist-key-prefix: ${JWT_BLACKLIST_KEY_PREFIX:auth:access-token:blacklist:}
+identity:
+  # 访问令牌 subject 只含公开 UUID，需直连 user-service 解析内部用户主键后再按主键查询数据范围。
+  user-service-base-url: ${USER_SERVICE_BASE_URL:http://localhost:9092}
 internal:
   scope:
     token: ${INTERNAL_SCOPE_TOKEN}

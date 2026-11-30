@@ -1,11 +1,12 @@
 # statistics-service 销量统计服务
 
-> 已支付订单销量的读模型投影服务：MySQL 事实表 + 累计/月度汇总 + Redis ZSet 排行缓存。默认端口 `9111`，数据库 `statistics_db`，消费订单支付销量事件，是全系统唯一销量口径所有者（退款不减少销量），推荐服务只读其内部接口。
+> 已支付订单销量与销售额的读模型投影服务：MySQL 事实表 + 累计/月度汇总 + Redis ZSet 排行缓存。默认端口 `9111`，数据库 `statistics_db`，消费订单支付销量事件，是全系统唯一销量口径所有者（退款不减少销量），并统一提供管理端经营报表；推荐服务只读其内部接口。
 
 ## 模块定位与职责边界
 
 - 销量事实的唯一口径：累计榜（ALL）与自然月（MONTH）双周期，按窗口与菜品两级汇总；原始购买份数不因退款减少。
-- 对外只输出销量榜与月售数字，不返回订单、用户、支付明细。
+- 经营报表的唯一口径：按首次支付时间与操作者数据范围聚合销售额、订单数、份数与客单价，退款不冲减。
+- 对外只输出销量榜、月售数字与经营报表聚合值，不返回订单、用户或支付明细。
 - Redis ZSet 榜单是缓存而非事实：版本对账失败即从 MySQL 全量重建。
 
 ## 技术栈与运行参数
@@ -27,18 +28,22 @@
 | 类 | 职责 |
 |---|---|
 | `SalesStatisticsController` | 学生查询端点：销量榜、窗口月售、菜品月售 |
+| `AdminSalesReportController` | 管理端经营报表端点（`/statistics/admin/sales-report`），按角色与数据范围授权 |
+| `AdminSalesReportService` | 经营报表：范围解析、区间校验、金额与份数聚合、客单价计算 |
+| `StatisticsScopeResolver` | 通过 user-api 与 product-api 解析操作者档口范围，失败关闭 |
 | `SalesStatisticsInternalController` | 内部销量榜接口（`X-Internal-Token`），供推荐服务拉取 |
-| `SalesStatisticsService` | 消费编排：V1/V2 事件分流 + 月售查询 |
+| `SalesStatisticsService` | 消费编排：V1/V2/V3 事件分流 + 月售查询 |
 | `SalesProjectionService` | MySQL 事务投影：事实表 + 汇总表 + 投影版本递增，重复载荷逐字段一致性校验 |
 | `SalesRankingCacheService` | Redis ZSet 榜单：Lua 增量/读取/重建 + Redisson 锁 + fencing generation |
 | `SalesStatisticsMessaging` | 2 个 Consumer 与显式重抛的错误处理器 |
-| `SalesPaidEvent` | V1/V2 事件反序列化契约，校验 eventId=`order-paid-sales:{orderId}` |
+| `SalesPaidEvent` | V1/V2/V3 事件反序列化契约，校验 eventId=`order-paid-sales:{orderId}` |
 | `SalesProjectionMapper` | 全部投影 SQL |
-| `OrderSalesInternalClient` | V1 兼容：向订单服务回读支付销量快照 |
+| `AdminSalesReportMapper` | 经营报表按档口聚合 SQL |
+| `OrderSalesInternalClient` | V1/V2 兼容：向订单服务回读支付销量快照 |
 
 ## 领域模型与数据表
 
-迁移脚本：`docs/database/migrations/statistics_db/V1`（含从订单/支付库的历史迁移与幂等重算汇总）、`V2`（注释修正）。
+迁移脚本：`docs/database/migrations/statistics_db/V1`（含从订单/支付库的历史迁移与幂等重算汇总）、`V2`（注释修正）、`V3`（补充 `payable_amount` 金额快照并从订单库回填）。
 
 ### statistics_sales_events（已支付订单销量事实）
 
@@ -49,6 +54,7 @@
 | window_id | BIGINT UNSIGNED | NOT NULL | 支付时间索引参与 | 下单时所属窗口主键快照 |
 | paid_at | DATETIME | NOT NULL | 支付时间索引参与 | 订单首次支付成功时间，按 UTC+8 归属月份 |
 | event_version | SMALLINT UNSIGNED | NOT NULL | — | 事件格式版本，供历史兼容与排查 |
+| payable_amount | DECIMAL(12,2) | NOT NULL，默认 0 | — | 订单应付金额快照，经营报表销售额口径，退款不冲减 |
 | created_at | DATETIME | NOT NULL，默认当前时间 | — | 统计服务首次持久化事件时间 |
 
 - 唯一键：`uk_statistics_sales_order(order_id)`；普通索引：`idx_statistics_sales_paid_at(paid_at, window_id)`；被明细表外键引用。
