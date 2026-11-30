@@ -50,3 +50,6 @@ build/
 *.pem
 jwt-private.pem
 jwt-public.pem
+
+# 本地 Agent 工作记忆：每台机器各自生成，含探索过程，不属于项目产物
+.workbuddy/
