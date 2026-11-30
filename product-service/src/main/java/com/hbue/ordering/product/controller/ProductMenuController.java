@@ -65,9 +65,15 @@ public class ProductMenuController {
     /**
      * 查询所有当前启用的窗口。
      *
+     * <p>默认只对顾客开放；这里额外放行总经理，是因为管理端的“管理范围”“评价管理”
+     * 和“优惠券模板”需要选择启用中的档口，而总经理没有档口管理接口的读权限。
+     * 本方法只返回启用档口的轻量摘要，不含启停状态等管理字段，也不提供任何写操作，
+     * 因此放行总经理不会扩大其业务写权限。其余菜单接口仍沿用类级顾客门禁。</p>
+     *
      * @return 启用窗口摘要列表，已按所属餐厅展示排序值排序
      */
     @GetMapping("/windows")
+    @PreAuthorize("hasAnyRole('CUSTOMER','GENERAL_MANAGER')")
     public ApiResponse<List<WindowSummaryVO>> listActiveWindows() {
         return ApiResponse.success(productMenuService.listActiveWindows());
     }
