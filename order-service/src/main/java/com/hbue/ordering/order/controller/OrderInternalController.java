@@ -127,8 +127,8 @@ public class OrderInternalController {
     /**
      * 为统计服务提供兼容旧版 ID-only 消息所需的最小销量快照。
      *
-     * <p>内部共享密钥校验通过后，返回真实订单 paid_at、窗口及下单菜品原始份数；
-     * 该契约不包含用户、金额或支付凭据，也不经过 Gateway 对外开放。</p>
+     * <p>内部共享密钥校验通过后，返回真实订单 paid_at、窗口、应付金额及下单菜品原始份数；
+     * 该契约不包含用户身份或支付凭据，也不经过 Gateway 对外开放。</p>
      *
      * @param token   统计服务配置的内部共享密钥
      * @param orderId 来源订单主键

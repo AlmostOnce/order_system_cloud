@@ -828,10 +828,12 @@ public class OrderServiceImpl
     }
 
     /**
-     * 查询订单已支付的最小销量事实，供统计服务处理旧版 ID-only MQ 事件。
+     * 查询订单已支付的最小销量事实，供统计服务处理旧版 ID-only/V2 MQ 事件。
+     *
+     * <p>快照包含应付金额，保证统计服务在兼容历史消息时也能补全销售额，而不需要跨库读取订单表。</p>
      *
      * @param orderId 订单主键
-     * @return 仅含原始菜品购买份数和不可变支付时间的快照
+     * @return 含原始菜品购买份数、不可变支付时间和应付金额的快照
      */
     @Override
     public OrderPaidSalesSnapshotVO getPaidSalesSnapshot(Long orderId) {
@@ -849,7 +851,8 @@ public class OrderServiceImpl
                 .map(item -> new OrderPaidSalesSnapshotVO.Item(item.getItemId(), item.getProductId(),
                         item.getProductNameSnapshot(), item.getQuantity()))
                 .toList();
-        return new OrderPaidSalesSnapshotVO(order.getOrderId(), order.getPaidAt(), order.getWindowId(), items);
+        return new OrderPaidSalesSnapshotVO(order.getOrderId(), order.getPaidAt(), order.getWindowId(),
+                order.getPayableAmount(), items);
     }
 
     /**

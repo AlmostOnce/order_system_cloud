@@ -31,7 +31,7 @@ public interface SalesProjectionService {
      * 原子持久化已支付快照，并返回提交后的 MySQL 投影版本。
      *
      * @param event    RocketMQ 上收到的事件版本
-     * @param snapshot 已由 V2 消息携带或由订单内部接口补齐的购买事实
+     * @param snapshot 已由 V3 消息携带，或由 V1/V2 消息经订单内部接口补齐的购买事实（含应付金额）
      * @return 当前权威投影版本，重复投递不会递增该值
      */
     long record(SalesPaidEvent event, OrderPaidSalesSnapshotVO snapshot);

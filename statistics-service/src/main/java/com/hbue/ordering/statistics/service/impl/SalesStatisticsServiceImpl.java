@@ -17,8 +17,8 @@ import org.springframework.stereotype.Service;
 /**
  * 统计业务编排实现。
  *
- * <p>HTTP 查询只读本地投影；RocketMQ 新事件使用消息携带的快照，只有旧版 ID-only 事件才通过
- * 受内部令牌保护的订单接口回读支付快照，避免为兼容历史消息而长期保留跨服务同步调用。</p>
+ * <p>HTTP 查询只读本地投影；RocketMQ 的 V3 事件使用消息携带的金额与菜品快照，V1/V2 历史事件才通过
+ * 受内部令牌保护的订单接口回读快照，避免为兼容历史消息而长期保留跨服务同步调用。</p>
  *
  * <p>本类不注入任何 Mapper：所有数据访问都经 {@link SalesProjectionService} 与
  * {@link SalesRankingCacheService}，保证同一模块只有一个数据访问入口。</p>
@@ -73,7 +73,10 @@ public class SalesStatisticsServiceImpl implements SalesStatisticsService {
      * <p>顺序不可颠倒：先写 MySQL 并拿到版本号，事务提交后才更新 Redis。Redis 更新失败会让
      * 异常向外传播触发 Broker 重投，届时事件幂等判重保证汇总不会被重复累加。</p>
      *
-     * @param event RocketMQ 收到的 V1 或 V2 事件
+     * <p>只有 V3 事件自带金额；V1/V2 历史消息统一回读订单快照补齐金额，避免以 0 写入而
+     * 污染经营报表。回读失败直接抛错交由 MQ 重试，不能把缺失金额当作有效事实确认。</p>
+     *
+     * @param event RocketMQ 收到的 V1、V2 或 V3 事件
      * @throws RuntimeException MySQL、Redis 或订单兼容读取失败时必须向上抛出，让 Broker 重试
      */
     @Override
@@ -83,7 +86,7 @@ public class SalesStatisticsServiceImpl implements SalesStatisticsService {
             // 历史迁移已先写入事实和汇总；跳过老队列重放，后续榜单缺失时由 MySQL 全量重建。
             return;
         }
-        OrderPaidSalesSnapshotVO snapshot = event.version() == 2 ? event.snapshot() : readLegacySnapshot(event.orderId());
+        OrderPaidSalesSnapshotVO snapshot = event.version() == 3 ? event.snapshot() : readLegacySnapshot(event.orderId());
         long version = projectionService.record(event, snapshot);
         rankingCache.apply(event, snapshot, version);
     }
@@ -105,7 +108,7 @@ public class SalesStatisticsServiceImpl implements SalesStatisticsService {
     }
 
     /**
-     * 仅为旧版 ID-only 消息回读订单快照；任何服务不可用或响应缺失都抛错，不能确认丢弃事件。
+     * 仅为旧版 ID-only/V2 消息回读订单快照；任何服务不可用或响应缺失都抛错，不能确认丢弃事件。
      */
     private OrderPaidSalesSnapshotVO readLegacySnapshot(Long orderId) {
         ApiResponse<OrderPaidSalesSnapshotVO> response = orders.getPaidSalesSnapshot(orderId, internalToken);

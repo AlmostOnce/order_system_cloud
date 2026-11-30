@@ -37,7 +37,7 @@ public class SalesOutboxWriter {
     }
 
     /**
-     * 把本次首次支付固化为带菜品明细的 V2 事件。
+     * 把本次首次支付固化为带菜品明细与应付金额的 V3 事件。
      *
      * @param orderId 已支付订单内部主键
      * @param paidAt  支付服务持久化的首次成功时间，必须与订单表 paid_at 完全一致

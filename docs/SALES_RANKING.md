@@ -34,6 +34,7 @@ Gateway → CUSTOMER 学生端
 | 累计菜品榜               | `GET /api/statistics/rankings/sales?limit=50`          | `{updatedAt, items:[{rank, productId, windowId, productName, sales}]}` |
 | 首页窗口本月销量         | `GET /api/statistics/windows/monthly-sales`            | `{items:[{windowId, sales}]}`                                          |
 | 点餐页窗口及菜品本月销量 | `GET /api/statistics/windows/{windowId}/monthly-sales` | `{windowId, sales, products:[{productId, sales}]}`                     |
+| 管理端经营报表           | `GET /api/statistics/admin/sales-report?windowId&from&to` | 销售额、订单数、客单价、份数及分档口明细（`STALL_MANAGER`/`RESTAURANT_MANAGER`/`GENERAL_MANAGER`） |
 
 端点仅提供聚合数据，不返回订单号、用户标识、支付凭证或支付明细。首页批量获取所有窗口，点餐页按窗口一次获取菜品数据，避免逐窗口/逐菜品请求。
 
@@ -42,7 +43,7 @@ Gateway → CUSTOMER 学生端
 1. 支付服务把数据库中的 `success_time` 传给订单内部接口。订单服务仅允许待支付状态 CAS 的胜者首次写入 `paid_at` 和销量
    outbox； outbox 与状态在同一个 `order_db` 事务内提交。
 2. 订单 outbox 发布器同步等待 RocketMQ 发送确认，确认后标记已发布；失败保留待发送记录并退避重试。网络发送不放在支付状态数据库事务中。
-3. 新 V2 消息包含支付时间、窗口和订单菜品快照。统计服务仍消费 V1 旧消息；旧消息只有订单号时，通过带内部令牌的订单只读接口取得已支付快照。
+3. 新 V3 消息包含支付时间、窗口、应付金额和订单菜品快照。统计服务仍消费 V1/V2 旧消息；旧消息不携金额时，通过带内部令牌的订单只读接口取得已支付快照。
 4. 统计服务在 `statistics_db` 本地事务中写入订单事实、菜品明细及窗口/菜品 ALL 与 MONTH 汇总。事件键和订单号唯一约束使 MQ
    至少一次投递可重复消费而不重复累计。
 5. MySQL 事务提交后才更新 Redis。Redis ZSet 是累计榜缓存，不是事实源；更新失败可安全重试，缓存缺失或版本落后时使用 MySQL
@@ -55,6 +56,9 @@ Gateway → CUSTOMER 学生端
   `utf8mb4`，避免命令行字符集导致中文状态筛选漏记。
 - `docs/database/migrations/statistics_db/V1__create_sales_read_model.sql`
   创建事实表、明细表、窗口/菜品汇总、投影版本及最小权限服务账号，并从已有订单与支付事实初始化读模型。
+- `docs/database/migrations/statistics_db/V3__add_sales_event_amount.sql` 为事实表增加 `payable_amount` 金额快照，
+  并从 `order_db.orders.payable_amount` 回填历史事件；脚本可重跑，列已存在时跳过 ALTER。
+- 2026-11-30 已在开发库执行 V3：12 个事件全部回填金额，与订单库不一致行数为 0，金额合计 219.50；重复执行结果不变。
 - 2026-11-13 已备份 `order_db`、`payment_db` 后执行两份脚本。最终核验：18 笔订单中 12 笔成功支付可关联，`paid_at`
   与成功支付时间不一致为 0，未支付订单写入 `paid_at` 为 0；事实表 12 个订单事件、14 条菜品明细、共 28 份。
 - 窗口及菜品汇总均为累计 28 份；按支付月份为 2026-10 共 25 份、2026-11 共 3 份；投影版本 12。应用账号只获 `statistics_db`

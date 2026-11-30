@@ -3,12 +3,14 @@ package com.hbue.ordering.statistics.model;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
  * 统计服务本地持久化的已支付订单事件头。
  *
- * <p>eventId 与 orderId 双唯一约束承担消费幂等；paidAt 和 windowId 来自订单服务，不由统计服务推断。</p>
+ * <p>eventId 与 orderId 双唯一约束承担消费幂等；paidAt、windowId 与 payableAmount 来自订单服务，
+ * 不由统计服务推断。金额是经营报表的销售额口径，退款不冲减。</p>
  */
 @Data
 @TableName("statistics_sales_events")
@@ -33,6 +35,10 @@ public class SalesEventDO {
      * 接收时的消息契约版本。
      */
     private Integer eventVersion;
+    /**
+     * 订单应付金额快照，经营报表销售额口径，退款不冲减。
+     */
+    private BigDecimal payableAmount;
     /**
      * 统计服务首次保存事件的时间。
      */

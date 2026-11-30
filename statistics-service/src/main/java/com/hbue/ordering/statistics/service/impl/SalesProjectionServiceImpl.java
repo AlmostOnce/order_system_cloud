@@ -94,6 +94,8 @@ public class SalesProjectionServiceImpl implements SalesProjectionService {
         header.setWindowId(snapshot.windowId());
         header.setPaidAt(snapshot.paidAt());
         header.setEventVersion(event.version());
+        // 金额与支付时间同源写入，保证报表销售额不依赖消费侧的二次推断。
+        header.setPayableAmount(snapshot.payableAmount());
 
         if (mapper.insertEventIfAbsent(header) == 1) {
             List<SalesEventItemDO> details = toRows(event.eventId(), snapshot.items());
@@ -205,12 +207,15 @@ public class SalesProjectionServiceImpl implements SalesProjectionService {
     }
 
     /**
-     * 验证订单身份与所有原始菜品快照；不一致属于数据冲突而不是可吞掉的重复消息。
+     * 验证订单身份、支付时间、金额与所有原始菜品快照；不一致属于数据冲突而不是可吞掉的重复消息。
      */
     private void verifyDuplicate(SalesEventDO incoming, List<SalesEventItemDO> incomingItems) {
         SalesEventDO stored = mapper.selectEvent(incoming.getEventId());
         if (stored == null || !stored.getOrderId().equals(incoming.getOrderId())
-                || !stored.getWindowId().equals(incoming.getWindowId()) || !stored.getPaidAt().equals(incoming.getPaidAt())) {
+                || !stored.getWindowId().equals(incoming.getWindowId()) || !stored.getPaidAt().equals(incoming.getPaidAt())
+                // 金额使用数值比较，避免 DECIMAL 返回的标度与消息中的 0.00/0 差异被误判为冲突。
+                || stored.getPayableAmount() == null || incoming.getPayableAmount() == null
+                || stored.getPayableAmount().compareTo(incoming.getPayableAmount()) != 0) {
             throw new IllegalStateException("同一销量事件键对应了不同支付事实");
         }
         List<SalesEventItemDO> storedItems = mapper.selectEventItems(incoming.getEventId());
@@ -228,12 +233,14 @@ public class SalesProjectionServiceImpl implements SalesProjectionService {
     }
 
     /**
-     * 在写入边界检查订单、时间和每条购买明细，拒绝空事实或不稳定事件键。
+     * 在写入边界检查订单、时间、金额和每条购买明细，拒绝空事实或不稳定事件键。
      */
     private void validateSnapshot(SalesPaidEvent event, OrderPaidSalesSnapshotVO snapshot) {
         if (event == null || !event.valid() || snapshot == null || snapshot.orderId() == null
                 || !event.orderId().equals(snapshot.orderId()) || snapshot.paidAt() == null
-                || snapshot.windowId() == null || snapshot.windowId() <= 0 || snapshot.items() == null || snapshot.items().isEmpty()) {
+                || snapshot.windowId() == null || snapshot.windowId() <= 0
+                || snapshot.payableAmount() == null || snapshot.payableAmount().signum() < 0
+                || snapshot.items() == null || snapshot.items().isEmpty()) {
             throw new BusinessException(CommonErrorCode.BAD_REQUEST, "已支付销量快照不完整");
         }
         for (OrderPaidSalesSnapshotVO.Item item : snapshot.items()) {

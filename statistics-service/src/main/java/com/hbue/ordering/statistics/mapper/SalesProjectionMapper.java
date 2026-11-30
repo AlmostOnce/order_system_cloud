@@ -17,17 +17,19 @@ import java.util.List;
 public interface SalesProjectionMapper {
     /**
      * 以两个唯一键原子判重；返回0表示该订单事实已在本地保存。
+     *
+     * <p>同时保存应付金额快照，使经营报表无需回读订单库即可按档口聚合销售额。</p>
      */
     @Insert("""
-            INSERT IGNORE INTO statistics_sales_events (event_id, order_id, window_id, paid_at, event_version)
-            VALUES (#{eventId}, #{orderId}, #{windowId}, #{paidAt}, #{eventVersion})
+            INSERT IGNORE INTO statistics_sales_events (event_id, order_id, window_id, paid_at, event_version, payable_amount)
+            VALUES (#{eventId}, #{orderId}, #{windowId}, #{paidAt}, #{eventVersion}, #{payableAmount})
             """)
     int insertEventIfAbsent(SalesEventDO event);
 
     /**
      * 查询既有事件供重复消息校验，避免同一稳定键携带不同事实时被静默吞掉。
      */
-    @Select("SELECT event_id, order_id, window_id, paid_at, event_version, created_at FROM statistics_sales_events WHERE event_id=#{eventId}")
+    @Select("SELECT event_id, order_id, window_id, paid_at, event_version, payable_amount, created_at FROM statistics_sales_events WHERE event_id=#{eventId}")
     SalesEventDO selectEvent(@Param("eventId") String eventId);
 
     /**
