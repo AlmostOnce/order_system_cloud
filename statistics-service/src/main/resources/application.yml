@@ -54,3 +54,14 @@ statistics:
     enabled: true
   sales:
     reconcile-delay-ms: 300000
+audit:
+  # 统计服务自身也会产生管理动作，同样要上报，走本机回环最省事。
+  enabled: true
+  collector-url: ${AUDIT_COLLECTOR_URL:http://127.0.0.1:9111/internal/audit/events}
+  # 审计库与 statistics_db 分开：audit_writer 只有 INSERT / SELECT，
+  # 因此统计服务即便代码出错也删不掉审计流水。
+  datasource:
+    url: ${AUDIT_DB_URL:jdbc:mysql://127.0.0.1:9095/audit_db?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai}
+    username: ${AUDIT_DB_USERNAME:audit_writer}
+    password: ${AUDIT_DB_PASSWORD:audit_writer_dev_2026}
+    driver-class-name: com.mysql.cj.jdbc.Driver
