@@ -247,7 +247,8 @@ FLUSH PRIVILEGES;
 >
 > `audit_db` 是唯一一个「写入方不是它唯一使用者」的库：全平台各业务服务都往这里投递审计事件，
 > 但只有 `statistics-service` 持有连接，账号 `audit_writer` 只授 `INSERT`/`SELECT`。
-> 业务服务通过 HTTP 调用 `statistics-service` 的 `/internal/audit/events` 写入，不直连该库。
+> 业务服务把事件发到 RocketMQ 的 `audit-events-v1`，由统计服务消费写入，既不直连该库，
+> 也不经过 HTTP 内部接口。
 
 ## 8. 新增服务时的标准动作
 

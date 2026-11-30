@@ -268,16 +268,21 @@ GET/PUT成功时 `data` 为如下数组（示例编号以实际返回值为准�
 | 方法与路径 | 权限及行为 |
 | --- | --- |
 | `GET /statistics/admin/audit-logs?from&to&actorUserId&action&targetType&targetId&outcome&keyword&page&size` | 仅 `SYSTEM_ADMIN`；按发生时间倒序分页，`size` 默认 20、上限 200 |
-| `POST /internal/audit/events` | 仅供内网调用，必须携带 `X-Internal-Token`；无网关注册，外部不可达 |
+
+没有外部可见的写入接口：审计事件只从 `audit-events-v1` 主题进来，生产侧是本平台各服务，
+消费侧只有 `statistics-service`。
 
 写入链路：
 
-1. 业务服务在管理动作处调用 `ManagementAuditLogger.record(...)`，服务端解析
-   `SecurityContextHolder` 得到操作者与角色快照，绝不采信请求体里的操作者标识。
+1. 管理端写接口标注 `@Audited(action, targetType, targetId)`，由 `AuditAspect` 自动采集操作者
+   （`SecurityContextHolder` 中的 JWT subject）、成功/失败、错误码、请求标识、IP 与 User-Agent；
+   注解表达不了的场景（跨方法状态迁移、失败补记）仍可直接调 `ManagementAuditLogger.record(...)`。
 2. 同一次调用写两路：`AUDIT` 日志通道（logback 分流到 `logs/audit/<服务名>-audit.log`），
-   以及交给 `AuditPublisher` 异步入库。
-3. `AuditPublisher` 用有界队列把 HTTP 调用从业务线程剥离；失败重试三次后落
-   `logs/audit/pending.log`，由后台线程按分钟回放。
+   以及交给 `AuditPublisher` 发到 `auditEvents-out-0` 输出绑定（RocketMQ，主题 `audit-events-v1`）。
+3. `statistics-service` 的 `auditLogIngest` 消费后写 `audit_db`；写库失败异常交回 Binder，
+   由 Broker 重投，重复消息靠 `event_id` 唯一索引跳过。
+4. 投递失败不重试、不落兜底文件：`AUDIT` 通道会写一条 `audit-undelivered {事件JSON}` 保留完整事实，
+   运维告警单独走 `AUDIT_TRANSPORT` 通道。
 
 约定：
 
