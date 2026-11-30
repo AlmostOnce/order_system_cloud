@@ -39,4 +39,27 @@ public interface DiningWindowMapper extends BaseMapper<DiningWindowDO> {
             </script>
             """)
     List<Long> selectIdsByRestaurantIds(@Param("restaurantIds") List<Long> restaurantIds);
+
+    /**
+     * 批量查询档口与所属餐厅的映射。
+     *
+     * <p>供统计服务把窗口级流水归组到食堂：服务间只传档口主键，不返回名称、菜单等业务字段。
+     * {@code windowIds} 为 null 时返回全部档口映射，供全平台统计使用；调用方应保证集合数量有界，
+     * 避免生成超长 IN 列表。</p>
+     *
+     * @param windowIds 档口 ID 集合；null 表示全部档口
+     * @return 仅填充 windowId 与 restaurantId 的档口行
+     */
+    @Select("""
+            <script>
+            SELECT window_id, restaurant_id FROM dining_windows
+            <if test="windowIds != null and !windowIds.isEmpty()">
+            WHERE window_id IN
+            <foreach collection="windowIds" item="windowId" open="(" separator="," close=")">
+                #{windowId}
+            </foreach>
+            </if>
+            </script>
+            """)
+    List<DiningWindowDO> selectWindowRestaurantPairs(@Param("windowIds") List<Long> windowIds);
 }

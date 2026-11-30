@@ -49,6 +49,22 @@ public interface WindowInternalClient {
             @org.springframework.web.bind.annotation.RequestParam("restaurantIds") java.util.List<Long> restaurantIds,
             @RequestHeader("X-Internal-Token") String internalToken);
 
+    /**
+     * 批量读取档口与所属餐厅的映射。
+     *
+     * <p>经营统计按食堂归组流水时使用；{@code windowIds} 为空表示读取全部档口。
+     * 只返回主键映射，不包含名称、菜单或经营数据。</p>
+     *
+     * @param windowIds     档口 ID 集合；null 或空表示全部档口
+     * @param internalToken 服务间共享密钥
+     * @return 档口 ID 到餐厅 ID 的映射；远程不可用时返回服务不可用响应
+     */
+    @GetMapping("/internal/windows/restaurant-map")
+    ApiResponse<java.util.Map<Long, Long>> getWindowRestaurantIds(
+            @org.springframework.web.bind.annotation.RequestParam(value = "windowIds", required = false)
+            java.util.List<Long> windowIds,
+            @RequestHeader("X-Internal-Token") String internalToken);
+
 
     /**
      * 查询档口基本信息。

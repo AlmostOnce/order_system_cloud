@@ -62,6 +62,22 @@ public class WindowInternalClientFallbackFactory
 
 
             /**
+             * 档口餐厅映射的降级处理。
+             *
+             * @param windowIds 档口 ID 集合
+             * @param internalToken 服务间共享密钥
+             * @return 服务不可用响应
+             */
+            @Override
+            public ApiResponse<java.util.Map<Long, Long>> getWindowRestaurantIds(
+                    java.util.List<Long> windowIds,
+                    String internalToken
+            ) {
+                return serviceUnavailable();
+            }
+
+
+            /**
              * 档口查询降级处理。
              *
              * @param windowId 档口 ID

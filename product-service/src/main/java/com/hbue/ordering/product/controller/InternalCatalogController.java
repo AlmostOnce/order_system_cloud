@@ -11,6 +11,9 @@ import com.hbue.ordering.product.model.RestaurantDO;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 /**
  * 档口与餐厅内部查询接口。
  *
@@ -98,6 +101,31 @@ public class InternalCatalogController {
         return ApiResponse.success(
                 diningWindowMapper.selectIdsByRestaurantIds(restaurantIds)
         );
+    }
+
+    /**
+     * 批量读取档口与所属餐厅的映射。
+     *
+     * <p>统计服务需要把窗口级流水归组到食堂，但管理端角色不一定拥有档口管理接口权限，
+     * 因此由内部契约提供只读映射。不传 {@code windowIds} 时返回全部档口，供全平台统计使用。</p>
+     *
+     * @param windowIds 档口 ID 集合；为空表示全部档口
+     * @param token     服务间共享密钥
+     * @return 档口 ID 到餐厅 ID 的映射
+     */
+    @GetMapping("/windows/restaurant-map")
+    public ApiResponse<Map<Long, Long>> windowRestaurantMap(
+            @RequestParam(value = "windowIds", required = false) java.util.List<Long> windowIds,
+            @RequestHeader(value = "X-Internal-Token", required = false) String token
+    ) {
+        internalScopeTokenVerifier.verify(token);
+        Map<Long, Long> mapping = new LinkedHashMap<>();
+        for (DiningWindowDO window : diningWindowMapper.selectWindowRestaurantPairs(windowIds)) {
+            if (window.getWindowId() != null && window.getRestaurantId() != null) {
+                mapping.put(window.getWindowId(), window.getRestaurantId());
+            }
+        }
+        return ApiResponse.success(mapping);
     }
 
     /**
