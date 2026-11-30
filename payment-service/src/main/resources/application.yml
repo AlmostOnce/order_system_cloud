@@ -3,6 +3,8 @@ server:
   port: 9101
 
 spring:
+  config:
+    import: classpath:audit-mq.yml
   datasource:
     type: com.alibaba.druid.pool.DruidDataSource
     druid:

@@ -8,6 +8,8 @@ feign:
     enabled: true
 
 spring:
+  config:
+    import: classpath:audit-mq.yml
   application:
     # 注册到 Nacos 的服务名称。
     name: auth-service

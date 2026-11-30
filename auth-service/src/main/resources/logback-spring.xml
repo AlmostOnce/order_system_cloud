@@ -1,64 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  审计日志分流配置。
+  日志配置入口。
 
-  目的只有一个：把 AUDIT 通道单独写到文件，让它能按通道被采集、归档和留存，
-  而不是混在业务控制台输出里随进程重启一起消失。
-
-  与数据库的关系是「互不替代」：文件是即时痕迹，进程崩溃时它比异步入库更早落盘；
-  数据库是可查询的事实来源，供管理端「系统日志」页检索。两路都写，任一路出问题
-  都还有另一路。
-
-  不使用 ${AUDIT_LOG_PATH} 之外的 Spring Boot 默认片段，避免 include 路径随版本变化。
+  审计通道与业务日志的 appender 统一定义在 common-web 的 audit-logback.xml 里，
+  这里只负责引进来并挂上 root；改滚动策略或保留期只改那一份，不用逐服务同步。
 -->
 <configuration>
-
-    <springProperty scope="context" name="APP_NAME" source="spring.application.name" defaultValue="app"/>
-
-    <property name="AUDIT_LOG_PATH" value="${AUDIT_LOG_PATH:-logs/audit/${APP_NAME}-audit.log}"/>
-
-    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
-        <encoder>
-            <pattern>%d{HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n</pattern>
-            <charset>UTF-8</charset>
-        </encoder>
-    </appender>
-
-    <appender name="AUDIT_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
-        <file>${AUDIT_LOG_PATH}</file>
-        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
-            <fileNamePattern>${AUDIT_LOG_PATH}.%d{yyyy-MM-dd}.%i.gz</fileNamePattern>
-            <maxFileSize>50MB</maxFileSize>
-            <!-- 审计留存 180 天；更长的保留期应交给归档与冷存储，而不是无限堆在本地磁盘。 -->
-            <maxHistory>180</maxHistory>
-            <totalSizeCap>5GB</totalSizeCap>
-        </rollingPolicy>
-        <encoder>
-            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %msg%n</pattern>
-            <charset>UTF-8</charset>
-        </encoder>
-    </appender>
-
-    <!--
-      异步写入：审计不能成为业务响应时间的变量。队列满时丢弃最旧事件而不是阻塞线程，
-      丢掉的那条仍会通过 AuditPublisher 的入库路径留下。
-    -->
-    <appender name="AUDIT_ASYNC" class="ch.qos.logback.classic.AsyncAppender">
-        <queueSize>2048</queueSize>
-        <discardingThreshold>0</discardingThreshold>
-        <neverBlock>true</neverBlock>
-        <includeCallerData>false</includeCallerData>
-        <appender-ref ref="AUDIT_FILE"/>
-    </appender>
-
-    <!-- additivity=false：审计行不再冒泡到 root，避免在业务日志里重复一遍。 -->
-    <logger name="AUDIT" level="INFO" additivity="false">
-        <appender-ref ref="AUDIT_ASYNC"/>
-        <appender-ref ref="CONSOLE"/>
-    </logger>
+    <include resource="audit-logback.xml"/>
 
     <root level="INFO">
         <appender-ref ref="CONSOLE"/>
     </root>
-
 </configuration>

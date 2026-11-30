@@ -116,6 +116,11 @@
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
         </dependency>
+        <!-- 审计事件经 RocketMQ 投递；本服务此前没有消息依赖，仅为审计补上。 -->
+        <dependency>
+            <groupId>com.alibaba.cloud</groupId>
+            <artifactId>spring-cloud-starter-stream-rocketmq</artifactId>
+        </dependency>
     </dependencies>
 
     <build>
@@ -135,3 +140,4 @@
     </build>
 
 </project>
+

@@ -7,6 +7,8 @@ server:
   port: 9091
 
 spring:
+  config:
+    import: classpath:audit-mq.yml
   profiles:
     # 本机默认启用销量、通知、订单超时收发和优惠券核销发布。
     default: order-timeout

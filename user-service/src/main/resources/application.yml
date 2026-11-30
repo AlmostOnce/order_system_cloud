@@ -8,7 +8,8 @@ spring:
     include: user-favorite-mq
   config:
     # IDEA 在项目根目录或 user-service 目录运行时读取本机配置；不会提交凭据。
-    import: optional:file:./user-service/email-local.properties,optional:file:./email-local.properties
+    # audit-mq.yml 随 common-web 分发，提供审计事件的输出绑定，避免各服务复制一份。
+    import: classpath:audit-mq.yml,optional:file:./user-service/email-local.properties,optional:file:./email-local.properties
   mail:
     host: ${MAIL_HOST:smtp.qq.com}
     port: ${MAIL_PORT:465}

@@ -2,6 +2,8 @@ server:
   port: 9106
 
 spring:
+  config:
+    import: classpath:audit-mq.yml
   profiles:
     include: search-mq
   application:

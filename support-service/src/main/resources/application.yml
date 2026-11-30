@@ -6,6 +6,8 @@ mybatis-plus:
     map-underscore-to-camel-case: true
 
 spring:
+  config:
+    import: classpath:audit-mq.yml
   application:
     name: support-service
   # 默认值用于本机开发；已设置的环境变量仍可覆盖。

@@ -3,6 +3,8 @@ server:
   port: 9113
 
 spring:
+  config:
+    import: classpath:audit-mq.yml
   profiles:
     # 无论使用默认环境还是显式 prod 等 profile，都必须订阅支付后的券核销消息。
     include:

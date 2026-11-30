@@ -3,6 +3,8 @@ server:
   port: 9104
 
 spring:
+  config:
+    import: classpath:audit-mq.yml
   profiles:
     # 本机 RocketMQ 已部署；默认启用库存事件发布与快照失效消费。
     default: stock-mq

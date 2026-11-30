@@ -12,6 +12,8 @@ mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
 spring:
+  config:
+    import: classpath:audit-mq.yml
   profiles:
     include: notification-mq
   application:
