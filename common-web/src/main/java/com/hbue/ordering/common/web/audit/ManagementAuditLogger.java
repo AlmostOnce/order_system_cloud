@@ -21,9 +21,13 @@ import java.util.UUID;
  *
  * <p>一次调用产生两路痕迹，互为备份：</p>
  * <ol>
- *   <li>结构化日志写入 {@code AUDIT} 通道，由 logback 分流到 {@code logs/audit/audit.log}；</li>
- *   <li>同一条事件交给 {@link AuditPublisher} 异步入库，供管理端「系统日志」页查询。</li>
+ *   <li>结构化日志写入 {@code AUDIT} 通道，由 logback 分流到 {@code logs/audit/<服务名>-audit.log}；</li>
+ *   <li>同一条事件交给 {@link AuditPublisher} 投到 RocketMQ，由统计服务消费后写入
+ *       {@code audit_db}，供管理端「系统日志」页查询。</li>
  * </ol>
+ *
+ * <p>管理端的写操作优先用 {@link Audited} 注解自动采集，只有注解表达不了的场景
+ * （如失败后补记、跨方法的状态迁移）才直接调用本类。</p>
  *
  * <p>日志只允许追加：本类不提供任何修改或删除历史记录的入口。</p>
  *
@@ -161,6 +165,30 @@ public class ManagementAuditLogger {
                 currentClientIp(),
                 currentUserAgent()
         ));
+    }
+
+    /**
+     * 取当前操作者用户 ID。
+     *
+     * <p>身份只从已验签的认证上下文读取，不采信任何请求参数。JWT 的 subject 即用户 ID；
+     * 认证缺失或 subject 不是数字时返回 null，由入库侧存空值。</p>
+     *
+     * @return 操作者用户 ID；无法确定时为 null
+     */
+    public Long currentActorUserId() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null) {
+            return null;
+        }
+        Object principal = authentication.getPrincipal();
+        if (principal instanceof org.springframework.security.oauth2.jwt.Jwt jwt) {
+            try {
+                return Long.valueOf(jwt.getSubject());
+            } catch (NumberFormatException ex) {
+                return null;
+            }
+        }
+        return null;
     }
 
     /**

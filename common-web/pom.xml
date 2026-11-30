@@ -74,6 +74,21 @@
             <groupId>org.springframework.security</groupId>
             <artifactId>spring-security-oauth2-jose</artifactId>
         </dependency>
+
+        <!--
+            审计事件投递只依赖 Stream 的 API，具体 binder 由各业务服务提供。
+            这样 common-web 不必绑定某一种消息中间件，也不重复引入 starter。
+        -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-stream</artifactId>
+        </dependency>
+
+        <!-- @Audited 注解切面需要 AspectJ 织入能力；spring-boot-starter-web 不包含 aspectjweaver。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-aop</artifactId>
+        </dependency>
     </dependencies>
 
     <build>

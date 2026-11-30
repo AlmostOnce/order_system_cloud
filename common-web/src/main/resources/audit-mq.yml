@@ -1,0 +1,25 @@
+# 审计事件输出绑定（随 common-web 分发，各服务用 spring.config.import 引入）。
+#
+# 只定义绑定，不写 spring.cloud.stream.output-bindings：声明 output-bindings 会在启动时
+# 立刻创建生产者并连 Broker，而没有管理动作的服务根本不需要这条连接。交给 StreamBridge
+# 在第一次真正发送时惰性建绑定，服务不审计就不连 RocketMQ。
+spring:
+  cloud:
+    stream:
+      bindings:
+        auditEvents-out-0:
+          destination: audit-events-v1
+          content-type: application/json
+          producer:
+            # 审计失败自己降级并写本地日志即可，不需要 error channel 再兜一层。
+            error-channel-enabled: false
+      rocketmq:
+        binder:
+          name-server: ${ROCKETMQ_NAMESERVER:127.0.0.1:9876}
+        bindings:
+          auditEvents-out-0:
+            producer:
+              # 每个服务独立生产者组，便于在 Broker 侧看出事件来源。
+              group: ${spring.application.name:service}-audit-v1
+              send-type: Sync
+              send-msg-timeout: 3000

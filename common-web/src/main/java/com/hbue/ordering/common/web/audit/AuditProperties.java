@@ -6,11 +6,11 @@ import org.springframework.stereotype.Component;
 /**
  * 审计上报配置。
  *
- * <p>采集地址默认指向统计服务的内部接收接口。内部接口用 {@code internal.scope.token}
- * 保护，与各服务已有的服务间凭据同一把密钥，不额外引入新配置项。</p>
+ * <p>只剩两项：是否开启、投到哪个绑定。接收地址、队列容量、重试次数、兜底文件路径
+ * 这些都已交给消息中间件，不再由业务代码配置。</p>
  *
- * <p>本地开发可直接用默认值；容器部署时通过环境变量
- * {@code AUDIT_COLLECTOR_URL} 覆盖为服务名地址或内网域名。</p>
+ * <p>输出绑定本身（主题、binder、发送超时）定义在 common-web 的 {@code audit-mq.yml}，
+ * 各服务通过 {@code spring.config.import} 引入即可，不需要逐服务抄一份。</p>
  *
  * @author order-system
  * @date 2026-11-30
@@ -20,39 +20,14 @@ import org.springframework.stereotype.Component;
 public class AuditProperties {
 
     /**
-     * 是否开启上报。关闭后仅保留本地 AUDIT 日志通道，不产生网络调用。
+     * 是否开启上报。关闭后仅保留本地 AUDIT 日志通道，不产生任何网络调用。
      */
     private boolean enabled = true;
 
     /**
-     * 审计事件接收地址。
+     * 输出绑定名，需与 {@code audit-mq.yml} 中的 binding 名一致。
      */
-    private String collectorUrl = "http://127.0.0.1:9111/internal/audit/events";
-
-    /**
-     * 本地待发队列容量。队列满时直接落兜底文件，不阻塞业务线程。
-     */
-    private int queueCapacity = 1024;
-
-    /**
-     * 上报失败时的兜底文件。启动后按分钟回放，成功即移除。
-     */
-    private String fallbackFile = "logs/audit/pending.log";
-
-    /**
-     * 单次上报的 HTTP 超时秒数。
-     */
-    private int timeoutSeconds = 2;
-
-    /**
-     * 兜底文件的单行最大保留条数，超出后丢弃最旧行，避免磁盘被无限占用。
-     */
-    private int fallbackMaxLines = 5000;
-
-    /**
-     * 兜底文件回放间隔毫秒数。
-     */
-    private long replayDelayMs = 60_000L;
+    private String bindingName = "auditEvents-out-0";
 
     public boolean isEnabled() {
         return enabled;
@@ -62,51 +37,11 @@ public class AuditProperties {
         this.enabled = enabled;
     }
 
-    public String getCollectorUrl() {
-        return collectorUrl;
+    public String getBindingName() {
+        return bindingName;
     }
 
-    public void setCollectorUrl(String collectorUrl) {
-        this.collectorUrl = collectorUrl;
-    }
-
-    public int getQueueCapacity() {
-        return queueCapacity;
-    }
-
-    public void setQueueCapacity(int queueCapacity) {
-        this.queueCapacity = queueCapacity;
-    }
-
-    public String getFallbackFile() {
-        return fallbackFile;
-    }
-
-    public void setFallbackFile(String fallbackFile) {
-        this.fallbackFile = fallbackFile;
-    }
-
-    public int getTimeoutSeconds() {
-        return timeoutSeconds;
-    }
-
-    public void setTimeoutSeconds(int timeoutSeconds) {
-        this.timeoutSeconds = timeoutSeconds;
-    }
-
-    public int getFallbackMaxLines() {
-        return fallbackMaxLines;
-    }
-
-    public void setFallbackMaxLines(int fallbackMaxLines) {
-        this.fallbackMaxLines = fallbackMaxLines;
-    }
-
-    public long getReplayDelayMs() {
-        return replayDelayMs;
-    }
-
-    public void setReplayDelayMs(long replayDelayMs) {
-        this.replayDelayMs = replayDelayMs;
+    public void setBindingName(String bindingName) {
+        this.bindingName = bindingName;
     }
 }

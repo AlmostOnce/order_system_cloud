@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  审计日志的公共配置，随 common-web 分发。
+
+  各服务的 logback-spring.xml 只需 <include resource="audit-logback.xml"/>，
+  不再各自复制一份 appender 配置——改保留期或滚动策略只改这里。
+
+  两个通道：
+  - AUDIT：审计事实，单独落文件并进控制台，供归档与人工回溯；
+  - AUDIT_TRANSPORT：投递失败等运维告警，只进控制台，不写审计事实文件。
+
+  审计事实与数据库是「互不替代」的关系：库供页面检索，文件是进程崩溃时仍然存在的
+  最后一道痕迹。
+-->
+<configuration>
+
+    <springProperty scope="context" name="APP_NAME" source="spring.application.name" defaultValue="app"/>
+
+    <property name="AUDIT_LOG_PATH" value="${AUDIT_LOG_PATH:-logs/audit/${APP_NAME}-audit.log}"/>
+
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <appender name="AUDIT_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${AUDIT_LOG_PATH}</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${AUDIT_LOG_PATH}.%d{yyyy-MM-dd}.%i.gz</fileNamePattern>
+            <maxFileSize>50MB</maxFileSize>
+            <!-- 审计留存 180 天；更长的保留期交给归档与冷存储，不在本地无限堆积。 -->
+            <maxHistory>180</maxHistory>
+            <totalSizeCap>5GB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %msg%n</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <!--
+      异步写入：审计不能成为业务响应时间的变量。队列满时丢弃最旧事件而不是阻塞线程，
+      丢掉的那条仍在数据库路径上（或反之），不靠单一路径保证。
+    -->
+    <appender name="AUDIT_ASYNC" class="ch.qos.logback.classic.AsyncAppender">
+        <queueSize>2048</queueSize>
+        <discardingThreshold>0</discardingThreshold>
+        <neverBlock>true</neverBlock>
+        <includeCallerData>false</includeCallerData>
+        <appender-ref ref="AUDIT_FILE"/>
+    </appender>
+
+    <!-- additivity=false：审计行不再冒泡到 root，避免在业务日志里重复一遍。 -->
+    <logger name="AUDIT" level="INFO" additivity="false">
+        <appender-ref ref="AUDIT_ASYNC"/>
+        <appender-ref ref="CONSOLE"/>
+    </logger>
+
+    <!-- 传输告警只进控制台：它不是审计事实，混进审计文件会干扰检索。 -->
+    <logger name="AUDIT_TRANSPORT" level="WARN" additivity="false">
+        <appender-ref ref="CONSOLE"/>
+    </logger>
+
+</configuration>
