@@ -1,6 +1,7 @@
 package com.hbue.ordering.coupon.controller;
 
 import com.hbue.ordering.common.response.ApiResponse;
+import com.hbue.ordering.common.web.audit.Audited;
 import com.hbue.ordering.coupon.dto.CouponTemplateCreateRequest;
 import com.hbue.ordering.coupon.service.CouponService;
 import com.hbue.ordering.coupon.vo.CouponTemplateVO;
@@ -50,6 +51,7 @@ public class CouponManagementController {
      * 创建平台预算承担的满减券草稿，不接受客户端指定发行方或出资方。
      */
     @PostMapping
+    @Audited(action = "COUPON_TEMPLATE_CREATE", targetType = "COUPON_TEMPLATE")
     public ApiResponse<CouponTemplateVO> createTemplate(
             @AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody CouponTemplateCreateRequest request
@@ -61,6 +63,7 @@ public class CouponManagementController {
      * 发布草稿，领取是否开放仍受模板时间窗和总量限制。
      */
     @PostMapping("/{templateId}/publish")
+    @Audited(action = "COUPON_TEMPLATE_PUBLISH", targetType = "COUPON_TEMPLATE", targetId = "#templateId")
     public ApiResponse<Void> publish(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("templateId") @Positive Long templateId
@@ -73,6 +76,7 @@ public class CouponManagementController {
      * 只停止新增领取，不影响已经领取的券。
      */
     @PostMapping("/{templateId}/stop-claims")
+    @Audited(action = "COUPON_CLAIMS_STOP", targetType = "COUPON_TEMPLATE", targetId = "#templateId")
     public ApiResponse<Void> stopClaims(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("templateId") @Positive Long templateId
@@ -85,6 +89,7 @@ public class CouponManagementController {
      * 停止新锁券并撤销尚未锁定的用户券。
      */
     @PostMapping("/{templateId}/stop-use")
+    @Audited(action = "COUPON_USE_STOP", targetType = "COUPON_TEMPLATE", targetId = "#templateId")
     public ApiResponse<Void> stopUse(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("templateId") @Positive Long templateId

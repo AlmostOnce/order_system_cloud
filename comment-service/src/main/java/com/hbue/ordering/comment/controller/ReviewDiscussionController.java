@@ -7,6 +7,7 @@ import com.hbue.ordering.comment.service.ReviewDiscussionService;
 import com.hbue.ordering.comment.vo.ReviewDiscussionPageVO;
 import com.hbue.ordering.comment.vo.ReviewDiscussionVO;
 import com.hbue.ordering.common.response.ApiResponse;
+import com.hbue.ordering.common.web.audit.Audited;
 import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -159,6 +160,7 @@ public class ReviewDiscussionController {
      */
     @PostMapping("/discussions/{discussionId}/hide")
     @PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER','SYSTEM_ADMIN')")
+    @Audited(action = "DISCUSSION_HIDE", targetType = "DISCUSSION", targetId = "#id")
     public ApiResponse<Void> hide(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("discussionId") String id) {

@@ -6,6 +6,7 @@ import com.hbue.ordering.comment.service.WindowReviewService;
 import com.hbue.ordering.comment.vo.WindowReviewPageVO;
 import com.hbue.ordering.comment.vo.WindowReviewVO;
 import com.hbue.ordering.common.response.ApiResponse;
+import com.hbue.ordering.common.web.audit.Audited;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -62,6 +63,7 @@ public class WindowReviewController {
      */
     @PutMapping("/{reviewId}")
     @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER','SYSTEM_ADMIN')")
+    @Audited(action = "REVIEW_UPDATE", targetType = "REVIEW", targetId = "#reviewId", roles = {"STALL_MANAGER", "RESTAURANT_MANAGER", "GENERAL_MANAGER", "SYSTEM_ADMIN"})
     public ApiResponse<WindowReviewVO> revise(@AuthenticationPrincipal Jwt jwt,
                                               @PathVariable("reviewId") String reviewId,
                                               @Valid @RequestBody UpdateWindowReviewRequest body) {
@@ -79,6 +81,7 @@ public class WindowReviewController {
      */
     @DeleteMapping("/{reviewId}")
     @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER','SYSTEM_ADMIN')")
+    @Audited(action = "REVIEW_DELETE", targetType = "REVIEW", targetId = "#reviewId", roles = {"STALL_MANAGER", "RESTAURANT_MANAGER", "GENERAL_MANAGER", "SYSTEM_ADMIN"})
     public ApiResponse<Void> remove(@AuthenticationPrincipal Jwt jwt,
                                     @PathVariable("reviewId") String reviewId) {
         reviews.remove(Long.valueOf(jwt.getSubject()), roles(jwt), reviewId);

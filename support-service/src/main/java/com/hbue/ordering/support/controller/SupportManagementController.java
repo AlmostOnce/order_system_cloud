@@ -1,6 +1,7 @@
 package com.hbue.ordering.support.controller;
 
 import com.hbue.ordering.common.response.ApiResponse;
+import com.hbue.ordering.common.web.audit.Audited;
 import com.hbue.ordering.support.dto.SupportCloseRequest;
 import com.hbue.ordering.support.dto.SupportInternalNoteRequest;
 import com.hbue.ordering.support.dto.SupportReplyRequest;
@@ -107,6 +108,7 @@ public class SupportManagementController {
      * @return 受理后的工单详情
      */
     @PostMapping("/{ticketId}/accept")
+    @Audited(action = "TICKET_ACCEPT", targetType = "TICKET", targetId = "#ticketId")
     public ApiResponse<SupportManagementTicketVO> accept(
             @AuthenticationPrincipal Jwt jwt,
             Authentication auth,
@@ -124,6 +126,7 @@ public class SupportManagementController {
      * @return 回复后的工单详情
      */
     @PostMapping("/{ticketId}/reply")
+    @Audited(action = "TICKET_REPLY", targetType = "TICKET", targetId = "#ticketId")
     public ApiResponse<SupportManagementTicketVO> reply(
             @AuthenticationPrincipal Jwt jwt,
             Authentication auth,
@@ -142,6 +145,7 @@ public class SupportManagementController {
      * @return 添加后的工单详情
      */
     @PostMapping("/{ticketId}/notes")
+    @Audited(action = "TICKET_NOTE_ADD", targetType = "TICKET", targetId = "#ticketId")
     public ApiResponse<SupportManagementTicketVO> addInternalNote(
             @AuthenticationPrincipal Jwt jwt,
             Authentication auth,
@@ -160,6 +164,7 @@ public class SupportManagementController {
      * @return 关闭后的工单详情
      */
     @PostMapping("/{ticketId}/close")
+    @Audited(action = "TICKET_CLOSE", targetType = "TICKET", targetId = "#ticketId")
     public ApiResponse<SupportManagementTicketVO> close(
             @AuthenticationPrincipal Jwt jwt,
             Authentication auth,

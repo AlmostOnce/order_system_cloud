@@ -8,6 +8,7 @@ import com.hbue.ordering.comment.service.RatingSummaryService;
 import com.hbue.ordering.comment.vo.CommentPageVO;
 import com.hbue.ordering.comment.vo.CommentVO;
 import com.hbue.ordering.common.response.ApiResponse;
+import com.hbue.ordering.common.web.audit.Audited;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -76,6 +77,7 @@ public class CommentController {
      */
     @PutMapping("/{commentId}")
     @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER','SYSTEM_ADMIN')")
+    @Audited(action = "COMMENT_UPDATE", targetType = "COMMENT", targetId = "#commentId", roles = {"STALL_MANAGER", "RESTAURANT_MANAGER", "GENERAL_MANAGER", "SYSTEM_ADMIN"})
     public ApiResponse<CommentVO> revise(@AuthenticationPrincipal Jwt jwt,
                                          @PathVariable("commentId") String commentId,
                                          @Valid @RequestBody UpdateCommentRequest body) {
@@ -93,6 +95,7 @@ public class CommentController {
      */
     @DeleteMapping("/{commentId}")
     @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER','SYSTEM_ADMIN')")
+    @Audited(action = "COMMENT_DELETE", targetType = "COMMENT", targetId = "#commentId", roles = {"STALL_MANAGER", "RESTAURANT_MANAGER", "GENERAL_MANAGER", "SYSTEM_ADMIN"})
     public ApiResponse<Void> remove(@AuthenticationPrincipal Jwt jwt,
                                     @PathVariable("commentId") String commentId) {
         comments.remove(Long.valueOf(jwt.getSubject()), roles(jwt), commentId);

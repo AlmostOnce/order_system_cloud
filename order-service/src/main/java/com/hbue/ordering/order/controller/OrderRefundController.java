@@ -1,6 +1,7 @@
 package com.hbue.ordering.order.controller;
 
 import com.hbue.ordering.common.response.ApiResponse;
+import com.hbue.ordering.common.web.audit.Audited;
 import com.hbue.ordering.order.dto.request.RefundApplyRequest;
 import com.hbue.ordering.order.dto.request.RefundDecisionRequest;
 import com.hbue.ordering.order.service.OrderRefundService;
@@ -83,6 +84,7 @@ public class OrderRefundController {
      */
     @PostMapping("/refunds/{refundId}/decision")
     @PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER')")
+    @Audited(action = "REFUND_DECISION", targetType = "REFUND", targetId = "#refundId")
     public ApiResponse<RefundVO> decide(@AuthenticationPrincipal Jwt jwt, @PathVariable("refundId") @Positive Long refundId,
                                         @Valid @RequestBody RefundDecisionRequest request) {
         return ApiResponse.success(refunds.decide(user(jwt), role(jwt, "RESTAURANT_MANAGER") || role(jwt, "GENERAL_MANAGER"), role(jwt, "GENERAL_MANAGER"), refundId, request));

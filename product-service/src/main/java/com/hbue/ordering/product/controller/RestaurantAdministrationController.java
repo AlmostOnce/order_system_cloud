@@ -1,6 +1,7 @@
 package com.hbue.ordering.product.controller;
 
 import com.hbue.ordering.common.response.ApiResponse;
+import com.hbue.ordering.common.web.audit.Audited;
 import com.hbue.ordering.common.web.media.ImageFileRequest;
 import com.hbue.ordering.product.dto.request.RestaurantSaveRequest;
 import com.hbue.ordering.product.service.RestaurantAdministrationService;
@@ -71,6 +72,7 @@ public class RestaurantAdministrationController {
      * @return 新建餐厅
      */
     @PostMapping
+    @Audited(action = "RESTAURANT_CREATE", targetType = "RESTAURANT")
     public ApiResponse<RestaurantAdminVO> createRestaurant(
             @AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody RestaurantSaveRequest request
@@ -92,6 +94,7 @@ public class RestaurantAdministrationController {
      * @return 更新后的餐厅
      */
     @PutMapping("/{restaurantId}")
+    @Audited(action = "RESTAURANT_UPDATE", targetType = "RESTAURANT", targetId = "#restaurantId")
     public ApiResponse<RestaurantAdminVO> updateRestaurant(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("restaurantId") @Positive Long restaurantId,
@@ -118,6 +121,7 @@ public class RestaurantAdministrationController {
      * @return 更新后的餐厅
      */
     @PutMapping("/{restaurantId}/image")
+    @Audited(action = "RESTAURANT_IMAGE_UPDATE", targetType = "RESTAURANT", targetId = "#restaurantId")
     public ApiResponse<RestaurantAdminVO> updateRestaurantImage(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("restaurantId") @Positive Long restaurantId,
@@ -140,6 +144,7 @@ public class RestaurantAdministrationController {
      * @return 空成功响应
      */
     @DeleteMapping("/{restaurantId}")
+    @Audited(action = "RESTAURANT_DISABLE", targetType = "RESTAURANT", targetId = "#restaurantId")
     public ApiResponse<Void> disableRestaurant(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("restaurantId") @Positive Long restaurantId

@@ -1,6 +1,7 @@
 package com.hbue.ordering.product.controller;
 
 import com.hbue.ordering.common.response.ApiResponse;
+import com.hbue.ordering.common.web.audit.Audited;
 import com.hbue.ordering.product.dto.request.ProductSpecificationsSaveRequest;
 import com.hbue.ordering.product.service.ProductSpecificationService;
 import com.hbue.ordering.product.vo.ProductSpecificationGroupVO;
@@ -49,6 +50,7 @@ public class ProductSpecificationController {
      * 完整替换启用配置；请求校验失败或范围越权时不会写入任何记录。
      */
     @PutMapping
+    @Audited(action = "PRODUCT_SPECIFICATION_REPLACE", targetType = "PRODUCT", targetId = "#productId")
     public ApiResponse<List<ProductSpecificationGroupVO>> replace(
             @AuthenticationPrincipal Jwt jwt, @PathVariable("productId") @Positive Long productId,
             @Valid @RequestBody ProductSpecificationsSaveRequest request) {

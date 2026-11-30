@@ -1,6 +1,7 @@
 package com.hbue.ordering.product.controller;
 
 import com.hbue.ordering.common.response.ApiResponse;
+import com.hbue.ordering.common.web.audit.Audited;
 import com.hbue.ordering.product.dto.request.ProductCategorySaveRequest;
 import com.hbue.ordering.product.dto.request.ProductSaveRequest;
 import com.hbue.ordering.product.dto.request.WindowSaveRequest;
@@ -75,6 +76,7 @@ public class ProductAdministrationController {
      * @return 新建窗口
      */
     @PostMapping("/windows")
+    @Audited(action = "WINDOW_CREATE", targetType = "WINDOW")
     public ApiResponse<WindowAdminVO> createWindow(
             @AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody WindowSaveRequest request
@@ -96,6 +98,7 @@ public class ProductAdministrationController {
      * @return 更新后的窗口
      */
     @PutMapping("/windows/{windowId}")
+    @Audited(action = "WINDOW_UPDATE", targetType = "WINDOW", targetId = "#windowId")
     public ApiResponse<WindowAdminVO> updateWindow(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("windowId") @Positive Long windowId,
@@ -118,6 +121,7 @@ public class ProductAdministrationController {
      * @return 空成功响应
      */
     @DeleteMapping("/windows/{windowId}")
+    @Audited(action = "WINDOW_DISABLE", targetType = "WINDOW", targetId = "#windowId")
     public ApiResponse<Void> disableWindow(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("windowId") @Positive Long windowId
@@ -155,6 +159,7 @@ public class ProductAdministrationController {
      * @return 新建分类
      */
     @PostMapping("/windows/{windowId}/categories")
+    @Audited(action = "CATEGORY_CREATE", targetType = "CATEGORY")
     public ApiResponse<ProductCategoryAdminVO> createCategory(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("windowId") @Positive Long windowId,
@@ -178,6 +183,7 @@ public class ProductAdministrationController {
      * @return 更新后的分类
      */
     @PutMapping("/categories/{categoryId}")
+    @Audited(action = "CATEGORY_UPDATE", targetType = "CATEGORY", targetId = "#categoryId")
     public ApiResponse<ProductCategoryAdminVO> updateCategory(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("categoryId") @Positive Long categoryId,
@@ -200,6 +206,7 @@ public class ProductAdministrationController {
      * @return 空成功响应
      */
     @DeleteMapping("/categories/{categoryId}")
+    @Audited(action = "CATEGORY_DISABLE", targetType = "CATEGORY", targetId = "#categoryId")
     public ApiResponse<Void> disableCategory(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("categoryId") @Positive Long categoryId
@@ -240,6 +247,7 @@ public class ProductAdministrationController {
      * @return 新建菜品
      */
     @PostMapping("/windows/{windowId}/products")
+    @Audited(action = "PRODUCT_CREATE", targetType = "PRODUCT")
     public ApiResponse<ProductAdminVO> createProduct(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("windowId") @Positive Long windowId,
@@ -283,6 +291,7 @@ public class ProductAdministrationController {
      * @return 更新后的菜品
      */
     @PutMapping("/products/{productId}")
+    @Audited(action = "PRODUCT_UPDATE", targetType = "PRODUCT", targetId = "#productId")
     public ApiResponse<ProductAdminVO> updateProduct(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("productId") @Positive Long productId,
@@ -305,6 +314,7 @@ public class ProductAdministrationController {
      * @return 空成功响应
      */
     @DeleteMapping("/products/{productId}")
+    @Audited(action = "PRODUCT_DISABLE", targetType = "PRODUCT", targetId = "#productId")
     public ApiResponse<Void> disableProduct(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("productId") @Positive Long productId

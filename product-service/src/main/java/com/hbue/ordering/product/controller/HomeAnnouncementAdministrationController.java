@@ -1,6 +1,7 @@
 package com.hbue.ordering.product.controller;
 
 import com.hbue.ordering.common.response.ApiResponse;
+import com.hbue.ordering.common.web.audit.Audited;
 import com.hbue.ordering.product.dto.request.HomeAnnouncementSaveRequest;
 import com.hbue.ordering.product.service.HomeAnnouncementService;
 import com.hbue.ordering.product.vo.HomeAnnouncementAdminVO;
@@ -72,6 +73,7 @@ public class HomeAnnouncementAdministrationController {
      * @return 新建后的公告
      */
     @PostMapping
+    @Audited(action = "ANNOUNCEMENT_CREATE", targetType = "ANNOUNCEMENT")
     public ApiResponse<HomeAnnouncementAdminVO> create(
             @AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody HomeAnnouncementSaveRequest request
@@ -90,6 +92,7 @@ public class HomeAnnouncementAdministrationController {
      * @return 更新后的公告
      */
     @PutMapping("/{announcementId}")
+    @Audited(action = "ANNOUNCEMENT_UPDATE", targetType = "ANNOUNCEMENT", targetId = "#announcementId")
     public ApiResponse<HomeAnnouncementAdminVO> update(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("announcementId") @Positive Long announcementId,
@@ -112,6 +115,7 @@ public class HomeAnnouncementAdministrationController {
      * @return 发布后的公告
      */
     @PostMapping("/{announcementId}/publish")
+    @Audited(action = "ANNOUNCEMENT_PUBLISH", targetType = "ANNOUNCEMENT", targetId = "#announcementId")
     public ApiResponse<HomeAnnouncementAdminVO> publish(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("announcementId") @Positive Long announcementId
@@ -129,6 +133,7 @@ public class HomeAnnouncementAdministrationController {
      * @return 下线后的公告
      */
     @PostMapping("/{announcementId}/offline")
+    @Audited(action = "ANNOUNCEMENT_OFFLINE", targetType = "ANNOUNCEMENT", targetId = "#announcementId")
     public ApiResponse<HomeAnnouncementAdminVO> offline(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("announcementId") @Positive Long announcementId
