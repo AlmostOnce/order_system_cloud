@@ -368,13 +368,15 @@ headers.set("X-Content-Type-Options", "nosniff");
 - [ ] 21MB 文件被拒，提示该组上限；26MB 被容器拒，错误可读
 - [ ] 历史数据的图片仍能正常显示（`bizType` 反查策略成功）
 
-**阶段 3**（已实现，运行期验收未做，见 §11.5）
+**阶段 3**（已实现，运行期验收未做，见 §12 的 F1）
 - [ ] 文档 key 填头像被拒
 - [ ] 他人上传的 key 被拒（403）
 - [ ] `bizRef` 不匹配被拒
+- [ ] 文档内容不带令牌被拒（401），带令牌返回 `attachment` + `private, no-store`
+- [ ] 图片内容仍匿名可取且 `public, max-age=3600`
 
 **上线前**
-- [ ] 经网关上传 20MB 文件成功，无超时、无内存溢出
+- [ ] 经网关上传 20MB 文件成功，无超时、无内存溢出（F2）
 - [ ] 磁盘剩余空间检查与告警阈值已配置
 
 ---
@@ -467,6 +469,8 @@ headers.set("X-Content-Type-Options", "nosniff");
 
 ### 11.4 仍未做
 
+> 本节口径停在阶段 2 结束时；后续状态统一以 §12 总账为准。
+
 | 项 | 原因 / 建议 |
 |---|---|
 | 阶段 4：MinIO | 触发条件未到（单副本、容量够） |
@@ -511,10 +515,93 @@ headers.set("X-Content-Type-Options", "nosniff");
 
 `tools/check-file-policy.py` 补的是 §8 风险表里「未知 bizType 改为拒绝，若旧客户端传了未登记的值会失败」这条的人工盲区：静态扫全部模块 `src/main/java` 里 `requireFileKey`/`requireImageKey`/`resolveUpdateKey`/`upload` 调用与 `*BIZ_TYPE*` 常量，与 `file.biz-types` 比对，同时校验 `file.upload-roles` 里的角色编码存在于 `RoleCode`。站内通知也用 `BIZ_TYPE_*` 命名（`COMMENT`/`COUPON`/`PAYMENT`），脚本按值形态过滤，不会把它们当成文件业务类型。
 
-仍未做：
+仍未做（已并入 §12 总账）：
 
-| 项 | 原因 |
+| 项 | 编号 | 原因 |
+|---|---|---|
+| 阶段 3 三条运行期验收 | F1 | 需要起 `file-service` + `support-service` + 网关实测；单测已覆盖同等分支，但不能替代真实链路 |
+| 工单文档附件 | F9 | 工单表只有 `image_file_keys`，加文档附件要改列、改前端上传组件，且当前没有用户提这个需求；`TICKET_ATTACHMENT` 已在配置中就位，等需求 |
+| `ManagedImageClient` 重命名 | — | 见 §9，等阶段 3 稳定后单独提交做机械替换 |
+
+### 11.6 内容访问分级与流式读写（2026-12-01）
+
+阶段 3 之后做了一次体检，发现放开文档组前有三处硬缺口：内容接口对文档仍匿名且可被公共缓存、上传下载全程整块进内存、文件名不截断会让超长名落库失败变成 500。三项一并修掉。
+
+| 文件 | 改动 |
 |---|---|
-| 阶段 3 三条运行期验收 | 需要起 `file-service` + `support-service` + 网关实测；单测已覆盖同等分支，但不能替代真实链路 |
-| 工单文档附件 | 工单表只有 `image_file_keys`，加文档附件要改列、改前端上传组件，且当前没有用户提这个需求；`TICKET_ATTACHMENT` 已在配置中就位，等需求 |
-| `ManagedImageClient` 重命名 | 见 §9，等阶段 3 稳定后单独提交做机械替换 |
+| `FileController.loadContent` | 禁止内联的组要求请求已认证，未登录抛 `COMMON_401`；缓存按组分流（图片 `public, max-age=3600`，文档 `private, no-store`）；文件名按 RFC 5987 编码；响应体改流式并显式写 `Content-Length` |
+| `FileController`（新增内部类） | `SizedInputStreamResource`：覆写 `contentLength()`，避免 `InputStreamResource` 依赖流自身 `available()` 得出错误长度 |
+| `FileStorage` | `store(String, InputStream)` 取代整块写入，新增 `loadStream`；`store(String, byte[])` 保留为 default，仅供小内容与测试 |
+| `LocalFileStorage` | `Files.copy` 流式落盘、`Files.newInputStream` 流式读取；文件缺失在打开流时就失败，控制器仍能返回 404 |
+| `FileStorageServiceImpl.upload` | 只读文件头 32 字节做识别；摘要改 `MessageDigest` 分块更新；写盘走流；`resolveOriginalName` 按码点截断到 255 |
+| `FileContent` | `byte[] content` → `InputStream contentStream`，新增 `contentLength` |
+| `FileSecurityConfig` | 不改匹配规则，只补注释说明「过滤链放行 ≠ 内容公开」，避免后来者把 `/files/*/content` 改成 `authenticated()` 连图片一起打掉 |
+
+四条判断：
+
+1. **访问级别由类型组推导，不新增配置项。** 内联意味着内容会被页面直接引用，必然匿名；禁止内联的组没有匿名的理由。再加一个 `auth-required` 开关会多一个漏配点，且漏配的后果是图片全 401（配成宽松则文档裸奔），不如按 `inline` 推导。
+2. **不能在 `FileSecurityConfig` 里按路径收紧。** 过滤链在查库之前，那一刻不知道文件键属于哪个组；按路径 `authenticated()` 会把所有图片一起打死。判定必须放在拿到策略之后，也就是控制器。
+3. **缓存与访问级别同源。** 一个需要登录才能取的文件如果还带 `public` 缓存，逻辑删除后中间层仍会供出去，等于把访问控制做成了摆设。
+4. **保留 `<img>` 的匿名路径不动。** 图片是当前唯一在用的类型，任何收紧都会立刻影响九个调用点；分级只在文档组生效，改动对现有行为零影响。
+
+验证结果：
+
+| 项 | 结果 |
+|---|---|
+| 离线编译 `file-service` 主源码 | ✅ 19 个源文件，exit=0 |
+| 离线编译测试源码 | ✅ 6 个源文件，exit=0 |
+| `FileControllerTest`（新增） | ✅ 5/5（文档未登录 401、文档附件且 `private, no-store`、图片匿名且 `public`、文件名换行被清洗、长度为 0 时不写 `Content-Length`） |
+| `FileStorageServiceImplTest` | ✅ 17/17（新增「不调用 `getBytes()`」「超长文件名截断到 255」「内容流带回声明长度」） |
+| `LocalFileStorageTest` | ✅ 6/6（新增流式写入覆盖不残留旧尾部、缺失文件抛 404 而非空流） |
+| file-service 全部测试 | ✅ 47/47（5+4+6+17+9+6） |
+
+仍未做（已并入 §12 总账，本节只留当时的判断）：
+
+| 项 | 编号 | 原因 |
+|---|---|---|
+| 内容分级运行期验收 | F1 | 单测覆盖了同等分支，但没起 `file-service` + 网关真实链路 |
+| `Range` / 206 断点续传 | F12 | 流式化之后只需在控制器切分区间，但 20MB 上限下收益有限 |
+| 业务侧调用删除接口 | F4 | 换头像、删评价图后旧文件仍 active，磁盘只增不减；需按业务生命周期补调用或加孤儿扫描 |
+| 文档组前端下载封装 | F8 | 尚无业务引用 `TICKET_ATTACHMENT`，接入时需配 `fetch` + Blob 或 `uni.downloadFile` |
+
+---
+
+## 12. 未完成事项总账（2026-12-01）
+
+§11.4、§11.5、§11.6 各留了一份「仍未做」，口径停在各自阶段，分开写容易漏读、也容易把同一件事记两遍。从本节起**只在这里维护**，其余各节只保留编号指针。编号 `F` 开头（File），引用时写「§12 的 F3」即可。
+
+已闭环、不必重复评估的：文档组匿名下载与公共缓存、上传下载整块进内存、超长文件名落库 500、`SUPPORT_IMAGE` 漏登记、中文文件名乱码、容器超限错误不可读。这些在 §11.5 / §11.6 有对应改动记录。
+
+### 12.1 上线前必做
+
+| 编号 | 项 | 现状与后果 | 验收 / 修法 | 落点 |
+|---|---|---|---|---|
+| F1 | 内容分级运行期验收 | 单测覆盖了同等分支，但没起过 `file-service` + 网关真实链路。文档组某天被放开时，401 与 `private, no-store` 是否真的生效无人验证——单测断言的是控制器返回的响应头，容器与网关还有一层可能改写 | 按 §7 阶段 3 的清单逐条走：文档键不带令牌 401、带令牌 `attachment` + `private, no-store`、图片仍匿名 `public, max-age=3600`、文档键填头像被拒、他人键 403、`bizRef` 不匹配被拒 | `file-service` + 网关 + 任一有账号的业务服务 |
+| F2 | 20MB 经网关实测 | 网关是普通 `Path` 转发、body 流式透传，理论上不需要 `max-in-memory-size`；但耗时、连接超时、反向代理缓冲区都未实测。这是唯一可能在上线当天才发现的问题 | 传 20MB PDF 与 20MB 图片各一次，记录耗时与响应码；若网关有前置 Nginx，同时确认 `client_max_body_size` | 网关 `application.yml`，无问题则不改 |
+| F3 | 缺省类型 `OTHER` 没有启动校验 | `requireRegisteredBizType` 留空直接返回字面量 `OTHER`，**不校验其是否已登记**。若配置里删掉 `OTHER`，请求会带着 `policy == null` 走到 `requireSizeWithin`，抛 `INTERNAL_ERROR`（500）「文件类型策略缺失」——客户端看到的是一句与自身无关的内核错误。`tools/check-file-policy.py` 能发现（`OTHER` 未登记），但那是人工运行的静态检查，不是启动拦截 | 二选一：① 保留「留空按 OTHER」，在 `FilePolicyProperties` 启动校验追加「`biz-types` 必须包含 `OTHER`」；② 不再兼容旧客户端，留空改抛 400「必须指定业务类型」。前端 `httpUploadImage(filePath, bizType, bizRef)` 的 `bizType` 本就是必填参数，②更干净，但会打断任何绕过前端直接调接口的脚本 | `FilePolicyProperties` / `FileStorageServiceImpl`，约 10 行 + 一条单测 |
+
+### 12.2 有真实缺口，等需求或排期
+
+| 编号 | 项 | 现状与后果 | 何时做 / 修法 | 落点 |
+|---|---|---|---|---|
+| F4 | 业务侧从不删文件 | 全仓没有任何地方调 `DELETE /files/{fileKey}`。换头像、删评价图、撤下菜品图之后，旧文件仍是 `is_deleted=0`，物理文件也保留，**磁盘只增不减**。`check-image-references.py` 校验的是静态契约，不是孤儿扫描 | 两条路可并行：换图/删图时顺手删旧键（精确，但漏一处就有一个孤儿）；定期扫描 `file_db` 与磁盘比对（兜底，但要防误删仍在引用的文件）。建议先做前者 | 各业务服务；扫描脚本放 `tools/` |
+| F5 | 单用户上传频率限制 | §8 风险表已列，未落。当前只有大小与角色两道闸；`multipart` 上限抬到 25MB 后 DoS 面变大 | 网关联 `RequestRateLimiter` 按用户维度限，或在 `FileController` 按 `uploaderId` 计数 | 网关或 `FileController` |
+| F6 | 磁盘水位与残留清理 | 本地盘被大文件写满会让所有服务一起挂，目前零预警 | §8 已列：水位告警 + 定期清 `is_deleted=1` 且引用为零的残留 | 运维 + `tools/` |
+| F7 | 上传/删除审计 | §6 标「待定」，`file-service` 没有 `ManagementAuditLogger` 调用。上传量大、噪声高；**删除**才是需要留痕的管理动作 | 只补 `FILE_DELETE`（谁删了谁的文件、是否管理员），上传暂不记 | `FileStorageServiceImpl.delete` |
+| F8 | 文档组前端下载封装 | 尚无业务引用 `TICKET_ATTACHMENT`。文档组要求登录，不能再直接 `<a href>`，需 `fetch` + Blob 或 `uni.downloadFile` 带 `Authorization` | 接入第一个文档需求时一并写，别提前造一套没人用的下载组件 | `order_system_cloud_user` |
+| F9 | 工单文档附件 | 工单表只有 `image_file_keys`；加文档附件要改列、改 DTO、改前端上传组件，而目前没有用户提这个需求。`TICKET_ATTACHMENT` 已在配置中就位（`check-file-policy.py` 会一直提示「仅登记未使用」） | 有真实需求时做；届时同时覆盖 F8 | `support-service` + 前端 |
+| F11 | 元数据接口返回过多 | `GET /files/{fileKey}` 对外仍返回 `sha256` 与 `bizType`（`bizRef`/`uploaderId` 已 `@JsonIgnore`）。摘要对外没有用处，却能被用来确认「某文件是否在库中」 | 直接删这两个字段，或只在内部接口返回 | `FileMetaVO` |
+| F12 | `Range` / 206 断点续传 | 流式化之后只需在控制器切分区间与补 `Accept-Ranges`；20MB 上限下收益有限，弱网预览 PDF 时才有感知 | 有大文件或弱网预览需求时 | `FileController` |
+
+### 12.3 触发条件未到
+
+| 编号 | 项 | 触发条件 |
+|---|---|---|
+| F10 | MinIO / S3 存储实现 | 见 D6：单副本、容量够，现在换会让本期验证失效。多实例部署或单机盘不够时再动 |
+| F13 | 历史库 `biz_type` 列注释 | `V1` 的注释只对新建库生效，已有库仍是旧文案。不影响功能，按需手工 `ALTER` |
+| — | `ManagedImageClient` 重命名 | 见 §9：纯机械替换，等阶段 3 稳定后单独提交，不夹在功能改动里 |
+| — | SVG / docx / 压缩包 / 病毒扫描 | 见 §9，均为主动排除而非遗漏 |
+
+### 12.4 优先级判断
+
+只有 F1、F2 是真正的上线闸门——它们验证的是「已经写好的代码在真实链路里是否成立」，不做等于没验。F3 是十分钟能修的确定缺陷，顺手做掉比排期划算。F4–F9、F11–F12 都不影响当前图片链路可用性，按需求驱动，不建议提前实现：文件服务现在零文档调用方，为一个不存在的场景先铺代码，只会增加下次改动时要同步的面。

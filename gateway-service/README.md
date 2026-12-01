@@ -68,7 +68,7 @@
 | `POST /api/auth/login`、`/auth/refresh`、`/auth/captcha` | 登录与令牌 |
 | `POST /auth/register`、`/auth/registration/*`、`/auth/email-enrollment/*`、`/auth/password-reset/*` | 注册与凭据恢复 |
 | `POST /api/users/me/deletion/cancel` | 注销撤回：冷静期内无正常令牌，凭 10 分钟一次性撤回令牌（校验在用户服务） |
-| `GET /api/files/*/content` | 匿名图片内容 |
+| `GET /api/files/*/content` | 匿名图片内容；文档类内容仍需登录，由文件服务按类型组判定 |
 | `GET /api/notifications/ws` | WebSocket 握手（票据由通知服务校验） |
 | `/actuator/health`、swagger | 健康与文档 |
 

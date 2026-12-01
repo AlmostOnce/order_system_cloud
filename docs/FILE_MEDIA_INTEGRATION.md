@@ -22,8 +22,10 @@
 `ManagedImageClient`（`ManagedFileClient` 固定声明 `IMAGE` 组的薄包装）默认访问文件服务 `http://localhost:9102`，可用 `FILE_SERVICE_BASE_URL` 指定地址。内部元数据端点为
 `/internal/files/{fileKey}`，使用 `INTERNAL_SCOPE_TOKEN` 校验，回传 `fileGroup` 供调用方比对，不接受客户端提供的远程 URL。公开文件元数据隐藏上传者和业务引用，防止泄露用户内部主键。
 
-网关仅允许匿名 `GET /api/files/*/content`，与文件服务内容读取规则一致；元数据、上传和删除仍需认证。前端把文件服务返回的
+网关与文件服务都在过滤链上匿名放行 `GET /api/files/*/content`，但内容是否真的能匿名取得由文件所属类型组决定：图片组匿名可取、允许公共缓存；禁止内联的文档组要求请求已认证（未登录 401），响应为 `private, no-store`，防止代理缓存把已删除的凭证继续供出去。元数据、上传和删除仍需认证。前端把文件服务返回的
 localhost 内容地址转换到当前 API_BASE_URL，便于手机访问。
+
+因此图片类内容仍可写成 `<img src>` 直接引用；文档类内容不能用 `<a href>` 直链，需要 `fetch` + Blob（Web）或 `uni.downloadFile` 带 `Authorization` 头（App / 小程序）。这是刻意的取舍：文件键可以外流，但它不应该是凭证。
 
 ## 前端入口
 
