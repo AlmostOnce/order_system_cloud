@@ -51,7 +51,8 @@ class UserServiceImplBootstrapTest {
                 userDataScopeService,
                 auditLogger,
                 org.mockito.Mockito.mock(com.hbue.ordering.user.service.EmailVerification.class)
-                , org.mockito.Mockito.mock(com.hbue.ordering.user.service.EmailOwnershipService.class));
+                , org.mockito.Mockito.mock(com.hbue.ordering.user.service.EmailOwnershipService.class)
+                , org.mockito.Mockito.mock(com.hbue.ordering.common.web.media.ManagedFileClient.class));
         ReflectionTestUtils.setField(userService, "baseMapper", userMapper);
     }
 

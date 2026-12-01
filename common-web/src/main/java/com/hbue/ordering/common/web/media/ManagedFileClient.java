@@ -132,6 +132,55 @@ public class ManagedFileClient {
     }
 
     /**
+     * 按内容封禁文件并删除当前文件键（违规处置专用）。
+     *
+     * <p>封禁按「内容」生效：文件服务把该内容的对象键写入黑名单，此后同一内容换任何
+     * 文件键、传到任何业务位都无法再上传；随后逻辑删除当前文件键，直链立即 404。
+     * 幂等约定：目标文件键已删除（重复处置）时按成功返回，调用方无需先查再封。</p>
+     *
+     * @param fileKey    目标文件键
+     * @param reason     封禁原因，空值由文件服务用统一占位兜底
+     * @param operatorId 执行处置的管理员用户 ID
+     * @throws BusinessException 键格式错误、凭据缺失或文件服务不可用时抛出
+     */
+    public void banAndDeleteContent(String fileKey, String reason, Long operatorId) {
+        // 键必须是 32 位十六进制，避免把任意字符串当作键转发给文件服务。
+        String key = FileReferences.normalize(fileKey);
+        if (key == null) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "文件键不能为空");
+        }
+
+        // 没有内部凭据就无法证明调用方身份，宁可失败也不要以匿名身份发起封禁。
+        if (internalToken == null || internalToken.isBlank()) {
+            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "文件内部调用凭据未配置");
+        }
+
+        // 组装请求体；原因为空传空串，由文件服务统一占位，避免 Map.of 的空值限制。
+        java.util.Map<String, Object> payload = new java.util.HashMap<>();
+        payload.put("reason", reason == null ? "" : reason);
+        payload.put("operatorId", operatorId);
+
+        JsonNode response;
+        try {
+            response = client.post().uri("/internal/files/{key}/ban", key)
+                    .header("X-Internal-Token", internalToken)
+                    .body(payload)
+                    .retrieve().body(JsonNode.class);
+        } catch (HttpClientErrorException.NotFound exception) {
+            // 文件键已删除：重复处置按幂等成功处理，不再向调用方报错。
+            return;
+        } catch (RestClientException exception) {
+            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "文件服务暂不可用，请稍后重试");
+        }
+
+        // 非成功响应说明文件服务内部出错；封禁是处置动作，失败必须原样上抛，
+        // 否则调用方会清掉引用却没封住内容，留下「还能传回来」的口子。
+        if (response == null || !"COMMON_000".equals(response.path("code").asText())) {
+            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "封禁文件内容失败，请稍后重试");
+        }
+    }
+
+    /**
      * 调用文件服务内部接口读取元数据。
      *
      * @param key 文件键

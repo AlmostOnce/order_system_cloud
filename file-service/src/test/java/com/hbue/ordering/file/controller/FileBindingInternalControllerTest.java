@@ -95,6 +95,39 @@ class FileBindingInternalControllerTest {
     }
 
     /**
+     * 封禁端点只对正确内部凭据开放，并透传原因与操作者。
+     */
+    @Test
+    void shouldBanWithValidInternalToken() {
+        var response = controller.ban(TOKEN, KEY, new FileBindingInternalController.BanRequest("违规头像处置", 1L));
+
+        assertNull(response.getData());
+        org.mockito.Mockito.verify(files).banContent(KEY, "违规头像处置", 1L);
+    }
+
+    /**
+     * 请求体缺省时按 null 透传，由服务端用统一占位兜底，不因空体 400。
+     */
+    @Test
+    void shouldBanWithoutBody() {
+        controller.ban(TOKEN, KEY, null);
+
+        org.mockito.Mockito.verify(files).banContent(KEY, null, null);
+    }
+
+    /**
+     * 错误内部凭据调用封禁端点同样拒绝。
+     */
+    @Test
+    void shouldRejectBanWithWrongInternalToken() {
+        var exception = assertThrows(BusinessException.class,
+                () -> controller.ban("wrong", KEY, new FileBindingInternalController.BanRequest("x", 1L)));
+        assertEquals(CommonErrorCode.UNAUTHORIZED, exception.getErrorCode());
+        org.mockito.Mockito.verify(files, org.mockito.Mockito.never())
+                .banContent(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    /**
      * 构造文件元数据。
      *
      * @param bizType     业务类型

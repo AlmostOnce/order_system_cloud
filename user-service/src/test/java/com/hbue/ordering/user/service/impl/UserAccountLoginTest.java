@@ -27,7 +27,8 @@ class UserAccountLoginTest {
     private final com.hbue.ordering.user.service.EmailOwnershipService ownership = mock(com.hbue.ordering.user.service.EmailOwnershipService.class);
     private final UserServiceImpl service = new UserServiceImpl(passwords,
             mock(UserDataScopeService.class), mock(ManagementAuditLogger.class),
-            mock(com.hbue.ordering.user.service.EmailVerification.class), ownership);
+            mock(com.hbue.ordering.user.service.EmailVerification.class), ownership,
+            org.mockito.Mockito.mock(com.hbue.ordering.common.web.media.ManagedFileClient.class));
 
     UserAccountLoginTest() {
         ReflectionTestUtils.setField(service, "baseMapper", mapper);

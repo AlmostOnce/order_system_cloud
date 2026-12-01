@@ -6,7 +6,9 @@ import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.file.config.FileGroupPolicy;
 import com.hbue.ordering.file.config.FilePolicyProperties;
+import com.hbue.ordering.file.mapper.FileBlacklistMapper;
 import com.hbue.ordering.file.mapper.FileObjectMapper;
+import com.hbue.ordering.file.model.FileBlacklistDO;
 import com.hbue.ordering.file.model.FileObjectDO;
 import com.hbue.ordering.file.model.FileContent;
 import com.hbue.ordering.file.service.FileStorageService;
@@ -112,6 +114,11 @@ public class FileStorageServiceImpl implements FileStorageService {
     private final FileObjectMapper fileObjectMapper;
 
     /**
+     * 文件内容黑名单 Mapper。
+     */
+    private final FileBlacklistMapper fileBlacklistMapper;
+
+    /**
      * 文件存储介质。
      */
     private final FileStorage fileStorage;
@@ -135,6 +142,7 @@ public class FileStorageServiceImpl implements FileStorageService {
      * 创建文件存储服务。
      *
      * @param fileObjectMapper     文件元数据 Mapper
+     * @param fileBlacklistMapper  文件内容黑名单 Mapper
      * @param fileStorage          文件存储介质
      * @param fileTypeValidator    文件类型校验器
      * @param filePolicyProperties 文件类型策略配置
@@ -142,12 +150,14 @@ public class FileStorageServiceImpl implements FileStorageService {
      */
     public FileStorageServiceImpl(
             FileObjectMapper fileObjectMapper,
+            FileBlacklistMapper fileBlacklistMapper,
             FileStorage fileStorage,
             FileTypeValidator fileTypeValidator,
             FilePolicyProperties filePolicyProperties,
             @Value("${file.public-base-url}") String publicBaseUrl
     ) {
         this.fileObjectMapper = fileObjectMapper;
+        this.fileBlacklistMapper = fileBlacklistMapper;
         this.fileStorage = fileStorage;
         this.fileTypeValidator = fileTypeValidator;
         this.filePolicyProperties = filePolicyProperties;
@@ -194,6 +204,10 @@ public class FileStorageServiceImpl implements FileStorageService {
 
         // 按摘要拼出存储路径，路径只含服务端生成的摘要，不含用户输入与上传日期。
         String objectKey = buildObjectKey(sha256, fileExt);
+
+        // 内容黑名单拦截：封禁按对象键（内容）生效，同一内容换文件键、换业务位都进不来。
+        // 放在秒传判断之前：被封内容连查库跳过写盘的机会都不该有。
+        requireContentNotBanned(objectKey);
 
         // 同一内容已存在时跳过写盘（秒传），否则流式写入存储介质。
         if (!fileStorage.exists(objectKey)) {
@@ -293,6 +307,56 @@ public class FileStorageServiceImpl implements FileStorageService {
         }
 
         // 先做逻辑删除：元数据立即不可见，后续物理回收失败也不会把文件暴露给业务。
+        logicalDeleteAndRecycle(fileObject, fileKey);
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>封禁语义按「内容」生效：把文件的 {@code object_key}（SHA-256 摘要派生）写入
+     * 黑名单，此后无论用什么文件键、上传到哪个业务位，同一内容都会被上传拦截拒绝。
+     * 封禁后再逻辑删除当前文件键并按引用情况回收物理文件，直链访问立即 404。</p>
+     *
+     * <p>重复封禁幂等：黑名单表按 object_key 唯一索引，已存在时跳过插入，只走删除路径。
+     * 连带语义（处置方案已确认接受）：其他用户上传过的相同内容会被一并封禁，
+     * 违规内容按「这份内容不允许进入平台」处置，不按上传者区分。</p>
+     */
+    @Override
+    @Transactional
+    public void banContent(String fileKey, String reason, Long operatorId) {
+        // 查询未删除的文件记录，不存在按 404 语义处理：重复处置同一文件键会走到这里。
+        FileObjectDO fileObject = requireActiveFile(fileKey);
+
+        // 查重后插入黑名单：唯一索引兜底并发，应用层先查避免每次封禁都撞索引异常。
+        Long banned = fileBlacklistMapper.selectCount(
+                new QueryWrapper<FileBlacklistDO>().eq("object_key", fileObject.getObjectKey())
+        );
+        if (banned == null || banned == 0L) {
+            // 组装黑名单记录；原因为空时用统一占位，保证审计字段非空可读。
+            FileBlacklistDO blacklist = new FileBlacklistDO();
+            blacklist.setObjectKey(fileObject.getObjectKey());
+            blacklist.setReason(reason == null || reason.isBlank() ? "违规内容处置" : reason.trim());
+            blacklist.setOperatorId(operatorId);
+            fileBlacklistMapper.insert(blacklist);
+        }
+
+        // 逻辑删除当前文件键并按引用情况回收物理文件；黑名单已挡住内容复活路径。
+        logicalDeleteAndRecycle(fileObject, fileKey);
+    }
+
+    /**
+     * 逻辑删除文件记录并按引用情况回收物理文件。
+     *
+     * <p>从 {@link #delete(String, Long, boolean)} 与 {@link #banContent(String, String, Long)}
+     * 中提取的公共尾部：先置 {@code is_deleted} 让元数据立即不可见，再回查同一对象键的
+     * 未删除引用数，引用数为零时才删除物理文件。物理回收失败只记日志不回滚——
+     * 逻辑删除已生效，残留文件可按日志与对象键人工清理。</p>
+     *
+     * @param fileObject 已查出的未删除文件元数据
+     * @param fileKey    对外文件键
+     */
+    private void logicalDeleteAndRecycle(FileObjectDO fileObject, String fileKey) {
+        // 条件带上 is_deleted=NOT_DELETED：并发删除时只有一方真正改到行，天然幂等。
         UpdateWrapper<FileObjectDO> update = new UpdateWrapper<>();
         update.eq("file_key", fileKey)
                 .eq("is_deleted", NOT_DELETED)
@@ -316,6 +380,32 @@ public class FileStorageServiceImpl implements FileStorageService {
             // 逻辑删除已经生效，物理回收失败只记录日志：不能把一次成功的删除操作报成失败，
             // 残留文件可按日志与对象键人工清理。
             log.warn("孤立文件物理回收失败，objectKey={}", fileObject.getObjectKey(), exception);
+        }
+    }
+
+    /**
+     * 校验内容未命中黑名单。
+     *
+     * <p>黑名单按对象键（内容）生效：被封内容换文件键、换业务位重新上传都会在这里被拒。
+     * 返回 403 语义并在文案里说明是内容被平台封禁，让用户明白换格式重传没有意义
+     * （内容不变则摘要不变）。查询与插入的先后无所谓正确性：并发窗口内刚刚封禁的
+     * 内容最多多存活一次上传，唯一索引保证黑名单本身不会重复。</p>
+     *
+     * @param objectKey 内容对象键
+     * @throws BusinessException 内容已被封禁时抛出
+     */
+    private void requireContentNotBanned(String objectKey) {
+        // 按对象键精确查询黑名单；表很小且 object_key 有唯一索引，点查代价可忽略。
+        Long banned = fileBlacklistMapper.selectCount(
+                new QueryWrapper<FileBlacklistDO>().eq("object_key", objectKey)
+        );
+
+        // 命中即拒绝：403 语义，文案明确指向内容本身而非单次上传。
+        if (banned != null && banned > 0L) {
+            throw new BusinessException(
+                    CommonErrorCode.FORBIDDEN,
+                    "该文件内容已被平台封禁，无法上传"
+            );
         }
     }
 

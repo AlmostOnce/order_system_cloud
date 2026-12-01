@@ -63,6 +63,23 @@ public interface UserMapper extends BaseMapper<UserDO> {
     @Select("SELECT user_id, username, email, password_hash, status, deleted_at FROM users WHERE user_id = #{userId} FOR UPDATE")
     UserDO selectProfileForUpdate(@Param("userId") Long userId);
 
+    /**
+     * 管理端处置动作锁定目标账号行。
+     *
+     * <p>头像重置在行锁内读取旧 avatar_file_key 再决定动作。
+     * 不筛 status：已封禁账号的头像同样在线上挂着，处置不应该被封禁挡住。</p>
+     */
+    @Select("SELECT user_id, user_uuid, username, avatar_file_key, status, deleted_at FROM users WHERE user_id = #{userId} FOR UPDATE")
+    UserDO selectAdministrationForUpdate(@Param("userId") Long userId);
+
+    /**
+     * 管理端头像重置：条件带上旧文件键，并发重置时只有一方生效。
+     *
+     * @return 实际更新的行数；0 表示头像已被并发处置或本来为空
+     */
+    @Update("UPDATE users SET avatar_file_key = NULL, version = version + 1, updated_at = NOW() WHERE user_id = #{userId} AND avatar_file_key = #{oldFileKey}")
+    int clearAvatarFileKey(@Param("userId") Long userId, @Param("oldFileKey") String oldFileKey);
+
     @Update("""
             UPDATE users SET username = #{username}, version = version + 1, updated_at = NOW()
             WHERE user_id = #{userId} AND status = 1 AND deleted_at IS NULL

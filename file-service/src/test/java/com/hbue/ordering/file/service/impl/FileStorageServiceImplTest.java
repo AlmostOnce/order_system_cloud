@@ -391,8 +391,26 @@ class FileStorageServiceImplTest {
             FileStorage storage,
             FileTypeValidator validator
     ) {
+        return service(mapper, storage, validator, mock(com.hbue.ordering.file.mapper.FileBlacklistMapper.class));
+    }
+
+    /**
+     * 构造被测服务（可注入黑名单替身）。
+     *
+     * @param mapper    元数据 Mapper 替身
+     * @param storage   存储介质替身
+     * @param validator 类型识别器替身
+     * @param blacklist 内容黑名单 Mapper 替身
+     * @return 被测服务
+     */
+    private FileStorageServiceImpl service(
+            FileObjectMapper mapper,
+            FileStorage storage,
+            FileTypeValidator validator,
+            com.hbue.ordering.file.mapper.FileBlacklistMapper blacklist
+    ) {
         return new FileStorageServiceImpl(
-                mapper, storage, validator, properties(), "http://localhost:8080");
+                mapper, blacklist, storage, validator, properties(), "http://localhost:8080");
     }
 
     /**
@@ -400,8 +418,7 @@ class FileStorageServiceImplTest {
      *
      * @return 类型组策略
      */
-    private FilePolicyProperties properties() {
-        FilePolicyProperties properties = new FilePolicyProperties();
+    FilePolicyProperties properties() {        FilePolicyProperties properties = new FilePolicyProperties();
 
         FileGroupPolicy image = new FileGroupPolicy();
         image.setLabel("图片");

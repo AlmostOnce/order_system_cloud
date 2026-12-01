@@ -83,4 +83,37 @@ public class FileBindingInternalController {
                 policies.groupNameOf(file.getBizType()),
                 file.getUploaderId()));
     }
+
+    /**
+     * 内部封禁请求体。
+     *
+     * @param reason     封禁原因，可为空（服务端用统一占位）
+     * @param operatorId 执行处置的管理员用户 ID
+     */
+    public record BanRequest(String reason, Long operatorId) {
+    }
+
+    /**
+     * 按内容封禁文件并删除当前文件键（违规头像处置等场景专用）。
+     *
+     * <p>只有内部凭据能调用：封禁是平台级内容处置，不属于任何管理端页面直接操作
+     * 文件域的范畴，统一由持有处置语义的业务服务（当前是用户服务的头像重置）发起。
+     * 幂等：重复封禁同一文件键时，第二次起黑名单查重跳过、文件已删除走 404，
+     * 调用方无需为此做特殊处理。</p>
+     *
+     * @param token   内部调用凭据
+     * @param fileKey 目标文件键
+     * @param request 封禁原因与操作者
+     * @return 无数据的成功响应
+     */
+    @PostMapping("/{fileKey}/ban")
+    public ApiResponse<Void> ban(@RequestHeader(value = "X-Internal-Token", required = false) String token,
+                                 @PathVariable("fileKey") String fileKey,
+                                 @RequestBody(required = false) BanRequest request) {
+        verifier.verify(token);
+        String reason = request == null ? null : request.reason();
+        Long operatorId = request == null ? null : request.operatorId();
+        files.banContent(fileKey, reason, operatorId);
+        return ApiResponse.success(null);
+    }
 }

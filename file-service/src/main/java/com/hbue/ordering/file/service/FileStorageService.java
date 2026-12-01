@@ -63,4 +63,18 @@ public interface FileStorageService {
      * @param systemAdmin 操作者是否为系统管理员
      */
     void delete(String fileKey, Long operatorId, boolean systemAdmin);
+
+    /**
+     * 封禁文件内容并删除当前文件键（违规处置专用，仅供内部调用）。
+     *
+     * <p>封禁按「内容」生效：把文件的 {@code object_key}（SHA-256 摘要派生）写入黑名单，
+     * 此后同一内容无论用什么文件键、上传到哪个业务位都会被上传拦截拒绝；随后逻辑删除
+     * 当前文件键并按引用情况回收物理文件，直链访问立即 404。重复封禁幂等。
+     * 连带语义：其他用户上传过的相同内容会被一并封禁，处置方案已确认接受。</p>
+     *
+     * @param fileKey    对外文件键
+     * @param reason     封禁原因，为空时使用统一占位
+     * @param operatorId 执行处置的管理员用户 ID
+     */
+    void banContent(String fileKey, String reason, Long operatorId);
 }

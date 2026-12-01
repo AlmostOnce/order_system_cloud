@@ -99,8 +99,18 @@ public class UserServiceImpl
      */
     private static final String ACTION_SESSION_REVOKE = "USER_SESSION_REVOKE";
 
+    /**
+     * 头像重置的审计动作。
+     */
+    private static final String ACTION_AVATAR_RESET = "USER_AVATAR_RESET";
+
     private final PasswordEncoder passwordEncoder;
     private final EmailVerification emailVerificationService;
+
+    /**
+     * 文件客户端，用于头像重置时按内容封禁并删除原文件。
+     */
+    private final com.hbue.ordering.common.web.media.ManagedFileClient managedFileClient;
 
     /**
      * 用户数据范围业务服务，用于为初始总经理写入全平台范围。
@@ -118,19 +128,22 @@ public class UserServiceImpl
      * @param passwordEncoder      密码加密器
      * @param userDataScopeService 用户数据范围业务服务
      * @param auditLogger          管理操作审计记录器
+     * @param managedFileClient    文件客户端（内容封禁与删除）
      */
     public UserServiceImpl(
             PasswordEncoder passwordEncoder,
             UserDataScopeService userDataScopeService,
             ManagementAuditLogger auditLogger,
             EmailVerification emailVerificationService,
-            com.hbue.ordering.user.service.EmailOwnershipService emailOwnership
+            com.hbue.ordering.user.service.EmailOwnershipService emailOwnership,
+            com.hbue.ordering.common.web.media.ManagedFileClient managedFileClient
     ) {
         this.emailOwnership = emailOwnership;
         this.passwordEncoder = passwordEncoder;
         this.userDataScopeService = userDataScopeService;
         this.auditLogger = auditLogger;
         this.emailVerificationService = emailVerificationService;
+        this.managedFileClient = managedFileClient;
     }
 
     @Override
@@ -684,6 +697,92 @@ public class UserServiceImpl
                 targetUserId,
                 String.valueOf(beforeVersion),
                 String.valueOf(beforeVersion + 1),
+                true
+        );
+    }
+
+    /**
+     * 一键重置指定账号的违规头像。
+     *
+     * <p>四步处置：按内容封禁并删除原文件（先做——失败时本地尚未清列，可整体重试；
+     * 顺序反过来会留下「列清了、内容没封住」的窗口）→ 清空 {@code avatar_file_key}
+     * （评论/评价读实时头像，全端展示立即回落默认头像）→ 审计记录原文件键。
+     * 条件更新带旧文件键：并发处置时只有一方生效，另一方可见地失败。</p>
+     *
+     * @param operatorId   操作者（管理员）用户 ID
+     * @param targetUserId 目标用户 ID
+     * @throws BusinessException 目标不存在、未设置自定义头像、并发处置冲突或文件服务不可用时抛出
+     */
+    @Override
+    @Transactional
+    public void resetUserAvatar(
+            Long operatorId,
+            Long targetUserId
+    ) {
+        if (operatorId == null) {
+            throw new BusinessException(
+                    CommonErrorCode.UNAUTHORIZED,
+                    "未登录或登录已过期"
+            );
+        }
+        if (targetUserId == null) {
+            throw new BusinessException(
+                    CommonErrorCode.BAD_REQUEST,
+                    "用户 ID 不能为空"
+            );
+        }
+
+        // 与强制下线同一条防自我操作硬约束：处置动作不该发生在操作者自己身上。
+        if (operatorId.equals(targetUserId)) {
+            throw new BusinessException(
+                    CommonErrorCode.FORBIDDEN,
+                    "不能对本人执行头像处置，请走个人资料自助修改"
+            );
+        }
+
+        // 行锁读取：已停用账号的头像同样在线上挂着，处置不应被停用挡住，因此不筛 status。
+        UserDO targetUser = baseMapper.selectAdministrationForUpdate(targetUserId);
+        if (targetUser == null) {
+            throw new BusinessException(
+                    CommonErrorCode.NOT_FOUND,
+                    "用户不存在"
+            );
+        }
+
+        String oldFileKey = targetUser.getAvatarFileKey();
+        if (oldFileKey == null || oldFileKey.isBlank()) {
+            // 没有自定义头像就没有处置对象：显式 409 而不是静默成功，重复点击要可见。
+            throw new BusinessException(
+                    CommonErrorCode.CONFLICT,
+                    "目标账号未设置自定义头像"
+            );
+        }
+
+        // 第一步：按内容封禁并删除原文件。文件服务不可用时此处抛出，
+        // 本地列未清，目标头像仍指向已删除文件（显示回落失败图），整体重试即可收敛。
+        managedFileClient.banAndDeleteContent(
+                oldFileKey,
+                "违规头像处置（目标用户 " + targetUserId + "）",
+                operatorId
+        );
+
+        // 第二步：清空头像列。条件带旧文件键，并发重置时只有一方生效。
+        int updated = baseMapper.clearAvatarFileKey(targetUserId, oldFileKey);
+        if (updated != 1) {
+            throw new BusinessException(
+                    CommonErrorCode.CONFLICT,
+                    "头像已被并发处置，请刷新后确认"
+            );
+        }
+
+        // 审计记录原文件键：封禁的是内容、删的是文件，审计里要能追溯到当时清掉的是哪个键。
+        auditLogger.record(
+                operatorId,
+                ACTION_AVATAR_RESET,
+                TARGET_TYPE_USER,
+                targetUserId,
+                oldFileKey,
+                "",
                 true
         );
     }

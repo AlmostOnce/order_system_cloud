@@ -20,7 +20,8 @@ class UserProfileEditTest {
     private final PasswordEncoder passwords = mock(PasswordEncoder.class);
     private final com.hbue.ordering.user.service.EmailVerification codes = mock(com.hbue.ordering.user.service.EmailVerification.class);
     private final UserServiceImpl service = new UserServiceImpl(passwords,
-            mock(UserDataScopeService.class), mock(ManagementAuditLogger.class), codes, org.mockito.Mockito.mock(com.hbue.ordering.user.service.EmailOwnershipService.class));
+            mock(UserDataScopeService.class), mock(ManagementAuditLogger.class), codes, org.mockito.Mockito.mock(com.hbue.ordering.user.service.EmailOwnershipService.class),
+            org.mockito.Mockito.mock(com.hbue.ordering.common.web.media.ManagedFileClient.class));
     private final UserDO current = new UserDO();
 
     UserProfileEditTest() {

@@ -156,4 +156,24 @@ public interface UserService extends IService<UserDO> {
             Long operatorId,
             Long targetUserId
     );
+
+    /**
+     * 一键重置指定账号的违规头像（台账 B4）。
+     *
+     * <p>处置动作含四步：把头像的内容对象键写入文件服务黑名单（同一张图换任何文件键、
+     * 传到任何业务位都进不来）→ 逻辑删除原文件并按引用情况回收物理文件（直链立即 404）
+     * → 清空 {@code avatar_file_key}（评论/评价读实时头像，全端展示立即回落默认头像）
+     * → 审计 {@code USER_AVATAR_RESET} 记录原文件键。目标未设置自定义头像返回 409。</p>
+     *
+     * <p>已知可接受的瑕疵：图片组是 {@code public, max-age=3600} 缓存，重置后部分浏览器
+     * 最长 1 小时内仍显示旧头像，缓存到期后自动消失；这不是缺陷，是分级缓存的既定代价。</p>
+     *
+     * @param operatorId   操作者（管理员）用户 ID
+     * @param targetUserId 目标用户 ID
+     * @throws com.hbue.ordering.common.core.exception.BusinessException 目标不存在、未设置自定义头像或文件服务不可用时抛出
+     */
+    void resetUserAvatar(
+            Long operatorId,
+            Long targetUserId
+    );
 }
