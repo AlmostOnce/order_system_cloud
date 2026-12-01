@@ -76,6 +76,7 @@ flowchart LR
 | [recommendation-service](recommendation-service/README.md) | 9112 | recommendation_db | 首页可解释推荐（rule-v1） |
 | [search-service](search-service/README.md) | 9106 | Elasticsearch | 菜品搜索与索引维护 |
 | [file-service](file-service/README.md) | 9102 | file_db + 本地磁盘 | 图片上传、归属校验、逻辑删除 |
+| [audit-service](audit-service/README.md) | 9115 | audit_db | 管理操作审计：消费 `audit-events-v1` 落库，系统管理员只读查询（账号只授 INSERT/SELECT） |
 
 ### 共享模块
 
@@ -175,7 +176,8 @@ docker compose --profile edge up -d        # Nginx
 
 ## 系统边界
 
-- 当前共 16 个可运行服务（2 个入口 + 14 个业务服务）：新增服务必须先回答「能学到什么新技术」，否则并入现有服务。
+- 当前共 17 个可运行服务（2 个入口 + 15 个业务服务）：新增服务必须先回答「能学到什么新技术」，否则并入现有服务。
+- `audit-service` 是这条规则之外的例外：它不是按技术点拆的，而是按「数据生命周期 / 访问主体 / 演进节奏」三条判据拆出的独立审计域——只追加、留存 6 个月以上、只给系统管理员、账号只授 `INSERT`/`SELECT`。理由与代价见 `docs/AUDIT_SERVICE_IMPL.md`。
 - 已评估可合并项：statistics 与 recommendation 同为 MQ 投影读模型，可合并为一个投影服务；stock 仅服务下单扣减，可并入 product。当前保留独立主要用于覆盖不同技术点，全量启动约需 4–6GB 内存，按链路按需启动即可。
 - Postman 集合导出在 `docs/postman/`（网关合并版 + 各服务直连版）。
 

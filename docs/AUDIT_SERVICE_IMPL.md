@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 文档状态 | 待实施 |
+| 文档状态 | 已实施（2026-12-01；运行期联调见 §16） |
 | 编写日期 | 2026-11-30 |
 | 涉及仓库 | `order_system_cloud`（后端）、`oreder_sys_cloud_admin`（管理端） |
 | 前置文档 | `oreder_sys_cloud_admin/docs/ADMIN_AUDIT_PLAN.md` |
@@ -840,7 +840,10 @@ statistics:
 
 保留 `audit.enabled: true` —— `statistics-service` 自身仍可能执行管理动作并通过 `@Audited` 或 `ManagementAuditLogger` 上报，生产者能力要留着。
 
-`application-statistics-mq.yml` 不需要改，它只配置销量事件的两个消费者。
+`application-statistics-mq.yml` **需要改**（原文档此处判断有误）：它并非只配销量事件，`spring.cloud.function.definition`
+里有 `auditLogIngest`，`spring.cloud.stream.bindings` 与 `spring.cloud.stream.rocketmq.bindings` 下各有
+`auditLogIngest-in-0` 一段。只删 Java 类而不改这个文件，`function.definition` 仍会引用一个不存在的
+`Consumer` Bean，统计服务启动即失败。三处要一起删干净。
 
 清理后验证：`grep -r "audit_db\|auditJdbcTemplate\|AuditLogService" statistics-service/src` 应当无结果。
 
@@ -990,6 +993,50 @@ REVOKE ALL PRIVILEGES ON audit_db.* FROM 'statistics_service'@'%';
 
 ---
 
+## 16. 实施记录（2026-12-01）
+
+### 16.1 已完成
+
+| 项 | 结果 |
+|---|---|
+| 新模块 | `audit-service`：父 pom 已加模块；14 个 Java 文件 + `application.yml` + `logback-spring.xml` + `README.md` |
+| 数据访问 | `ManagementAuditLogDO`、`ManagementAuditLogMapper`（`BaseMapper` + 1 条幂等插入 SQL）、`MybatisPlusConfig` 分页拦截器 |
+| 查询 | `AuditLogServiceImpl` 用 `LambdaQueryWrapper` 重写，关键词走 `apply` + 转义，`selectPage` 一次取记录与总数 |
+| 消费 | `AuditLogMessaging`：`auditLogIngest` + 显式重抛的 `auditLogRetryError` |
+| 清理 | `statistics-service` 删除 9 个审计文件；`application.yml` 删 `audit.datasource` 与 `statistics.audit-messaging`；`application-statistics-mq.yml` 删审计函数与绑定 |
+| 网关 | `docs/nacos/gateway-service.yaml` 加 `audit-service-docs` 与 `audit-service` 两条路由；`gateway-service` 的 `springdoc.swagger-ui.urls` 加一项 |
+| 前端 | `oreder_sys_cloud_admin/src/api/audit.ts` 路径改为 `/audit/admin/logs` |
+| 文档 | `SERVICE_DATABASE_INVENTORY.md`（归属方与账号说明）、`API_DOCS.md`（路径与链路）、`ADMIN_AUDIT_PLAN.md`（结论变更）、根 `README.md`（服务清单 16→17） |
+| 部署 | `docker-compose.yml` 的 `rocketmq-init` 补建 `audit-events-v1` |
+
+### 16.2 与原方案的偏差（实施时才发现的问题）
+
+1. **`application-statistics-mq.yml` 必须改**。原文判断「它只配置销量事件的两个消费者」有误，实际 `function.definition`
+   与两处 bindings 都含 `auditLogIngest`；只删 Java 类会让统计服务启动时找不到函数而失败。已按 §8 修正文档并落地。
+2. **`audit-events-v1` 必须手工建主题**。`docker/rocketmq/broker.conf` 里 `autoCreateTopicEnable=false`，
+   生产者发送不存在的主题会失败。已在 `rocketmq-init` 的 topic 列表中加入该主题——这一步不做，整条审计链在
+   MQ 侧就是断的，而且只在真正发生管理动作时才暴露。
+3. **启动类补了 `@EnableDiscoveryClient` 与 `@MapperScan`**，与 `file-service` 等既有服务保持一致；
+   文档 3.3 的版本只依赖自动装配，注册与 Mapper 扫描在运行时依赖更多隐式条件。
+4. **切换开关改成环境变量**。§5.2 要求「先部署不启用消费」，落到 `spring.cloud.function.definition: ${AUDIT_CONSUMER_DEFINITION:auditLogIngest}`，
+   切换期把该变量置空即可，无需改代码重新打包。
+
+### 16.3 验证情况（如实记录）
+
+- **已做**：`javac` 离线编译 `audit-service`（18 个 class，含内部类）与 `statistics-service`，均通过；`grep` 确认
+  `statistics-service` 内无 `AuditLogService`、`auditJdbcTemplate`、`AuditDatabaseProperties`、`AuditDataSourceConfig` 残留引用。
+  编译时发现 `common-web/target/classes` 落后于源码（缺 `AuditEvent` 等 v2 类），故改用 `-sourcepath` 按源码编译验证。
+- **未做**：§12 的 14 项运行期验证需要 Nacos、RocketMQ、MySQL、Redis 与 RSA 公钥就位，且按项目约定不得运行 Maven，
+  因此本轮只做静态验证。启动服务后应逐项补验，其中第 9 项（`size=5` 看 `records.length` 与 `total`）是分页插件是否生效的唯一判据。
+
+### 16.4 上线前必须执行
+
+1. 在开发库执行 `docs/database/migrations/audit_db/V1__create_management_audit_log.sql`（建库、建 `audit_writer`、授 `INSERT`/`SELECT`）。
+2. 重建或重启 RocketMQ 并确认 `audit-events-v1` 存在（`mqadmin topicList`）。
+3. 按 §5.2 顺序：先部署 audit-service（`AUDIT_CONSUMER_DEFINITION` 置空）→ 确认健康与注册 → 停统计侧消费（本次已随代码删除，
+   若是灰度环境需回退该提交或把 `function.definition` 只留销量两个函数）→ 启用 audit-service 消费。**两套消费不允许同时开**。
+4. 回收历史环境里可能授给 `statistics_service` 的 `audit_db` 权限。
+
 ## 附录 A：文件清单
 
 ### 新增（`order_system_cloud`）
@@ -1021,6 +1068,8 @@ audit-service/
         └── logback-spring.xml
 ```
 
+另有 `audit-service/README.md`（模块说明与演进方向）。
+
 ### 修改
 
 | 文件 | 改动 |
@@ -1029,10 +1078,14 @@ audit-service/
 | `docs/nacos/gateway-service.yaml` | 加两条路由 |
 | `gateway-service/src/main/resources/application.yml` | swagger urls 加一项 |
 | `statistics-service/src/main/resources/application.yml` | 删 audit 数据源与消费开关 |
+| `statistics-service/src/main/resources/application-statistics-mq.yml` | 删 `auditLogIngest` 函数与两处绑定 |
+| `docker-compose.yml` | `rocketmq-init` 补建 `audit-events-v1` |
+| `.env.example` | 补 `AUDIT_SERVER_PORT` / `AUDIT_DB_USERNAME` / `AUDIT_DB_PASSWORD` |
 | `oreder_sys_cloud_admin/src/api/audit.ts` | 路径改为 `/audit/admin/logs` |
 | `docs/database/SERVICE_DATABASE_INVENTORY.md` | audit_db 归属方改为 audit-service |
 | `docs/API_DOCS.md` | 接口路径更新 |
 | `oreder_sys_cloud_admin/docs/ADMIN_AUDIT_PLAN.md` | 结论由「不新建服务」改为「已拆分」 |
+| `README.md` | 服务清单 16→17，补 audit-service 行 |
 
 ### 删除（`statistics-service`）
 

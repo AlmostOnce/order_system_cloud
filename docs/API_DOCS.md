@@ -260,17 +260,18 @@ GET/PUT成功时 `data` 为如下数组（示例编号以实际返回值为准�
 内部接口 `GET /internal/windows/ids?restaurantIds=1,2` 同时服务于账号范围候选与经营报表的
 餐厅范围展开，只返回档口主键，必须携带 `X-Internal-Token`。
 
-## 管理端系统日志与审计上报（2026-11-30）
+## 管理端系统日志与审计上报（2026-11-30，2026-12-01 拆分至 audit-service）
 
-审计流水存放于独立库 `audit_db.management_audit_log`，由统计服务统一写入与查询；
-各业务服务只负责产生事件，不直连该库。
+审计流水存放于独立库 `audit_db.management_audit_log`，由 `audit-service` 统一写入与查询；
+各业务服务只负责产生事件，不直连该库。审计的消费与查询已从 `statistics-service` 拆出，
+`statistics-service` 只剩 `statistics_db` 一个数据源。
 
 | 方法与路径 | 权限及行为 |
 | --- | --- |
-| `GET /statistics/admin/audit-logs?from&to&actorUserId&action&targetType&targetId&outcome&keyword&page&size` | 仅 `SYSTEM_ADMIN`；按发生时间倒序分页，`size` 默认 20、上限 200 |
+| `GET /api/audit/admin/logs?from&to&actorUserId&action&targetType&targetId&outcome&keyword&page&size` | 仅 `SYSTEM_ADMIN`；按发生时间倒序分页，`size` 默认 20、上限 200；网关剥掉 `/api` 后转发到 `audit-service` 的 `/audit/admin/logs` |
 
 没有外部可见的写入接口：审计事件只从 `audit-events-v1` 主题进来，生产侧是本平台各服务，
-消费侧只有 `statistics-service`。
+消费侧只有 `audit-service`（消费组 `audit-v1`）。
 
 写入链路：
 
@@ -279,7 +280,7 @@ GET/PUT成功时 `data` 为如下数组（示例编号以实际返回值为准�
    注解表达不了的场景（跨方法状态迁移、失败补记）仍可直接调 `ManagementAuditLogger.record(...)`。
 2. 同一次调用写两路：`AUDIT` 日志通道（logback 分流到 `logs/audit/<服务名>-audit.log`），
    以及交给 `AuditPublisher` 发到 `auditEvents-out-0` 输出绑定（RocketMQ，主题 `audit-events-v1`）。
-3. `statistics-service` 的 `auditLogIngest` 消费后写 `audit_db`；写库失败异常交回 Binder，
+3. `audit-service` 的 `auditLogIngest` 消费后写 `audit_db`；写库失败异常交回 Binder，
    由 Broker 重投，重复消息靠 `event_id` 唯一索引跳过。
 4. 投递失败不重试、不落兜底文件：`AUDIT` 通道会写一条 `audit-undelivered {事件JSON}` 保留完整事实，
    运维告警单独走 `AUDIT_TRANSPORT` 通道。
