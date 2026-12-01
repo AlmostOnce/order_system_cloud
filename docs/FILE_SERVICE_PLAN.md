@@ -564,13 +564,30 @@ headers.set("X-Content-Type-Options", "nosniff");
 | 业务侧调用删除接口 | F4 | 换头像、删评价图后旧文件仍 active，磁盘只增不减；需按业务生命周期补调用或加孤儿扫描 |
 | 文档组前端下载封装 | F8 | 尚无业务引用 `TICKET_ATTACHMENT`，接入时需配 `fetch` + Blob 或 `uni.downloadFile` |
 
+### 11.7 缺省业务类型补启动校验（2026-12-01）
+
+收口未完成清单时核对代码发现的缺陷（§12 的 F3）：`requireRegisteredBizType` 在 `bizType` 留空时直接返回字面量 `OTHER`，**不校验它是否已登记**。一旦有人从 `file.biz-types` 删掉 `OTHER`，请求会带着 `policy == null` 走到 `requireSizeWithin`，抛 `COMMON_500`「文件类型策略缺失」——客户端看到的是一句与自身无关的内核错误。
+
+| 文件 | 改动 |
+|---|---|
+| `FilePolicyProperties` | `DEFAULT_BIZ_TYPE` 上移为公开常量；`validate()` 追加「`biz-types` 必须包含缺省类型」 |
+| `FileStorageServiceImpl` | 删除私有常量，改用 `FilePolicyProperties.DEFAULT_BIZ_TYPE` |
+| `FilePolicyPropertiesTest` | 夹具补 `OTHER`；新增「移除缺省类型后启动失败」一例 |
+
+两点判断：
+
+1. **只加校验，不改运行时语义。** 另一条路是取消「留空按 OTHER」、改抛 400 强制显式传 `bizType`——更干净，但会把「缺 bizType 从 200 变 400」这个 API 变更混进修 bug 的改动里。前端 `httpUploadImage` 的 `bizType` 本就是必填参数，将来真要收紧可以单独做。
+2. **常量上移到配置类，而不是两处各写一个 `"OTHER"`。** 「留空回落 OTHER」与「OTHER 必须登记」是同一件事的两端，字符串分开放迟早漂移。
+
+验证：`FilePolicyPropertiesTest` 7/7，file-service 全套 48/48；另用 `Binder` 直接加载真实 `application.yml`，`validate()` 通过（8 个业务类型，`OTHER → IMAGE`），把 `OTHER` 行删掉后启动即抛 `IllegalStateException`，文案含「缺省业务类型 OTHER 未登记」。
+
 ---
 
 ## 12. 未完成事项总账（2026-12-01）
 
 §11.4、§11.5、§11.6 各留了一份「仍未做」，口径停在各自阶段，分开写容易漏读、也容易把同一件事记两遍。从本节起**只在这里维护**，其余各节只保留编号指针。编号 `F` 开头（File），引用时写「§12 的 F3」即可。
 
-已闭环、不必重复评估的：文档组匿名下载与公共缓存、上传下载整块进内存、超长文件名落库 500、`SUPPORT_IMAGE` 漏登记、中文文件名乱码、容器超限错误不可读。这些在 §11.5 / §11.6 有对应改动记录。
+已闭环、不必重复评估的：文档组匿名下载与公共缓存、上传下载整块进内存、超长文件名落库 500、`SUPPORT_IMAGE` 漏登记、中文文件名乱码、容器超限错误不可读、缺省类型 `OTHER` 没有启动校验（F3，当日修复，见 §11.7）。这些在 §11.5 / §11.6 / §11.7 有对应改动记录。
 
 ### 12.1 上线前必做
 
@@ -578,8 +595,6 @@ headers.set("X-Content-Type-Options", "nosniff");
 |---|---|---|---|---|
 | F1 | 内容分级运行期验收 | 单测覆盖了同等分支，但没起过 `file-service` + 网关真实链路。文档组某天被放开时，401 与 `private, no-store` 是否真的生效无人验证——单测断言的是控制器返回的响应头，容器与网关还有一层可能改写 | 按 §7 阶段 3 的清单逐条走：文档键不带令牌 401、带令牌 `attachment` + `private, no-store`、图片仍匿名 `public, max-age=3600`、文档键填头像被拒、他人键 403、`bizRef` 不匹配被拒 | `file-service` + 网关 + 任一有账号的业务服务 |
 | F2 | 20MB 经网关实测 | 网关是普通 `Path` 转发、body 流式透传，理论上不需要 `max-in-memory-size`；但耗时、连接超时、反向代理缓冲区都未实测。这是唯一可能在上线当天才发现的问题 | 传 20MB PDF 与 20MB 图片各一次，记录耗时与响应码；若网关有前置 Nginx，同时确认 `client_max_body_size` | 网关 `application.yml`，无问题则不改 |
-| F3 | 缺省类型 `OTHER` 没有启动校验 | `requireRegisteredBizType` 留空直接返回字面量 `OTHER`，**不校验其是否已登记**。若配置里删掉 `OTHER`，请求会带着 `policy == null` 走到 `requireSizeWithin`，抛 `INTERNAL_ERROR`（500）「文件类型策略缺失」——客户端看到的是一句与自身无关的内核错误。`tools/check-file-policy.py` 能发现（`OTHER` 未登记），但那是人工运行的静态检查，不是启动拦截 | 二选一：① 保留「留空按 OTHER」，在 `FilePolicyProperties` 启动校验追加「`biz-types` 必须包含 `OTHER`」；② 不再兼容旧客户端，留空改抛 400「必须指定业务类型」。前端 `httpUploadImage(filePath, bizType, bizRef)` 的 `bizType` 本就是必填参数，②更干净，但会打断任何绕过前端直接调接口的脚本 | `FilePolicyProperties` / `FileStorageServiceImpl`，约 10 行 + 一条单测 |
-
 ### 12.2 有真实缺口，等需求或排期
 
 | 编号 | 项 | 现状与后果 | 何时做 / 修法 | 落点 |
@@ -604,4 +619,4 @@ headers.set("X-Content-Type-Options", "nosniff");
 
 ### 12.4 优先级判断
 
-只有 F1、F2 是真正的上线闸门——它们验证的是「已经写好的代码在真实链路里是否成立」，不做等于没验。F3 是十分钟能修的确定缺陷，顺手做掉比排期划算。F4–F9、F11–F12 都不影响当前图片链路可用性，按需求驱动，不建议提前实现：文件服务现在零文档调用方，为一个不存在的场景先铺代码，只会增加下次改动时要同步的面。
+只有 F1、F2 是真正的上线闸门——它们验证的是「已经写好的代码在真实链路里是否成立」，不做等于没验。F3 当日已修（§11.7），不再排期。F4–F9、F11–F12 都不影响当前图片链路可用性，按需求驱动，不建议提前实现：文件服务现在零文档调用方，为一个不存在的场景先铺代码，只会增加下次改动时要同步的面。

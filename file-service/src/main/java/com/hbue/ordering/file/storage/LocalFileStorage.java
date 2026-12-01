@@ -8,9 +8,11 @@ import org.springframework.core.io.ResourceLoader;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 
 /**
  * 基于本地文件系统的文件存储实现。
@@ -18,6 +20,9 @@ import java.nio.file.Paths;
  * <p>根目录来自配置 {@code file.storage.root}（形如 {@code file:/home/user/...}），
  * 通过 {@link ResourceLoader} 解析后转为 {@link Path}。所有落盘路径都由根目录
  * 与对象键拼接并归一化，且必须仍位于根目录之下，防止路径穿越写入越界位置。</p>
+ *
+ * <p>读写走流：{@code Files.copy} 与 {@code Files.newInputStream} 都不会把整份内容
+ * 载入堆内存，20MB 文档的并发下载因此只受文件句柄与带宽约束，不受堆大小约束。</p>
  *
  * @author order-system
  * @date 2026-10-16
@@ -64,7 +69,7 @@ public class LocalFileStorage implements FileStorage {
      * {@inheritDoc}
      */
     @Override
-    public void store(String objectKey, byte[] content) {
+    public void store(String objectKey, InputStream content) {
         // 归一化并校验对象键，避免路径穿越。
         Path target = resolveSafely(objectKey);
         try {
@@ -73,8 +78,8 @@ public class LocalFileStorage implements FileStorage {
             if (parent != null) {
                 Files.createDirectories(parent);
             }
-            // 将字节内容写入目标文件，覆盖式写入保证幂等。
-            Files.write(target, content);
+            // 流式拷贝到目标文件，覆盖式写入保证同内容重复上传幂等；不关闭传入流。
+            Files.copy(content, target, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException exception) {
             throw new BusinessException(
                     CommonErrorCode.INTERNAL_ERROR,
@@ -87,12 +92,13 @@ public class LocalFileStorage implements FileStorage {
      * {@inheritDoc}
      */
     @Override
-    public byte[] load(String objectKey) {
+    public InputStream loadStream(String objectKey) {
         // 归一化并校验对象键，避免越界读取。
         Path target = resolveSafely(objectKey);
         try {
-            // 读取目标文件全部字节。
-            return Files.readAllBytes(target);
+            // 立即打开文件：文件不存在时在这里失败，调用方还能返回 404，
+            // 而不是等到响应体写到一半才发现没有内容。
+            return Files.newInputStream(target);
         } catch (IOException exception) {
             throw new BusinessException(
                     CommonErrorCode.NOT_FOUND,

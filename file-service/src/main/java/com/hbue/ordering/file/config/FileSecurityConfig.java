@@ -29,9 +29,15 @@ import java.util.Objects;
 /**
  * 文件服务资源服务器配置，沿用订单服务和商品服务的签名与注销令牌校验规则。
  *
- * <p>文件内容接口（形如 /files/&#123;fileKey&#125;/content）允许匿名访问，
- * 使前端可将返回地址直接用于图片标签；上传、元数据查询和删除仍需登录。
- * 删除的归属判定在 Service 层结合 JWT 角色执行，过滤链只负责身份门槛。</p>
+ * <p>文件内容接口（形如 /files/&#123;fileKey&#125;/content）在过滤链上匿名放行，
+ * 使前端可将返回地址直接用于图片标签；上传、元数据查询和删除仍需登录。</p>
+ *
+ * <p>过滤链放行不等于内容公开：是否允许匿名取内容取决于文件所属类型组，由
+ * {@code FileController.loadContent} 判定——禁止内联的组（文档）要求请求已认证，
+ * 未登录直接 401。这里不能改成 {@code authenticated()}，因为过滤链在查库之前，
+ * 那一刻还无法知道该文件键属于图片还是文档，整体收紧会连图片一起打掉。</p>
+ *
+ * <p>删除的归属判定在 Service 层结合 JWT 角色执行，过滤链只负责身份门槛。</p>
  *
  * @author order-system
  * @date 2026-10-16
@@ -93,7 +99,8 @@ public class FileSecurityConfig {
                                 "/swagger-ui/**",
                                 "/swagger-ui.html"
                         ).permitAll()
-                        // 文件内容接口匿名放行，允许图片被 <img> 直接引用。
+                        // 内容接口匿名可达，允许图片被 <img> 直接引用；
+                        // 文档类内容是否需要登录由控制器按类型组判定，不在这里一刀切。
                         .requestMatchers("/files/*/content").permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt -> jwt

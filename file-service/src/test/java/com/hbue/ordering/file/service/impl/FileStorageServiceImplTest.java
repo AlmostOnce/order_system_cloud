@@ -15,6 +15,8 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.util.unit.DataSize;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -23,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -33,9 +36,9 @@ import static org.mockito.Mockito.when;
 /**
  * 文件存储服务测试。
  *
- * <p>覆盖三组行为：对象键按内容寻址且跨天不重复写盘；删除后按引用情况回收物理文件；
+ * <p>覆盖四组行为：对象键按内容寻址且跨天不重复写盘；删除后按引用情况回收物理文件；
  * 类型组策略——未登记业务类型拒绝、跨组格式拒绝、按组大小上限、文档组角色限制、
- * 下载方式由组决定。</p>
+ * 下载方式由组决定；上传全程流式读写，不把整份内容读成字节数组。</p>
  *
  * @author order-system
  * @date 2026-11-27
@@ -46,6 +49,11 @@ class FileStorageServiceImplTest {
      * 测试用未删除标记。
      */
     private static final int NOT_DELETED = 0;
+
+    /**
+     * 原始文件名列宽，与 {@code file_objects.original_name VARCHAR(255)} 一致。
+     */
+    private static final int ORIGINAL_NAME_MAX_LENGTH = 255;
 
     /**
      * 图片组允许上传的角色：图片组不限角色，这里给一个普通顾客角色。
@@ -70,7 +78,8 @@ class FileStorageServiceImplTest {
         String objectKey = first.getValue().getObjectKey();
         // 路径只由摘要构成：不再带 yyyy/MM/dd 前缀，跨天上传同一内容会命中同一对象。
         assertTrue(objectKey.matches("[0-9a-f]{2}/[0-9a-f]{64}\\.png"), objectKey);
-        verify(storage).store(objectKey, content);
+        // 写盘走流式重载，不再整块传字节数组。
+        verify(storage).store(eq(objectKey), any(InputStream.class));
 
         // 同一内容再次上传：文件已存在，不再写盘，对象键保持一致（真正去重）。
         when(storage.exists(objectKey)).thenReturn(true);
@@ -79,7 +88,22 @@ class FileStorageServiceImplTest {
         ArgumentCaptor<FileObjectDO> second = ArgumentCaptor.forClass(FileObjectDO.class);
         verify(mapper, times(2)).insert(second.capture());
         assertEquals(objectKey, second.getAllValues().get(1).getObjectKey());
-        verify(storage, times(1)).store(anyString(), any());
+        verify(storage, times(1)).store(anyString(), any(InputStream.class));
+    }
+
+    /**
+     * 上传不得把整份文件读进内存：识别只读文件头，摘要与写盘各自流式读取。
+     */
+    @Test
+    void uploadNeverReadsWholeFileIntoMemory() throws Exception {
+        FileStorageServiceImpl service = service(mock(FileObjectMapper.class),
+                mock(FileStorage.class), validator("png"));
+        MultipartFile file = file(new byte[]{(byte) 0x89, 'P', 'N', 'G'}, "avatar.png");
+
+        service.upload(file, "USER_AVATAR", null, 5L, CUSTOMER);
+
+        // getBytes() 会一次性分配整份内容，20MB 并发上传时是堆压力的来源。
+        verify(file, never()).getBytes();
     }
 
     /**
@@ -171,7 +195,7 @@ class FileStorageServiceImplTest {
     }
 
     /**
-     * 图片超过 5MB 被拒，提示带上该组上限；且大小校验在读字节之前，不把大文件读进内存。
+     * 图片超过 5MB 被拒，提示带上该组上限；且大小校验在读内容之前，不打开读取流。
      */
     @Test
     void shouldRejectImageLargerThanGroupLimit() throws Exception {
@@ -184,7 +208,7 @@ class FileStorageServiceImplTest {
 
         assertEquals(CommonErrorCode.BAD_REQUEST, error.getErrorCode());
         assertTrue(error.getMessage().contains("5MB"), error.getMessage());
-        verify(oversized, never()).getBytes();
+        verify(oversized, never()).getInputStream();
         verify(mapper, never()).insert(any(FileObjectDO.class));
     }
 
@@ -220,6 +244,23 @@ class FileStorageServiceImplTest {
     }
 
     /**
+     * 超长文件名按码点截断到列宽，避免落库时抛完整性异常变成「系统内部异常」。
+     */
+    @Test
+    void shouldTruncateOverlongOriginalName() throws Exception {
+        FileObjectMapper mapper = mock(FileObjectMapper.class);
+        FileStorageServiceImpl service = service(mapper, mock(FileStorage.class), validator("png"));
+        String overlong = "长".repeat(ORIGINAL_NAME_MAX_LENGTH + 50) + ".png";
+
+        service.upload(file(new byte[]{1, 2, 3}, overlong), "USER_AVATAR", null, 5L, CUSTOMER);
+
+        ArgumentCaptor<FileObjectDO> captor = ArgumentCaptor.forClass(FileObjectDO.class);
+        verify(mapper).insert(captor.capture());
+        String saved = captor.getValue().getOriginalName();
+        assertEquals(ORIGINAL_NAME_MAX_LENGTH, saved.codePointCount(0, saved.length()));
+    }
+
+    /**
      * 图片内容按 inline 返回，供 {@code <img>} 直接引用。
      */
     @Test
@@ -245,6 +286,22 @@ class FileStorageServiceImplTest {
 
         assertFalse(content.isInline());
         assertEquals("application/pdf", content.getContentType());
+    }
+
+    /**
+     * 内容以流交付并带回元数据里的字节数，供控制器设置 Content-Length。
+     */
+    @Test
+    void loadContentReturnsStreamWithDeclaredLength() throws Exception {
+        FileObjectMapper mapper = mock(FileObjectMapper.class);
+        FileStorage storage = mock(FileStorage.class);
+
+        FileContent content = load(mapper, storage, "USER_AVATAR", "image/png");
+
+        assertEquals(3L, content.getContentLength());
+        try (InputStream inputStream = content.getContentStream()) {
+            assertEquals(3, inputStream.readAllBytes().length);
+        }
     }
 
     /**
@@ -314,7 +371,9 @@ class FileStorageServiceImplTest {
         fileObject.setBizType(bizType);
         fileObject.setContentType(contentType);
         when(mapper.selectOne(any())).thenReturn(fileObject);
-        when(storage.load(anyString())).thenReturn(new byte[]{1, 2, 3});
+        // 每次调用都要给一个未消费的新流，避免同一次测试内复用被关闭的流。
+        when(storage.loadStream(anyString()))
+                .thenAnswer(invocation -> new ByteArrayInputStream(new byte[]{1, 2, 3}));
 
         return service(mapper, storage, validator("png")).loadContent("fk");
     }
@@ -359,7 +418,7 @@ class FileStorageServiceImplTest {
         properties.getGroups().put("DOCUMENT", document);
 
         properties.getBizTypes().put("USER_AVATAR", "IMAGE");
-        properties.getBizTypes().put("OTHER", "IMAGE");
+        properties.getBizTypes().put(FilePolicyProperties.DEFAULT_BIZ_TYPE, "IMAGE");
         properties.getBizTypes().put("TICKET_ATTACHMENT", "DOCUMENT");
         properties.getUploadRoles().put("DOCUMENT", List.of("CUSTOMER", "SYSTEM_ADMIN"));
         return properties;
@@ -403,7 +462,8 @@ class FileStorageServiceImplTest {
         MultipartFile file = mock(MultipartFile.class);
         when(file.isEmpty()).thenReturn(false);
         when(file.getSize()).thenReturn(size);
-        when(file.getBytes()).thenReturn(content);
+        // 每次打开都返回新的流，模拟容器对临时文件可重复读取。
+        when(file.getInputStream()).thenAnswer(invocation -> new ByteArrayInputStream(content));
         when(file.getOriginalFilename()).thenReturn(filename);
         return file;
     }
@@ -440,6 +500,7 @@ class FileStorageServiceImplTest {
         fileObject.setBizType("USER_AVATAR");
         fileObject.setOriginalName("sample.png");
         fileObject.setContentType("image/png");
+        fileObject.setFileSize(3L);
         fileObject.setUploaderId(uploaderId);
         fileObject.setIsDeleted(NOT_DELETED);
         return fileObject;

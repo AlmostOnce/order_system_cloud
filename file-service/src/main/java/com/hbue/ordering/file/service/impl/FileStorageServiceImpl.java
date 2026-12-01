@@ -23,6 +23,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.List;
@@ -32,9 +33,13 @@ import java.util.UUID;
  * 文件存储业务实现。
  *
  * <p>上传流程为：校验非空 → 按业务类型查类型组 → 校验上传角色 → 校验组内大小
- * → 魔数识别真实格式并与组内允许格式比对 → 计算内容摘要 → 按摘要生成存储路径
- * 并秒传判断 → 生成对外文件键 → 落库元数据。存储路径只由内容摘要决定（不含上传日期），
+ * → 只读文件头做魔数识别 → 流式计算内容摘要 → 按摘要生成存储路径并秒传判断
+ * → 流式写盘 → 生成对外文件键 → 落库元数据。存储路径只由内容摘要决定（不含上传日期），
  * 因此同一内容无论何时上传都落到同一对象键，跨天也不会重复存盘。</p>
+ *
+ * <p>全程不把文件读成字节数组：识别只需要前几十字节，摘要与写盘各自流式读取一遍
+ * {@code MultipartFile}（容器已按 {@code file-size-threshold} 落到磁盘临时文件，
+ * 重复打开代价很低）。这样 20MB 文档的并发上传只受磁盘与带宽约束，不受堆大小约束。</p>
  *
  * <p>「识别」与「授权」分开：魔数识别是全局的，能认出 pdf 不代表允许上传 pdf；
  * 放行与否由业务类型所属类型组的配置决定。业务类型未登记时直接拒绝，
@@ -51,11 +56,6 @@ import java.util.UUID;
 public class FileStorageServiceImpl implements FileStorageService {
 
     /**
-     * 业务类型缺省值。
-     */
-    private static final String DEFAULT_BIZ_TYPE = "OTHER";
-
-    /**
      * 本地存储介质标识。
      */
     private static final String STORAGE_TYPE_LOCAL = "LOCAL";
@@ -69,6 +69,27 @@ public class FileStorageServiceImpl implements FileStorageService {
      * 逻辑删除：已删除。
      */
     private static final int DELETED = 1;
+
+    /**
+     * 原始文件名最大长度，与 {@code file_objects.original_name VARCHAR(255)} 对齐。
+     *
+     * <p>超长文件名若不截断，会在落库时抛 DataIntegrityViolationException，
+     * 被全局兜底成「系统内部异常」——用户看到的错误与真实原因毫无关系。</p>
+     */
+    private static final int MAX_ORIGINAL_NAME_LENGTH = 255;
+
+    /**
+     * 魔数识别读取的文件头字节数。
+     *
+     * <p>现有格式最长特征在偏移 8 处、长度 4 字节，32 字节足够覆盖。
+     * 将来若加入需要读文件尾的容器格式，需一并调整这里。</p>
+     */
+    private static final int HEADER_BYTES = 32;
+
+    /**
+     * 摘要计算的读缓冲大小。
+     */
+    private static final int DIGEST_BUFFER_BYTES = 8192;
 
     /**
      * 当前类日志对象。
@@ -155,29 +176,28 @@ public class FileStorageServiceImpl implements FileStorageService {
         // 类型组可限定上传角色，用于挡住普通账号上传大体积文档。
         requireUploadRole(resolvedBizType, roles);
 
-        // 大小上限由类型组决定。
+        // 大小上限由类型组决定，且排在任何读取之前，避免把超限文件读进内存。
         requireSizeWithin(file, policy);
 
-        // 读取文件字节内容，读取失败按系统异常处理。
-        byte[] content = readBytes(file);
+        // 只读文件头做识别：现有格式的特征都在前 12 字节内，无需整份内容。
+        DetectedFormat format = fileTypeValidator.detect(readHeader(file));
 
         // 先识别真实格式，再与类型组允许列表比对；识别不等于授权。
-        DetectedFormat format = fileTypeValidator.detect(content);
         requireAllowedFormat(format, policy);
 
         // 识别结果已带 MIME，无需再按扩展名二次推断。
         String fileExt = format.ext();
         String contentType = format.contentType();
 
-        // 计算内容摘要，作为存储路径与去重依据。
-        String sha256 = computeSha256(content);
+        // 流式计算内容摘要，作为存储路径与去重依据。
+        String sha256 = computeSha256(file);
 
         // 按摘要拼出存储路径，路径只含服务端生成的摘要，不含用户输入与上传日期。
         String objectKey = buildObjectKey(sha256, fileExt);
 
-        // 同一内容已存在时跳过写盘（秒传），否则写入存储介质。
+        // 同一内容已存在时跳过写盘（秒传），否则流式写入存储介质。
         if (!fileStorage.exists(objectKey)) {
-            fileStorage.store(objectKey, content);
+            storeContent(file, objectKey);
         }
 
         // 生成对外文件键，去掉 UUID 中的横线。
@@ -194,7 +214,8 @@ public class FileStorageServiceImpl implements FileStorageService {
         fileObject.setOriginalName(resolveOriginalName(file));
         fileObject.setFileExt(fileExt);
         fileObject.setContentType(contentType);
-        fileObject.setFileSize((long) content.length);
+        // 容器报告的字节数即实际写入的字节数，与流式摘要读到的长度一致。
+        fileObject.setFileSize(file.getSize());
         fileObject.setSha256(sha256);
         fileObject.setUploaderId(uploaderId);
         fileObject.setIsDeleted(NOT_DELETED);
@@ -224,8 +245,8 @@ public class FileStorageServiceImpl implements FileStorageService {
         // 查询未删除的文件记录，不存在按 404 语义处理。
         FileObjectDO fileObject = requireActiveFile(fileKey);
 
-        // 从存储介质读取文件字节内容。
-        byte[] content = fileStorage.load(fileObject.getObjectKey());
+        // 打开内容流；文件缺失时在这里失败，控制器仍能返回 404。
+        InputStream contentStream = fileStorage.loadStream(fileObject.getObjectKey());
 
         // 是否内联由业务类型所属类型组决定：图片内联，文档强制下载。
         FileGroupPolicy policy = filePolicyProperties.policyOf(fileObject.getBizType());
@@ -234,11 +255,12 @@ public class FileStorageServiceImpl implements FileStorageService {
         // 也不能让文档在浏览器里内联执行。
         boolean inline = policy != null && policy.isInline();
 
-        // 组装内容载体，供内容接口设置响应头并写出字节流。
+        // 组装内容载体，供内容接口设置响应头并写出流。
         return new FileContent(
-                content,
+                contentStream,
                 fileObject.getContentType(),
                 fileObject.getOriginalName(),
+                fileObject.getFileSize() == null ? 0L : fileObject.getFileSize(),
                 inline
         );
     }
@@ -316,7 +338,8 @@ public class FileStorageServiceImpl implements FileStorageService {
     /**
      * 解析并校验业务类型。
      *
-     * <p>留空按 OTHER 处理以兼容不传 bizType 的旧客户端；非空但未登记的类型直接拒绝。
+     * <p>留空按 {@link FilePolicyProperties#DEFAULT_BIZ_TYPE} 处理以兼容不传 bizType 的旧客户端
+     * （该缺省值在启动校验中保证已登记）；非空但未登记的类型直接拒绝。
      * 原实现对未知值照单全收，等于「随便传个字符串就能换一组规则」，这里必须收紧。</p>
      *
      * @param bizType 请求中的业务类型
@@ -326,7 +349,7 @@ public class FileStorageServiceImpl implements FileStorageService {
     private String requireRegisteredBizType(String bizType) {
         // 未传业务类型时使用缺省值。
         if (bizType == null || bizType.isBlank()) {
-            return DEFAULT_BIZ_TYPE;
+            return FilePolicyProperties.DEFAULT_BIZ_TYPE;
         }
 
         // 去空白后按登记表校验，避免多余空格导致「已登记却被判未登记」。
@@ -440,16 +463,16 @@ public class FileStorageServiceImpl implements FileStorageService {
     }
 
     /**
-     * 读取上传文件的字节内容。
+     * 读取上传文件的头部字节用于魔数识别。
      *
      * @param file 上传文件
-     * @return 文件字节内容
+     * @return 文件头字节，不足 {@link #HEADER_BYTES} 时返回实际长度
      * @throws BusinessException 读取失败时抛出
      */
-    private byte[] readBytes(MultipartFile file) {
-        try {
-            // 读取全部字节，供类型校验与摘要计算使用。
-            return file.getBytes();
+    private byte[] readHeader(MultipartFile file) {
+        try (InputStream inputStream = file.getInputStream()) {
+            // 只取固定长度前缀，不把整份内容读进内存。
+            return inputStream.readNBytes(HEADER_BYTES);
         } catch (IOException exception) {
             throw new BusinessException(
                     CommonErrorCode.INTERNAL_ERROR,
@@ -459,31 +482,75 @@ public class FileStorageServiceImpl implements FileStorageService {
     }
 
     /**
-     * 计算字节内容的 SHA-256 摘要。
+     * 以流的方式计算上传内容的 SHA-256 摘要。
      *
-     * @param content 文件字节内容
+     * @param file 上传文件
      * @return 64 位小写十六进制摘要
+     * @throws BusinessException 算法不可用或读取失败时抛出
      */
-    private String computeSha256(byte[] content) {
+    private String computeSha256(MultipartFile file) {
+        MessageDigest digest;
         try {
             // 使用 SHA-256 计算内容摘要。
-            MessageDigest digest = MessageDigest.getInstance(DIGEST_ALGORITHM);
-            byte[] hash = digest.digest(content);
-
-            // 用普通循环逐字节拼接十六进制字符串，避免使用 Stream。
-            StringBuilder builder = new StringBuilder(hash.length * 2);
-            for (byte value : hash) {
-                int unsigned = value & 0xFF;
-                builder.append(HEX_CHARS[unsigned >>> 4]);
-                builder.append(HEX_CHARS[unsigned & 0x0F]);
-            }
-            return builder.toString();
+            digest = MessageDigest.getInstance(DIGEST_ALGORITHM);
         } catch (NoSuchAlgorithmException exception) {
             throw new BusinessException(
                     CommonErrorCode.INTERNAL_ERROR,
                     "内容摘要计算失败"
             );
         }
+
+        byte[] buffer = new byte[DIGEST_BUFFER_BYTES];
+        try (InputStream inputStream = file.getInputStream()) {
+            // 分块读取并累积摘要，内存占用与文件大小无关。
+            int read;
+            while ((read = inputStream.read(buffer)) != -1) {
+                digest.update(buffer, 0, read);
+            }
+        } catch (IOException exception) {
+            throw new BusinessException(
+                    CommonErrorCode.INTERNAL_ERROR,
+                    "读取上传文件失败"
+            );
+        }
+
+        return toHex(digest.digest());
+    }
+
+    /**
+     * 将上传内容以流的方式写入存储介质。
+     *
+     * @param file      上传文件
+     * @param objectKey 目标对象键
+     * @throws BusinessException 打开读取流失败时抛出
+     */
+    private void storeContent(MultipartFile file, String objectKey) {
+        try (InputStream inputStream = file.getInputStream()) {
+            // 介质负责落盘，此处只提供流；流的关闭由本方法保证。
+            fileStorage.store(objectKey, inputStream);
+        } catch (IOException exception) {
+            throw new BusinessException(
+                    CommonErrorCode.INTERNAL_ERROR,
+                    "读取上传文件失败"
+            );
+        }
+    }
+
+    /**
+     * 将摘要字节转成小写十六进制字符串。
+     *
+     * @param bytes 摘要字节
+     * @return 十六进制字符串
+     */
+    private String toHex(byte[] bytes) {
+        // 用普通循环逐字节拼接，避免使用 Stream。
+        StringBuilder builder = new StringBuilder(bytes.length * 2);
+        for (byte value : bytes) {
+            int unsigned = value & 0xFF;
+            builder.append(HEX_CHARS[unsigned >>> 4]);
+            builder.append(HEX_CHARS[unsigned & 0x0F]);
+        }
+        return builder.toString();
     }
 
     /**
@@ -515,12 +582,14 @@ public class FileStorageServiceImpl implements FileStorageService {
     }
 
     /**
-     * 解析原始文件名，缺失时使用占位名。
+     * 解析原始文件名，缺失时使用占位名，超长时按码点截断。
      *
-     * <p>原始文件名仅作展示，不参与落盘路径，因而无需清洗路径片段。</p>
+     * <p>原始文件名仅作展示，不参与落盘路径，因而无需清洗路径片段；但它会写入
+     * {@code VARCHAR(255)} 列，超长会让落库直接失败并表现为「系统内部异常」。
+     * 按码点截断而不是按 char，避免切断代理对留下半个字符。</p>
      *
      * @param file 上传文件
-     * @return 原始文件名或占位名
+     * @return 原始文件名、占位名或截断后的文件名
      */
     private String resolveOriginalName(MultipartFile file) {
         // 取上传时携带的原始文件名。
@@ -530,7 +599,15 @@ public class FileStorageServiceImpl implements FileStorageService {
         if (originalName == null || originalName.isBlank()) {
             return "unnamed";
         }
-        return originalName;
+
+        // 未超长时原样返回，避免无意义地重建字符串。
+        if (originalName.codePointCount(0, originalName.length()) <= MAX_ORIGINAL_NAME_LENGTH) {
+            return originalName;
+        }
+
+        // 按码点定位截断位置，保证不产生半个代理对。
+        int end = originalName.offsetByCodePoints(0, MAX_ORIGINAL_NAME_LENGTH);
+        return originalName.substring(0, end);
     }
 
     /**
