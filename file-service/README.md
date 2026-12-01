@@ -27,8 +27,8 @@
 | 类 | 职责 |
 |---|---|
 | `FileController` | 上传、元数据、内容、删除接口；上传时透传 JWT 角色供分组授权；内容按组输出 inline/attachment、按组决定匿名或需登录、缓存策略分流 |
-| `FileBindingInternalController` | 内部文件归属元数据查询（`X-Internal-Token`） |
-| `FileStorageServiceImpl` | 上传编排：非空 → 业务类型登记 → 角色 → 组内大小 → 读文件头识别 → 流式摘要 → 秒传 → 流式落盘 → 落库；删除归属判定 |
+| `FileBindingInternalController` | 内部文件归属元数据查询与内容封禁（`X-Internal-Token`）：封禁按 `object_key`（内容摘要派生）落 `file_blacklist` 表并逻辑删除指定 fileKey——封内容而非键，换键重传同图同样被拒；其他用户上传过的相同内容会被连带封禁（有意语义） |
+| `FileStorageServiceImpl` | 上传编排：非空 → 业务类型登记 → 角色 → 组内大小 → 读文件头识别 → 流式摘要 → **黑名单比对（命中即 403「该文件内容已被平台封禁」）** → 秒传 → 流式落盘 → 落库；删除归属判定 |
 | `FileStorage` / `LocalFileStorage` | 介质抽象与本地实现，读写以流为单位；路径归一化并断言不出根目录（防穿越） |
 | `FileTypeValidator` | 只做魔数识别（JPEG/PNG/GIF/WebP/PDF），不信任扩展名与 Content-Type；是否允许由类型组决定 |
 | `FilePolicyProperties` / `FileGroupPolicy` | 类型组策略：业务类型 → 组 → 格式/大小/下载方式，可选上传角色；启动时校验配置自洽 |

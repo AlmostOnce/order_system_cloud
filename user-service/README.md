@@ -33,7 +33,7 @@
 | `UserEmailController` | 邮箱换绑授权与验证码 |
 | `UserFavoriteController` / `UserProfileController` / `UserAvatarController` | 收藏、资料、头像 |
 | `AccountDeletionController` | 学生注销：资格、验证码、授权、提交、撤回 |
-| `UserRoleAdministrationController` 等四个管理端控制器 | 角色、状态、数据范围、强制下线管理 |
+| `UserRoleAdministrationController` 等五个管理端控制器 | 角色、状态、数据范围、强制下线、内容处置（重置头像 / 内容限制开关）管理 |
 | `UserBalanceInternalController` / `BalanceRefundInternalController` | 支付扣款/关单、退款入账 |
 | `UserScopeInternalController` / `UserIdentityInternalController` / `EmailOwnershipInternalController` / `PasswordRecoveryInternalController` / `FavoriteRecommendationInternalController` / `AccountDeletionInternalController` | 数据范围、身份、邮箱所有权、密码找回、收藏增量、撤回令牌签发 |
 | `UserServiceImpl` | 注册/认证/角色/状态/资料/换邮箱/引导账号 |
@@ -66,7 +66,7 @@
 | user_no | CHAR(10) | NOT NULL | uk_users_user_no | 永久登录用户号（10 位随机数字，注销后不复用） |
 | email | VARCHAR(254) | 可空 | uk_users_email | 登录邮箱 |
 | email_verified_at | DATETIME | 可空 | — | 当前邮箱实际验证成功时间，历史账号待补验 |
-| avatar_url | VARCHAR(255) | 可空 | — | 头像地址 |
+| avatar_file_key | CHAR(32) | 可空 | — | 头像文件键，指向 file-service 的 fileKey；空值回落系统默认头像。评论/评价读实时值，清空即全局回落 |
 | created_at / updated_at | DATETIME | NOT NULL，自动维护 | — | 创建/更新时间 |
 | deleted_at | DATETIME | 可空 | — | 软删除时间 |
 | deletion_requested_at | DATETIME | 可空 | — | 注销申请提交时间，为空表示无待生效申请 |
@@ -75,7 +75,7 @@
 
 - 唯一键：`uk_users_username`、`uk_users_user_uuid`、`uk_users_user_no`、`uk_users_email`。
 - 索引：`idx_users_deletion_effective(deletion_effective_at)`——到期任务扫描待生效注销账号。
-- 历史变更：V6 已删除 `phone` 列及唯一键，账号仅用用户号或邮箱登录。
+- 历史变更：V6 已删除 `phone` 列及唯一键，账号仅用用户号或邮箱登录；V10 曾新增 `content_restricted`，同日复核后移除并回滚该列。
 
 ### user_data_scopes（数据范围授权表）
 
@@ -187,6 +187,10 @@
 
 角色变更与状态停用均提升凭据版本使旧令牌失效；强制下线只递增 `credential_version`（不动状态与角色，禁止对本人执行），
 目标账号全端下一次请求 401、刷新被拒，重新登录即恢复；范围授予前经商品服务校验窗口/食堂真实存在；范围快照短缓存（TTL 300 秒）。
+内容处置（仅 `SYSTEM_ADMIN`，禁止对本人执行）：重置头像按**内容**封禁——先调 file-service 内部接口把
+`object_key`（SHA-256 派生）落 `file_blacklist` 黑名单并逻辑删除原文件（直链立即 404），再条件清空
+`avatar_file_key`，评论/评价读实时头像故全端立即回落默认头像；审计 `USER_AVATAR_RESET` 记录原键。
+连带语义（已确认接受）：其他用户上传过的相同内容一并被封。
 
 ## 幂等与并发控制
 
