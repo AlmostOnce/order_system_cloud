@@ -5,7 +5,8 @@ spring:
         size: 2
   cloud:
     function:
-      definition: salesStatisticsPaid;legacySalesStatisticsPaid;auditLogIngest
+      # 审计事件消费已迁到 audit-service，本服务只保留销量投影的两个消费者。
+      definition: salesStatisticsPaid;legacySalesStatisticsPaid
     stream:
       bindings:
         salesStatisticsPaid-in-0:
@@ -22,13 +23,6 @@ spring:
           error-handler-definition: salesStatisticsRetryError
           consumer:
             max-attempts: 1
-        auditLogIngest-in-0:
-          destination: audit-events-v1
-          group: statistics-audit-v1
-          content-type: application/json
-          error-handler-definition: auditLogRetryError
-          consumer:
-            max-attempts: 1
       rocketmq:
         binder:
           name-server: ${ROCKETMQ_NAMESERVER:127.0.0.1:9876}
@@ -40,13 +34,6 @@ spring:
                 orderly: false
                 max-reconsume-times: 16
           legacySalesStatisticsPaid-in-0:
-            consumer:
-              consume-from-where: CONSUME_FROM_FIRST_OFFSET
-              push:
-                orderly: false
-                max-reconsume-times: 16
-          # 审计从最早位点消费：消费者故障期间产生的管理动作同样要补进来。
-          auditLogIngest-in-0:
             consumer:
               consume-from-where: CONSUME_FROM_FIRST_OFFSET
               push:

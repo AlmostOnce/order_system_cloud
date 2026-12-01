@@ -44,7 +44,7 @@ public class StatisticsSecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         // 内部统计入口由 handler 再校验 X-Internal-Token，不转发至 API 网关。
-                        // 审计事件已改走 RocketMQ 消费，不再暴露 HTTP 接收入口。
+                        // 审计事件的消费与落库已迁到 audit-service，本服务不再有审计接收入口。
                         .requestMatchers("/internal/statistics/**").permitAll()
                         .requestMatchers("/statistics/**").authenticated()
                         .anyRequest().denyAll())

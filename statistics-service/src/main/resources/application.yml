@@ -55,18 +55,9 @@ internal:
 statistics:
   messaging:
     enabled: true
-  # 审计事件消费：全平台的管理动作都从这个主题进来，与本服务的销量消费互不影响。
-  audit-messaging:
-    enabled: true
   sales:
     reconcile-delay-ms: 300000
 audit:
   # 统计服务自身也可能产生管理动作，保留上报能力；绑定见 common-web 的 audit-mq.yml。
+  # 审计的消费与落库已迁到 audit-service，本服务不再持有 audit_db 的任何连接。
   enabled: true
-  # 审计库与 statistics_db 分开：audit_writer 只有 INSERT / SELECT，
-  # 因此统计服务即便代码出错也删不掉审计流水。
-  datasource:
-    url: ${AUDIT_DB_URL:jdbc:mysql://127.0.0.1:9095/audit_db?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai}
-    username: ${AUDIT_DB_USERNAME:audit_writer}
-    password: ${AUDIT_DB_PASSWORD:audit_writer_dev_2026}
-    driver-class-name: com.mysql.cj.jdbc.Driver
