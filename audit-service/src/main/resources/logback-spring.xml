@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  日志配置入口。
+
+  审计通道与业务日志的 appender 统一定义在 common-web 的 audit-logback.xml 里，
+  这里只负责引进来并挂上 root；改滚动策略或保留期只改那一份，不用逐服务同步。
+-->
+<configuration>
+    <include resource="audit-logback.xml"/>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+</configuration>

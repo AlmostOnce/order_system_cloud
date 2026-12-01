@@ -1,0 +1,105 @@
+server:
+  # 9090-9114 已被现网服务占用，9115 分配给审计服务。
+  port: ${AUDIT_SERVER_PORT:9115}
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+
+spring:
+  config:
+    # 审计事件的输出绑定随 common-web 分发（本服务自身的管理动作也要能上报）。
+    import: classpath:audit-mq.yml
+  application:
+    name: audit-service
+
+  datasource:
+    type: com.alibaba.druid.pool.DruidDataSource
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    # audit_db 是本服务唯一的库；账号只有 INSERT / SELECT，写审计的进程删不掉审计。
+    url: ${AUDIT_DB_URL:jdbc:mysql://127.0.0.1:9095/audit_db?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai}
+    username: ${AUDIT_DB_USERNAME:audit_writer}
+    password: ${AUDIT_DB_PASSWORD:audit_writer_dev_2026}
+    druid:
+      # DATETIME 统一按 UTC+8 会话解释，避免容器默认时区让审计时间漂移。
+      connection-init-sqls:
+        - "SET SESSION time_zone = '+08:00'"
+      initial-size: 1
+      min-idle: 1
+      # 审计写入是低频操作，查询并发也不高，池子保持小。
+      max-active: 4
+      max-wait: 3000
+      validation-query: SELECT 1
+      validation-query-timeout: 2
+      test-while-idle: true
+      test-on-borrow: false
+      test-on-return: false
+      time-between-eviction-runs-millis: 60000
+      min-evictable-idle-time-millis: 300000
+      stat-view-servlet:
+        enabled: false
+      web-stat-filter:
+        enabled: false
+
+  data:
+    redis:
+      # JwtDecoder 校验访问令牌 jti 黑名单。
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:9096}
+      password: ${REDIS_PASSWORD:order_redis_dev_2026}
+      database: 0
+      connect-timeout: 2s
+      timeout: 2s
+
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:9097}
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:root}
+
+    function:
+      # 切换期开关：上线后若要先部署再切消费，把 AUDIT_CONSUMER_DEFINITION 置为
+      # 空字符串即可让本服务暂不绑定消费者，避免与 statistics-service 并行消费。
+      definition: ${AUDIT_CONSUMER_DEFINITION:auditLogIngest}
+
+    stream:
+      bindings:
+        auditLogIngest-in-0:
+          destination: audit-events-v1
+          # 消费组必须与 statistics-service 原来的 statistics-audit-v1 区分。
+          group: audit-v1
+          content-type: application/json
+          error-handler-definition: auditLogRetryError
+          consumer:
+            max-attempts: 1
+      rocketmq:
+        binder:
+          name-server: ${ROCKETMQ_NAMESERVER:127.0.0.1:9876}
+        bindings:
+          auditLogIngest-in-0:
+            consumer:
+              # 消费者没起来的这段时间也不能丢事件，从最早位点补齐；
+              # 历史消息全部命中 event_id 唯一索引被跳过，不会产生重复行。
+              consume-from-where: CONSUME_FROM_FIRST_OFFSET
+              push:
+                orderly: false
+                max-reconsume-times: 16
+
+security:
+  jwt:
+    issuer: ${JWT_ISSUER:http://localhost:9094}
+    public-key-location: ${JWT_PUBLIC_KEY_LOCATION:file:/home/user/.config/order-system/keys/jwt-public.pem}
+    blacklist-key-prefix: ${JWT_BLACKLIST_KEY_PREFIX:auth:access-token:blacklist:}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+springdoc:
+  service-title: 审计服务接口文档
+  service-description: 管理操作审计流水的只读查询，仅对系统管理员开放。
+  gateway-base-url: ${SWAGGER_GATEWAY_BASE_URL:http://localhost:9090}
+  gateway-path: /api
