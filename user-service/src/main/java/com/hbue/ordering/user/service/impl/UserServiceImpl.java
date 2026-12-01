@@ -94,6 +94,11 @@ public class UserServiceImpl
      */
     private static final String ACTION_STATUS_UPDATE = "USER_STATUS_UPDATE";
 
+    /**
+     * 强制下线的审计动作。
+     */
+    private static final String ACTION_SESSION_REVOKE = "USER_SESSION_REVOKE";
+
     private final PasswordEncoder passwordEncoder;
     private final EmailVerification emailVerificationService;
 
@@ -608,6 +613,77 @@ public class UserServiceImpl
                 targetUserId,
                 String.valueOf(beforeStatus),
                 String.valueOf(status),
+                true
+        );
+    }
+
+    /**
+     * 强制指定账号的全部会话下线。
+     *
+     * <p>只递增 {@code credential_version}，账号状态与角色原样保留。资源服务按 JWT 里的
+     * 凭据版本比对，认证服务刷新时比对 Refresh Token 里的版本，所以两类令牌一起失效；
+     * 目标账号重新登录即恢复正常，不需要额外解封。</p>
+     *
+     * <p>与"停用"的分工：停用阻止的是下一次**登录**，下线终止的是**已经登录**的会话。
+     * 两者不能互相替代——只踢人不禁号，只能用这里。</p>
+     *
+     * @param operatorId   操作者用户 ID
+     * @param targetUserId 目标用户 ID
+     * @throws BusinessException 操作者无效或目标用户不存在时抛出
+     */
+    @Override
+    public void revokeUserSessions(
+            Long operatorId,
+            Long targetUserId
+    ) {
+        if (operatorId == null) {
+            throw new BusinessException(
+                    CommonErrorCode.UNAUTHORIZED,
+                    "未登录或登录已过期"
+            );
+        }
+        if (targetUserId == null) {
+            throw new BusinessException(
+                    CommonErrorCode.BAD_REQUEST,
+                    "用户 ID 不能为空"
+            );
+        }
+
+        // 与改角色同一条硬约束：页面已对本人置灰，服务端兜底拦截，防止绕过前端误踢自己。
+        // 放在查库之前：必然拒绝的操作不该消耗数据库访问。
+        if (operatorId.equals(targetUserId)) {
+            throw new BusinessException(
+                    CommonErrorCode.FORBIDDEN,
+                    "不能对本人执行强制下线，请使用退出登录"
+            );
+        }
+
+        // 已停用账号也允许下线：停用只是拒绝下一次登录，存量令牌同样需要作废。
+        UserDO targetUser = baseMapper.selectNotDeletedById(targetUserId);
+        if (targetUser == null) {
+            throw new BusinessException(
+                    CommonErrorCode.NOT_FOUND,
+                    "用户不存在"
+            );
+        }
+
+        long beforeVersion = targetUser.getCredentialVersion() == null
+                ? 0L
+                : targetUser.getCredentialVersion();
+        UpdateWrapper<UserDO> update = new UpdateWrapper<>();
+        update.eq("user_id", targetUserId)
+                .setSql("credential_version = credential_version + 1")
+                .set("updated_at", LocalDateTime.now());
+        update(null, update);
+
+        // 前后值是凭据版本号：审计里能看出这次下线确实发生了，而不是一次幂等空操作。
+        auditLogger.record(
+                operatorId,
+                ACTION_SESSION_REVOKE,
+                TARGET_TYPE_USER,
+                targetUserId,
+                String.valueOf(beforeVersion),
+                String.valueOf(beforeVersion + 1),
                 true
         );
     }

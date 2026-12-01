@@ -139,4 +139,21 @@ public interface UserService extends IService<UserDO> {
             Long targetUserId,
             Integer status
     );
+
+    /**
+     * 强制指定账号的全部会话下线。
+     *
+     * <p>只递增 {@code credential_version}，不改账号状态与角色。各资源服务每次请求都会
+     * 比对 JWT 里的凭据版本，认证服务刷新时也比对 Refresh Token 里的版本，因此目标账号
+     * 手上的两类令牌会一起失效，必须重新登录。与"停用"的区别是账号本身仍然可用——
+     * 处置"令牌疑似泄露""公共设备忘记退出"这类问题时只该用这个轻手段。</p>
+     *
+     * @param operatorId   操作者用户 ID
+     * @param targetUserId 目标用户 ID
+     * @throws com.hbue.ordering.common.core.exception.BusinessException 操作者无效或目标用户不存在时抛出
+     */
+    void revokeUserSessions(
+            Long operatorId,
+            Long targetUserId
+    );
 }

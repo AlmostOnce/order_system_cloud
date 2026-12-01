@@ -33,7 +33,7 @@
 | `UserEmailController` | 邮箱换绑授权与验证码 |
 | `UserFavoriteController` / `UserProfileController` / `UserAvatarController` | 收藏、资料、头像 |
 | `AccountDeletionController` | 学生注销：资格、验证码、授权、提交、撤回 |
-| `UserRoleAdministrationController` 等三个管理端控制器 | 角色、状态、数据范围管理 |
+| `UserRoleAdministrationController` 等四个管理端控制器 | 角色、状态、数据范围、强制下线管理 |
 | `UserBalanceInternalController` / `BalanceRefundInternalController` | 支付扣款/关单、退款入账 |
 | `UserScopeInternalController` / `UserIdentityInternalController` / `EmailOwnershipInternalController` / `PasswordRecoveryInternalController` / `FavoriteRecommendationInternalController` / `AccountDeletionInternalController` | 数据范围、身份、邮箱所有权、密码找回、收藏增量、撤回令牌签发 |
 | `UserServiceImpl` | 注册/认证/角色/状态/资料/换邮箱/引导账号 |
@@ -185,7 +185,8 @@
 
 ### 管理端
 
-角色变更与状态停用均提升凭据版本使旧令牌失效；范围授予前经商品服务校验窗口/食堂真实存在；范围快照短缓存（TTL 300 秒）。
+角色变更与状态停用均提升凭据版本使旧令牌失效；强制下线只递增 `credential_version`（不动状态与角色，禁止对本人执行），
+目标账号全端下一次请求 401、刷新被拒，重新登录即恢复；范围授予前经商品服务校验窗口/食堂真实存在；范围快照短缓存（TTL 300 秒）。
 
 ## 幂等与并发控制
 
@@ -201,7 +202,7 @@
 | 注销提交与新区单竞态 | 生效时同一事务内复核阻断项（订单/工单实时查询）再匿名化；期间新订单会让资格查询失败 | 复核发现阻断即拒绝生效，账号保持冷静期状态 |
 | 提醒邮件重复发送 | 条件更新抢占提醒权（`deletion_reminded_at` 由空置非空），只有 1 行更新的赢家发邮件 | 发送失败不占用提醒权，下轮重试 |
 | 数据范围缓存与授权撤销 | 范围快照 Redis 缓存 TTL 300 秒，撤销时用户服务主动删除缓存键 | 缓存未及时失效时最多 5 分钟延迟 |
-| 凭据版本与会话失效 | 改密/注销/角色变更提升 `credential_version`，资源服务校验令牌携带版本不一致即拒绝 | 旧令牌即时失效，不等自然过期 |
+| 凭据版本与会话失效 | 改密/注销/角色变更/强制下线提升 `credential_version`，资源服务校验令牌携带版本不一致即拒绝 | 旧令牌即时失效，不等自然过期 |
 
 ## 接口清单
 
@@ -219,7 +220,8 @@
 | GET/POST | `/users/me/deletion/eligibility|verification-code|authorization|（提交）` | 注销资格/验证码/授权/提交 |
 | POST | `/users/me/deletion/cancel` | 撤回注销（匿名，一次性令牌） |
 
-管理端：角色与状态（SYSTEM_ADMIN）、数据范围读写删（RESTAURANT_MANAGER / GENERAL_MANAGER）。
+管理端：角色与状态、强制下线（SYSTEM_ADMIN）、数据范围读写删（RESTAURANT_MANAGER / GENERAL_MANAGER）。
+强制下线：`POST /users/{userUuid}/sessions/revoke`。
 
 内部接口（`/internal/**`，共享令牌）：余额扣款/关闭、退款入账、数据范围、身份、头像、注册与绑定验证、密码找回、收藏增量、撤回令牌签发。
 
