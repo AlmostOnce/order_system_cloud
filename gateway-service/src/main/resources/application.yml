@@ -82,6 +82,8 @@ springdoc:
         url: /api/comments/v3/api-docs
       - name: statistics-service
         url: /api/statistics/v3/api-docs
+      - name: audit-service
+        url: /api/audit/v3/api-docs
       - name: recommendation-service
         url: /api/recommendations/v3/api-docs
       - name: coupon-service

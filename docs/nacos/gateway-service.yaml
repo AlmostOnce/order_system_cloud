@@ -84,6 +84,13 @@ spring:
               filters:
                 - RewritePath=/api/recommendations/v3/api-docs, /v3/api-docs
 
+            - id: audit-service-docs
+              uri: lb://audit-service
+              predicates:
+                - Path=/api/audit/v3/api-docs
+              filters:
+                - RewritePath=/api/audit/v3/api-docs, /v3/api-docs
+
             - id: search-service
               uri: lb://search-service
               predicates:
@@ -95,6 +102,15 @@ spring:
               uri: lb://statistics-service
               predicates:
                 - Path=/api/statistics,/api/statistics/**
+              filters:
+                - StripPrefix=1
+
+            # 审计查询从统计服务拆出后独立成服务；剥离 /api 后与
+            # audit-service 的 /audit/admin/logs 对齐。
+            - id: audit-service
+              uri: lb://audit-service
+              predicates:
+                - Path=/api/audit,/api/audit/**
               filters:
                 - StripPrefix=1
 
