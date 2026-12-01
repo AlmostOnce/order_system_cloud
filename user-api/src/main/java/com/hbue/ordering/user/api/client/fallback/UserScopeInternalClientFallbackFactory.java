@@ -1,6 +1,7 @@
 package com.hbue.ordering.user.api.client.fallback;
 
 import com.hbue.ordering.common.core.error.CommonErrorCode;
+import com.hbue.ordering.common.core.exception.BusinessExceptions;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.user.api.client.UserScopeInternalClient;
 import org.slf4j.Logger;
@@ -38,6 +39,9 @@ public class UserScopeInternalClientFallbackFactory
      */
     @Override
     public UserScopeInternalClient create(Throwable cause) {
+        // 用户不存在或账号停用等业务拒绝必须原样抛回，不能被降级成「用户服务不可用」。
+        BusinessExceptions.rethrowIfBusiness(cause);
+
         // 范围查询失败属于系统故障，记录异常便于排查。
         log.error("调用 user-service 查询数据范围失败", cause);
 

@@ -1,6 +1,7 @@
 package com.hbue.ordering.product.api.client.fallback;
 
 import com.hbue.ordering.common.core.error.CommonErrorCode;
+import com.hbue.ordering.common.core.exception.BusinessExceptions;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.product.api.client.ProductServiceClient;
 import feign.FeignException;
@@ -37,9 +38,14 @@ public class ProductServiceClientFallbackFactory
      */
     @Override
     public ProductServiceClient create(Throwable cause) {
+        // 业务拒绝优先原样抛回，避免被下面的降级分支改写成「服务不可用」。
+        BusinessExceptions.rethrowIfBusiness(cause);
+
         log.error("调用 product-service 核价接口失败", cause);
         if (cause instanceof FeignException feignException && feignException.status() == 400) {
-            // 规格失效或必选项缺失是顾客可修正的请求错误，不能被熔断降级改写为503。
+            // 兜底分支：正常应由 RemoteErrorDecoder 把 400 转成业务异常并在此前抛出。
+            // 保留它可在解码器未生效（如某服务自定义了 ErrorDecoder）时，
+            // 仍把规格失效这类顾客可修正的问题表达为 400 而非 503。
             return request -> ApiResponse.failure(
                     CommonErrorCode.BAD_REQUEST,
                     "规格选择无效，请刷新菜单后重试"

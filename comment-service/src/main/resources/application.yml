@@ -4,6 +4,11 @@ server:
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
+feign:
+  sentinel:
+    # 为订单、用户与窗口读取的降级工厂启用 Sentinel Feign 适配。
+    enabled: true
+
 spring:
   config:
     import: classpath:audit-mq.yml

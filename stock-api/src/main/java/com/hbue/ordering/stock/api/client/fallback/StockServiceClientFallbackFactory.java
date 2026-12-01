@@ -1,6 +1,7 @@
 package com.hbue.ordering.stock.api.client.fallback;
 
 import com.hbue.ordering.common.core.error.CommonErrorCode;
+import com.hbue.ordering.common.core.exception.BusinessExceptions;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.stock.api.client.StockServiceClient;
 import com.hbue.ordering.stock.api.dto.StockBatchQueryRequest;
@@ -43,6 +44,10 @@ public class StockServiceClientFallbackFactory
      */
     @Override
     public StockServiceClient create(Throwable cause) {
+        // 业务拒绝（库存不足、并发冲突等）由 RemoteErrorDecoder 还原成业务异常，
+        // 必须原样抛回调用方；若在这里降级成「服务不可用」，用户将无法得知真实原因。
+        BusinessExceptions.rethrowIfBusiness(cause);
+
         log.error("调用 stock-service 库存内部接口失败", cause);
         return new StockServiceClient() {
 

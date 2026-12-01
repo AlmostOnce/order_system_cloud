@@ -1,6 +1,7 @@
 package com.hbue.ordering.order.api.client.fallback;
 
 import com.hbue.ordering.common.core.error.CommonErrorCode;
+import com.hbue.ordering.common.core.exception.BusinessExceptions;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.order.api.client.OrderServiceClient;
 import com.hbue.ordering.order.api.vo.OrderCartSnapshotVO;
@@ -20,6 +21,10 @@ public class OrderServiceClientFallbackFactory implements FallbackFactory<OrderS
      */
     @Override
     public OrderServiceClient create(Throwable cause) {
+        // 4xx 业务拒绝已被 RemoteErrorDecoder 还原成业务异常，原样抛回；
+        // 走到下面的只剩真正的传输故障与 5xx，此时才按状态码降级。
+        BusinessExceptions.rethrowIfBusiness(cause);
+
         CommonErrorCode code = CommonErrorCode.SERVICE_UNAVAILABLE;
         if (cause instanceof FeignException exception) {
             // 保留安全边界的 HTTP 语义，其余异常统一要求调用方稍后重试清理。

@@ -1,6 +1,7 @@
 package com.hbue.ordering.user.api.client.fallback;
 
 import com.hbue.ordering.common.core.error.CommonErrorCode;
+import com.hbue.ordering.common.core.exception.BusinessExceptions;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.user.api.client.UserServiceClient;
 import com.hbue.ordering.user.api.dto.UserPasswordVerifyCommand;
@@ -49,6 +50,11 @@ public class UserServiceClientFallbackFactory
      */
     @Override
     public UserServiceClient create(Throwable cause) {
+        // 账号不存在、邮箱未验证、密码已重置等业务拒绝由 RemoteErrorDecoder 还原后原样抛回，
+        // 调用方据此给出精确提示；只有真正的传输故障才进入下面的降级分支。
+        BusinessExceptions.rethrowIfBusiness(cause);
+
+        // 兜底分支：解码器未生效时，仍按 HTTP 401 保留认证拒绝语义。
         // 账号密码错误是预期的认证结果，不按系统故障记录异常堆栈。
         boolean authenticationRejected = isUnauthorized(cause);
         if (authenticationRejected) {

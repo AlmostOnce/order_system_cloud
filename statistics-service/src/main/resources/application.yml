@@ -3,6 +3,11 @@ server:
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
+feign:
+  sentinel:
+    # 为用户范围与窗口快照的降级工厂启用 Sentinel Feign 适配。
+    enabled: true
+
 spring:
   config:
     # 审计事件的输出绑定随 common-web 分发；统计服务自身也可能记录管理动作。

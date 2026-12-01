@@ -19,6 +19,12 @@
     <name>user-service</name>
 
     <dependencies>
+
+        <!-- Sentinel 为窗口快照的远程调用提供熔断与降级适配。 -->
+        <dependency>
+            <groupId>com.alibaba.cloud</groupId>
+            <artifactId>spring-cloud-starter-alibaba-sentinel</artifactId>
+        </dependency>
         <!-- 收藏变更通过项目现有 RocketMQ Binder 同步确认后发布。 -->
         <dependency>
             <groupId>com.alibaba.cloud</groupId>

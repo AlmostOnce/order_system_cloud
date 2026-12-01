@@ -11,6 +11,12 @@
     <artifactId>statistics-service</artifactId>
     <name>statistics-service</name>
     <dependencies>
+
+        <!-- Sentinel 为用户与窗口范围的远程调用提供熔断与降级适配。 -->
+        <dependency>
+            <groupId>com.alibaba.cloud</groupId>
+            <artifactId>spring-cloud-starter-alibaba-sentinel</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.hbue.ordering</groupId>
             <artifactId>common-web</artifactId>

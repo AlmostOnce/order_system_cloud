@@ -12,6 +12,12 @@
     <artifactId>recommendation-service</artifactId>
     <name>recommendation-service</name>
     <dependencies>
+
+        <!-- Sentinel 为商品、库存与统计来源的远程调用提供熔断与降级适配。 -->
+        <dependency>
+            <groupId>com.alibaba.cloud</groupId>
+            <artifactId>spring-cloud-starter-alibaba-sentinel</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.hbue.ordering</groupId>
             <artifactId>common-web</artifactId>

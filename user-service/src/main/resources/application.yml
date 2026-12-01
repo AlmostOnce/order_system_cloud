@@ -2,6 +2,11 @@ server:
   # 用户服务端口。
   port: 9092
 
+feign:
+  sentinel:
+    # 为窗口快照的降级工厂启用 Sentinel Feign 适配。
+    enabled: true
+
 spring:
   profiles:
     # 收藏事件独立绑定；发件箱与收藏关系始终同事务，发布配置只控制异步投递。
@@ -64,6 +69,15 @@ spring:
       timeout: 2s
 
   cloud:
+    openfeign:
+      client:
+        config:
+          default:
+            # 建立连接超时，单位毫秒；下游不可达时尽快失败，避免请求线程被长时间占用。
+            connectTimeout: 2000
+
+            # 等待响应超时，单位毫秒；与 order-service 的全局默认保持一致。
+            readTimeout: 3000
     nacos:
       discovery:
         # 本项目 Nacos 服务地址。

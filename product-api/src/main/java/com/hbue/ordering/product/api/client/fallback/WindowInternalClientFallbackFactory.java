@@ -1,6 +1,7 @@
 package com.hbue.ordering.product.api.client.fallback;
 
 import com.hbue.ordering.common.core.error.CommonErrorCode;
+import com.hbue.ordering.common.core.exception.BusinessExceptions;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.product.api.client.WindowInternalClient;
 import com.hbue.ordering.product.api.vo.RestaurantInfoVO;
@@ -38,6 +39,9 @@ public class WindowInternalClientFallbackFactory
      */
     @Override
     public WindowInternalClient create(Throwable cause) {
+        // 档口或餐厅不存在等业务拒绝必须原样抛回，不能被降级成「商品服务不可用」。
+        BusinessExceptions.rethrowIfBusiness(cause);
+
         log.error("调用 product-service 档口/餐厅内部查询接口失败", cause);
         return new WindowInternalClient() {
             @Override

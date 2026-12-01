@@ -10,6 +10,12 @@
     </parent>
     <artifactId>notification-service</artifactId>
     <dependencies>
+
+        <!-- Sentinel 为用户范围的远程调用提供熔断与降级适配。 -->
+        <dependency>
+            <groupId>com.alibaba.cloud</groupId>
+            <artifactId>spring-cloud-starter-alibaba-sentinel</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.hbue.ordering</groupId>
             <artifactId>order-api</artifactId>

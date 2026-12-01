@@ -1,6 +1,7 @@
 package com.hbue.ordering.coupon.api.client.fallback;
 
 import com.hbue.ordering.common.core.error.CommonErrorCode;
+import com.hbue.ordering.common.core.exception.BusinessExceptions;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.coupon.api.client.CouponServiceClient;
 import com.hbue.ordering.coupon.api.dto.CouponLockRequest;
@@ -27,6 +28,10 @@ public class CouponServiceClientFallbackFactory implements FallbackFactory<Coupo
      */
     @Override
     public CouponServiceClient create(Throwable cause) {
+        // 券已过期、不满足门槛等业务拒绝必须原样抛回，由调用方向用户展示具体原因；
+        // 只有真正的服务故障才降级为「服务不可用」。
+        BusinessExceptions.rethrowIfBusiness(cause);
+
         log.error("调用 coupon-service 内部接口失败", cause);
         return new CouponServiceClient() {
             @Override

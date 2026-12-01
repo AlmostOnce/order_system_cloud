@@ -12,6 +12,12 @@
     <artifactId>coupon-service</artifactId>
     <name>coupon-service</name>
     <dependencies>
+
+        <!-- Sentinel 为用户范围与窗口快照的远程调用提供熔断与降级适配。 -->
+        <dependency>
+            <groupId>com.alibaba.cloud</groupId>
+            <artifactId>spring-cloud-starter-alibaba-sentinel</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.alibaba</groupId>
             <artifactId>druid-spring-boot-3-starter</artifactId>

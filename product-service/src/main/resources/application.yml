@@ -2,6 +2,11 @@ server:
   # 商品服务本机端口。
   port: 9093
 
+feign:
+  sentinel:
+    # 为库存与用户范围的降级工厂启用 Sentinel Feign 适配。
+    enabled: true
+
 spring:
   config:
     import: classpath:audit-mq.yml
@@ -53,6 +58,15 @@ spring:
     name: product-service
 
   cloud:
+    openfeign:
+      client:
+        config:
+          default:
+            # 建立连接超时，单位毫秒；下游不可达时尽快失败，避免请求线程被长时间占用。
+            connectTimeout: 2000
+
+            # 等待响应超时，单位毫秒；与 order-service 的全局默认保持一致。
+            readTimeout: 3000
     sentinel:
       # 开启 Sentinel，并在启动时立即初始化。
       enabled: true

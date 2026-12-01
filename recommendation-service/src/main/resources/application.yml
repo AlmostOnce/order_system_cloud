@@ -1,6 +1,11 @@
 server:
   port: ${RECOMMENDATION_SERVER_PORT:9112}
 
+feign:
+  sentinel:
+    # 为商品、库存与统计来源的降级工厂启用 Sentinel Feign 适配。
+    enabled: true
+
 spring:
   config:
     import: classpath:audit-mq.yml
