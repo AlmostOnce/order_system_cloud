@@ -5,7 +5,8 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
-import com.hbue.ordering.common.web.media.ManagedImageClient;
+import com.hbue.ordering.common.web.media.FileGroup;
+import com.hbue.ordering.common.web.media.ManagedFileClient;
 import com.hbue.ordering.support.service.SupportImageService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,8 +20,11 @@ import java.util.List;
  * 反馈图片校验与展示地址派生实现。
  *
  * <p>工单只保存文件键，不保存可伪造的外部地址。提交与补充前逐个调用文件服务确认图片由当前
- * 操作者以 SUPPORT_IMAGE 类型上传且 bizRef 为空；任何一张不满足即整体拒绝。详情返回时再按
- * 文件键派生网关下的相对内容地址，客户端可自行拼接当前主机。</p>
+ * 操作者以 SUPPORT_IMAGE 类型上传、bizRef 为空，且属于图片组；任何一张不满足即整体拒绝。
+ * 详情返回时再按文件键派生网关下的相对内容地址，客户端可自行拼接当前主机。</p>
+ *
+ * <p>这里是类型组校验的第一个接入点：声明 {@link FileGroup#IMAGE} 而不是在本地再维护一份
+ * 图片 MIME 清单，文件服务以后调整图片组包含的格式时，本服务不需要跟着改。</p>
  */
 @Service
 public class SupportImageServiceImpl implements SupportImageService {
@@ -43,7 +47,7 @@ public class SupportImageServiceImpl implements SupportImageService {
     /**
      * 文件归属校验客户端。
      */
-    private final ManagedImageClient managedImageClient;
+    private final ManagedFileClient managedFileClient;
 
     /**
      * JSON 序列化组件，用于读写数据库中的图片键数组。
@@ -53,11 +57,11 @@ public class SupportImageServiceImpl implements SupportImageService {
     /**
      * 创建图片服务。
      *
-     * @param managedImageClient 文件归属校验客户端
-     * @param objectMapper       应用共享 JSON 序列化组件
+     * @param managedFileClient 文件归属校验客户端
+     * @param objectMapper      应用共享 JSON 序列化组件
      */
-    public SupportImageServiceImpl(ManagedImageClient managedImageClient, ObjectMapper objectMapper) {
-        this.managedImageClient = managedImageClient;
+    public SupportImageServiceImpl(ManagedFileClient managedFileClient, ObjectMapper objectMapper) {
+        this.managedFileClient = managedFileClient;
         this.objectMapper = objectMapper;
     }
 
@@ -84,9 +88,9 @@ public class SupportImageServiceImpl implements SupportImageService {
         }
         List<String> normalizedKeys = new ArrayList<>(uniqueKeys.size());
         for (String key : uniqueKeys) {
-            // 文件服务会同时校验格式、上传人、业务类型与 bizRef 是否为空。
-            normalizedKeys.add(managedImageClient.requireImageKey(
-                    key, uploaderId, SUPPORT_IMAGE_BIZ_TYPE, null));
+            // 文件服务会同时校验格式、上传人、业务类型、bizRef 是否为空，以及是否属于图片组。
+            normalizedKeys.add(managedFileClient.requireFileKey(
+                    key, uploaderId, SUPPORT_IMAGE_BIZ_TYPE, null, FileGroup.IMAGE));
         }
         return List.copyOf(normalizedKeys);
     }

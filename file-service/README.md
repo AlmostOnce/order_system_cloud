@@ -1,11 +1,11 @@
 # file-service 文件服务
 
-> 图片上传、元数据登记、内容读取与逻辑删除。默认端口 `9102`，数据库 `file_db`，本地文件系统存储。不依赖任何业务服务（不启用 Feign）；内容接口匿名开放供前端直接引用，图片归属校验经内部接口由各业务服务调用。无 MQ。
+> 文件上传、元数据登记、内容读取与逻辑删除。默认端口 `9102`，数据库 `file_db`，本地文件系统存储。按业务类型分组授权格式、大小与下载方式（图片内联、文档下载）。不依赖任何业务服务（不启用 Feign）；内容接口匿名开放供前端直接引用，文件归属校验经内部接口由各业务服务调用。无 MQ。
 
 ## 模块定位与职责边界
 
-- 只做文件的存储与元数据管理：类型校验、摘要去重、归属登记、逻辑删除。
-- 图片归属校验不向前端暴露上传者主键：业务服务（头像、窗口图片、评价图片、反馈图片等）经内部接口查询绑定元数据，完成「图片属于指定业务对象且由本人上传」的校验。
+- 只做文件的存储与元数据管理：类型识别与分组授权、摘要去重、归属登记、逻辑删除。
+- 图片归属校验不向前端暴露上传者主键：业务服务（头像、窗口图片、评价图片、反馈图片等）经内部接口查询绑定元数据，完成「文件属于指定业务对象且由本人上传」的校验。
 - 存储介质与类型校验在进程内完成，无对象存储外部依赖。
 
 ## 技术栈与运行参数
@@ -18,7 +18,7 @@
 | 缓存 | Redis 仅用于 JWT 注销黑名单 |
 | 共享模块 | common-web、common-core、common-redis |
 
-- 端口 `9102`；multipart 上限：单文件 5MB / 单请求 6MB（业务层与容器双重拦截）。
+- 端口 `9102`；multipart 上限：单文件 25MB / 单请求 26MB（按最大类型组留余量，真正的分级限制在 Service 层：图片 5MB、文档 20MB）。
 - `file.public-base-url` 默认指向网关（`http://localhost:9090/api`），拼接出对外访问地址。
 - 连接初始化 `SET SESSION time_zone='+08:00'`；服务间共享令牌 `internal.scope.token`。
 
@@ -26,11 +26,12 @@
 
 | 类 | 职责 |
 |---|---|
-| `FileController` | 上传、元数据、内容、删除接口；删除时从 JWT 角色判定管理员；响应头文件名清洗防注入 |
-| `FileBindingInternalController` | 内部图片归属元数据查询（`X-Internal-Token`） |
-| `FileStorageServiceImpl` | 上传流程编排：校验 → 摘要 → 秒传 → 落库；删除归属判定 |
+| `FileController` | 上传、元数据、内容、删除接口；上传时透传 JWT 角色供分组授权；内容响应头按组输出 inline/attachment |
+| `FileBindingInternalController` | 内部文件归属元数据查询（`X-Internal-Token`） |
+| `FileStorageServiceImpl` | 上传编排：非空 → 业务类型登记 → 角色 → 组内大小 → 格式识别与授权 → 摘要 → 秒传 → 落库；删除归属判定 |
 | `FileStorage` / `LocalFileStorage` | 介质抽象与本地实现；路径归一化并断言不出根目录（防穿越） |
-| `FileTypeValidator` | 魔数白名单校验（JPEG/PNG/GIF/WebP），不信任扩展名与 Content-Type |
+| `FileTypeValidator` | 只做魔数识别（JPEG/PNG/GIF/WebP/PDF），不信任扩展名与 Content-Type；是否允许由类型组决定 |
+| `FilePolicyProperties` / `FileGroupPolicy` | 类型组策略：业务类型 → 组 → 格式/大小/下载方式，可选上传角色；启动时校验配置自洽 |
 | `FileSecurityConfig` 及错误处理器 | 无状态 JWT + 黑名单 fail-closed + 统一 401/403 |
 | `FileObjectDO` / `FileObjectMapper` | `file_objects` 表映射 |
 
@@ -44,7 +45,7 @@
 |---|---|---|---|---|
 | file_id | BIGINT UNSIGNED | NOT NULL，自增 | 主键 | 文件记录主键 |
 | file_key | CHAR(32) | NOT NULL | uk_file_key | 对外文件键（UUID 去横线），接口只暴露此值 |
-| biz_type | VARCHAR(32) | NOT NULL | 归属查询索引参与 | 业务类型：AVATAR/WINDOW_IMAGE/PRODUCT_IMAGE/RESTAURANT_IMAGE/COMMENT_IMAGE/OTHER |
+| biz_type | VARCHAR(32) | NOT NULL | 归属查询索引参与 | 业务类型，取值须在 `file.biz-types` 登记：USER_AVATAR/WINDOW_IMAGE/PRODUCT_IMAGE/RESTAURANT_IMAGE/COMMENT_IMAGE/TICKET_ATTACHMENT/OTHER |
 | biz_ref | BIGINT UNSIGNED | 可空 | 归属查询索引参与 | 关联业务主键，上传时未知可为空后绑 |
 | storage_type | VARCHAR(16) | NOT NULL，默认 LOCAL | — | 存储介质：LOCAL/MINIO/S3（仅 LOCAL 已实现） |
 | object_key | VARCHAR(512) | NOT NULL | — | 介质内相对路径，服务端按内容摘要生成，绝不拼接用户输入 |
@@ -67,16 +68,19 @@
 
 ### 上传（`FileStorageServiceImpl.upload`，事务内）
 
-1. 非空与大小校验（≤5MB）。
-2. 魔数判定扩展名与 MIME（不在白名单返回 400）。
-3. 计算 SHA-256，生成内容寻址路径；已存在即秒传（跳过写盘）。
-4. 写入文件（按需创建父目录）→ 生成 fileKey → 落库登记 → 返回含公开访问地址的响应。
+1. 文件非空校验。
+2. 按 `bizType` 查类型组；未登记的类型直接拒绝（留空按 `OTHER`）。
+3. 校验当前账号角色是否允许上传该组（未配置角色的组不限）。
+4. 校验大小未超过该组上限（图片 5MB、文档 20MB）。
+5. 魔数识别真实格式，再与组内允许列表比对：识别是全局的，授权按组。
+6. 计算 SHA-256，生成内容寻址路径；已存在即秒传（跳过写盘）。
+7. 写入文件（按需创建父目录）→ 生成 fileKey → 落库登记 → 返回含公开访问地址的响应。
 
 ### 归属校验与删除
 
 - 上传时可携带业务类型与业务引用；业务服务后续经内部接口校验「fileKey 属于指定业务类型 + 业务对象，且上传者为当前操作者」，不通过即拒绝绑定。
 - 删除：非本人且非系统管理员返回 403；更新逻辑删除标记后，若同一对象键已无其它未删除记录引用，回收物理文件；物理回收失败只记日志，不影响已生效的逻辑删除。
-- 内容读取：匿名开放，响应带 `nosniff`、`Cache-Control: public, max-age=3600` 与 inline 下载头。
+- 内容读取：匿名开放，响应带 `nosniff`、`Cache-Control: public, max-age=3600`；下载方式由文件所属组决定——图片 `inline`，文档 `attachment`，组的配置缺失时按 `attachment`（宁可让图片变成下载，也不能让文档内联执行）。
 
 ## 幂等与并发控制
 
@@ -115,12 +119,27 @@
 |---|---|---|
 | `file.storage.root` | `/home/user/data/order-system/files` | 存储根目录 |
 | `file.public-base-url` | `http://localhost:9090/api` | 对外访问地址前缀 |
+| `file.groups.*.extensions` | 见下 | 组内允许的扩展名（统一按小写比对） |
+| `file.groups.*.max-size` | 见下 | 组内单文件上限，支持 KB/MB/GB |
+| `file.groups.*.inline` | 见下 | 是否内联打开；false 以附件下载 |
+| `file.biz-types.*` | 见下 | 业务类型 → 组；未登记一律拒绝 |
+| `file.upload-roles.*` | 文档组必填 | 组 → 允许上传的角色；不配表示不限 |
 | `internal.scope.token` | — | 服务间共享令牌 |
-| multipart 上限 | 5MB / 6MB | 单文件 / 单请求 |
+| multipart 上限 | 25MB / 26MB | 单文件 / 单请求，按最大组留余量 |
+
+默认类型组：
+
+| 组 | 格式 | 上限 | 下载 | 使用者 |
+|---|---|---|---|---|
+| `IMAGE` | jpg、jpeg、png、gif、webp | 5MB | `inline` | 头像、窗口图、商品图、评价图、工单图片 |
+| `DOCUMENT` | pdf | 20MB | `attachment` | 工单附件（尚未接入调用方） |
+
+`file.biz-types` 当前登记：`USER_AVATAR`、`WINDOW_IMAGE`、`PRODUCT_IMAGE`、`RESTAURANT_IMAGE`、`COMMENT_IMAGE`、`OTHER` → `IMAGE`；`TICKET_ATTACHMENT` → `DOCUMENT`。
 
 ## 异常与失败行为
 
-- 类型白名单外返回 400；读取失败按 404 语义；写入失败按 500 语义。
+- 未登记的业务类型、格式不在组内、无法识别的内容、超出组上限均返回 400，提示带该组允许格式或上限。
+- 角色不在文档组允许列表内返回 403；读取失败按 404 语义；写入失败按 500 语义。
 - 逻辑删除后的文件内容仍可能因内容寻址被同名路径命中，但元数据查询按活跃记录过滤。
 
 ## 关键代码入口
@@ -130,7 +149,8 @@
 ## 接口与集成约定
 
 - multipart 字段名约定：`file`、`bizType`、`bizRef`。
-- 业务侧 `ManagedImageClient` 默认访问 `http://localhost:9102`，可用 `FILE_SERVICE_BASE_URL` 覆盖。
+- 业务侧 `ManagedFileClient` 默认访问 `http://localhost:9102`，可用 `FILE_SERVICE_BASE_URL` 覆盖；`ManagedImageClient` 是其固定 `IMAGE` 组的薄包装。
+- 内部元数据接口 `/internal/files/{fileKey}` 回传 `fileGroup`（`IMAGE`/`DOCUMENT`，未登记业务类型为 null），调用方据此判断「接不接受这一类文件」，不复制扩展名白名单。该字段缺失时调用方会拒绝，因此 `common-web` 与 `file-service` 需同版本发布。
 - 网关只对 `GET /api/files/*/content` 匿名放行，元数据/上传/删除仍需认证；不接受客户端提供的远程 URL。
 - 上传成功不等于业务保存成功：绑定失败可复用 fileKey 重试上传结果。
 - 目录编辑只接受 imageFileKey：省略表示保留、空串表示清除；变更必须校验上传归属、用途与业务 ID（校验在业务服务侧）。
@@ -145,4 +165,5 @@
 ## 关联文档
 
 - 根 README「数据库与中间件」：`file_db` 说明。
-- `common-web/README.md`：`ManagedImageClient` 归属校验封装。
+- `common-web/README.md`：`ManagedFileClient` / `ManagedImageClient` 归属与类型组校验封装。
+- `tools/check-file-policy.py`：静态检查代码里用到的 bizType 是否都已在 `file.biz-types` 登记、`file.upload-roles` 的角色编码是否存在。

@@ -1,8 +1,8 @@
 # 文件服务通用化执行计划
 
 > 目标：把现在这套「图片服务」扩成「按类型组授权的文件服务」，保留独立服务与本地存储，不新建服务、不换介质。
-> 状态：方案文档，代码未动。
-> 落点：`file-service`、`common-web`、`file-service/src/main/resources/application.yml`。
+> 状态：阶段 0–3 已实施（2026-12-01），阶段 4 待触发条件；实施记录见 §11。
+> 落点：`file-service`、`common-web`、`file-service/src/main/resources/application.yml`、`tools/check-file-policy.py`。
 
 ---
 
@@ -338,10 +338,10 @@ headers.set("X-Content-Type-Options", "nosniff");
 
 | 位置 | 影响 | 阶段 |
 |---|---|---|
-| `common-web` `ManagedImageClient:68-71` | 图片 MIME 硬编码，不改造则新类型永远引用不了 | 3 |
-| `FileBindingInternalController.BindingMeta` | 需要回传 `fileGroup`，供调用方比对 | 3 |
+| `common-web` `ManagedImageClient:68-71` | 图片 MIME 硬编码，不改造则新类型永远引用不了 | 3（已完成，见 §11.5） |
+| `FileBindingInternalController.BindingMeta` | 需要回传 `fileGroup`，供调用方比对 | 3（已完成） |
 | `common-web` `FileReferences` | 无影响，仍是 32 位十六进制键 | — |
-| `user-service` / `product-service` / `comment-service` | 构造调用加一个 `IMAGE` 参数，行为不变 | 3 |
+| `user-service` / `product-service` / `comment-service` | 构造调用加一个 `IMAGE` 参数，行为不变 | 3（经薄包装实现，调用点未改） |
 | 网关 | 大文件流式转发，需确认 `spring.codec.max-in-memory-size` 与超时不卡；建议在上线前用 20MB 文件实测 | 2 |
 | `file_db` | 表结构不动，索引够用 | — |
 | 审计 | 上传/删除都属于管理动作，`file-service` 现在没有 `ManagementAuditLogger` 调用，是否补一条 `FILE_DELETE` 待定 | 3 之后 |
@@ -368,7 +368,7 @@ headers.set("X-Content-Type-Options", "nosniff");
 - [ ] 21MB 文件被拒，提示该组上限；26MB 被容器拒，错误可读
 - [ ] 历史数据的图片仍能正常显示（`bizType` 反查策略成功）
 
-**阶段 3**
+**阶段 3**（已实现，运行期验收未做，见 §11.5）
 - [ ] 文档 key 填头像被拒
 - [ ] 他人上传的 key 被拒（403）
 - [ ] `bizRef` 不匹配被拒
@@ -418,3 +418,103 @@ headers.set("X-Content-Type-Options", "nosniff");
 | PDF（新增） | `25 50 44 46 2D`（`%PDF-`） | 0 | `application/pdf` |
 
 注：WEBP 必须同时满足 RIFF 头与第 8 字节处的 WEBP 标识，仅看 `RIFF` 会把 AVI、WAV 也认成图片。这一点现有实现是对的，改造时不要简化掉。
+
+---
+
+## 11. 实施记录（2026-12-01）
+
+阶段 0、1、2 合并成一次改动落地，阶段 3 未做。
+
+### 11.1 落地的改动
+
+| 文件 | 改动 |
+|---|---|
+| `config/FileGroupPolicy.java`（新） | 组内规则：扩展名、大小上限、是否内联、中文名；扩展名写入时统一小写去空白 |
+| `config/FilePolicyProperties.java`（新） | `file.groups` / `file.biz-types` / `file.upload-roles` 绑定；`policyOf`、`uploadRolesOf`、`allowsUpload`；启动校验 |
+| `storage/DetectedFormat.java`（新） | 识别结果载体（扩展名 + MIME），只回答「是什么」 |
+| `storage/FileTypeValidator` | 加 PDF 魔数；`resolveExtension` 改为 `detect` 返回 `DetectedFormat`；`resolveContentType` 补 pdf |
+| `service/impl/FileStorageServiceImpl` | 按组校验：非空 → 业务类型登记 → 角色 → 组内大小 → 格式授权 → 摘要；未知 bizType 拒绝；`loadContent` 带回 `inline` |
+| `service/FileStorageService` | `upload` 增加 `roles` 参数 |
+| `controller/FileController` | 上传透传 JWT `roles`；内容响应按 `FileContent.isInline()` 输出 `inline`/`attachment` |
+| `model/FileContent` | 增加 `inline` 字段 |
+| `model/FileObjectDO`、`V1__create_file_objects_table.sql` | `biz_type` 注释 `AVATAR` → `USER_AVATAR`，并补 `TICKET_ATTACHMENT`（仅注释） |
+| `application.yml` | 两组策略、七个业务类型、文档组上传角色；multipart 25MB/26MB + `file-size-threshold: 1MB` |
+| `common-web/GlobalExceptionHandler` | 新增 `MaxUploadSizeExceededException` 处理：容器拒绝超限上传时返回 400「上传文件超过大小限制」，不再兜底成 500 |
+
+### 11.2 与本文档的三处偏差
+
+1. **配置类用 JavaBean 而不是 §5.2 的 record。** 本仓库根 pom 未开 `-parameters`，record 构造绑定依赖编译器保留参数名；`PaymentChannelProperties` 已是 setter 风格，沿用可避免「本地能起、换构建就绑定失败」这类问题。
+2. **`inline` 判定放在 Service，由 `FileContent` 带回 Controller。** §5.5 让 Controller 反查策略，等于把策略配置注入到控制器；放在服务层可保持「策略只有一处持有」，Controller 只照结果写响应头，行为与文档一致。
+3. **角色编码用 `CUSTOMER` 而不是 `STUDENT`。** 文档 §D2 写的 `STUDENT` 在本系统不存在，`RoleCode` 的实际取值是 `CUSTOMER/STALL_MANAGER/RESTAURANT_MANAGER/GENERAL_MANAGER/SYSTEM_ADMIN`，配置按真实枚举写。
+
+另外新增两项文档未提的约束：
+
+- 组可配 `label`（如「图片」），用于把错误提示从「允许：jpg/jpeg/...」变成「该业务类型仅支持图片（...）」；
+- 启动时校验「不允许内联的组必须配 `upload-roles`」「`biz-types` 必须指向已定义的组」，把 §8 风险表里最难靠人工保证的两条变成启动失败。
+
+### 11.3 验证结果
+
+| 项 | 结果 |
+|---|---|
+| 离线编译 `file-service` 主源码 | ✅ 19 个源文件，exit=0 |
+| 离线编译测试源码 | ✅ 4 个源文件，exit=0 |
+| `FileTypeValidatorTest` | ✅ 9/9（含 PDF 识别、RIFF 非 WEBP 拒绝） |
+| `LocalFileStorageTest` | ✅ 4/4 |
+| `FilePolicyPropertiesTest` | ✅ 6/6（含文档组缺角色、业务类型指向缺失组两条启动校验） |
+| `FileStorageServiceImplTest` | ✅ 14/14（含未知 bizType、PDF 跨组、角色限制、5MB/20MB 分档、inline/attachment） |
+| 真实 `application.yml` 绑定 | ✅ 用 `Binder` + `YamlPropertySourceLoader` 直接加载该文件绑定：两组、七个业务类型、5MB/20MB、`inline` 均正确；未知 bizType 返回 null；`CUSTOMER` 可传文档、`GUEST` 不可 |
+| `common-web` | ✅ 18 个源文件编译通过；`GlobalExceptionHandlerTest` 6/6（含新增的超限上传返回 400）、`RemoteCallExceptionHandlerTest` 4/4、`ErrorCodeConventionTest` 2/2 |
+
+### 11.4 仍未做
+
+| 项 | 原因 / 建议 |
+|---|---|
+| 阶段 4：MinIO | 触发条件未到（单副本、容量够） |
+| 网关 20MB 实测 | 网关路由是普通 `Path` 转发，body 流式透传，不需要 `max-in-memory-size`；但没有实测过 20MB 经网关的耗时与超时，上线前用真实文件过一遍 |
+| 历史库列注释 | `V1` 里的注释只对新建库生效；已有库的 `biz_type` 注释仍是旧文案，不影响功能，按需手工 `ALTER` |
+| 单用户上传频率限制 | §8 风险表提到但未做，当前只有大小与角色两道闸 |
+
+### 11.5 阶段 3 实施记录（2026-12-01）
+
+阶段 3 原本的触发条件是「工单附件这类文档需求」。实际先做了两件更急的事：**补 `SUPPORT_IMAGE` 漏登记**（阶段 2 把未知 bizType 改成拒绝后，工单反馈图片的上传会直接 400），以及**把类型组校验落到已有调用点**，让阶段 2 放开文档组不至于变成一条没人走的路。
+
+| 文件 | 改动 |
+|---|---|
+| `common-web/media/FileGroup.java`（新） | `IMAGE` / `DOCUMENT` 两个组常量，带中文名与 MIME 前缀；`of(String)` 解析服务端组名，未知组返回 null |
+| `common-web/media/ManagedFileClient.java`（新） | `requireFileKey(fileKey, operatorId, bizType, bizRef, FileGroup...)`、`resolveUpdateKey(..., FileGroup...)`；归属三元组 → 类型组 → MIME 前缀三级判定 |
+| `common-web/media/ManagedImageClient.java` | 改为薄包装，固定传 `FileGroup.IMAGE`；五个既有调用点一行未改 |
+| `common-web/media/FileReferences` | 提示文案「图片文件键格式不正确」→「文件键格式不正确」 |
+| `file-service/controller/FileBindingInternalController` | `BindingMeta` 增加 `fileGroup`，由 `FilePolicyProperties.groupNameOf` 反查，未登记时为 null |
+| `file-service/application.yml` | 补 `SUPPORT_IMAGE: IMAGE` |
+| `support-service/service/impl/SupportImageServiceImpl` | 改用 `ManagedFileClient` + `FileGroup.IMAGE`，成为第一个接入方 |
+
+四条判断：
+
+1. **`fileGroup` 缺失即拒绝（503），不退回按 MIME 判断。** 退回等于把「两道门」保留下来，正是本方案要消掉的东西。代价是 `common-web` 与 `file-service` 必须同版本发布；本仓库全部服务同版本构建，这个约束是可控的。
+2. **归属判定先于类型组判定。** 拿别人的文档键填头像，应当报 403「文件不属于当前上传操作」而不是 400「仅支持图片」；顺序反了会把「不是你的文件」说成「类型不对」，排查时容易跑偏。
+3. **`IMAGE` 组额外校验 MIME 前缀 `image/`。** 组与 MIME 本应自洽，这一层只防「策略配置把非图片扩展名登记进 IMAGE 组」这类配置事故，不算第二道业务门。
+4. **调用方用枚举声明组，不用字符串。** 拼错立刻是编译错误；文件服务新增组时 `common-web` 要同步加常量，而这恰好是必要的——调用方本来就要在代码里决定「接不接受这一类」。
+
+验证结果：
+
+| 项 | 结果 |
+|---|---|
+| 离线编译 `common-web` | ✅ 20 个源文件，exit=0 |
+| `ManagedFileClientTest`（新增） | ✅ 14/14（组匹配放行、文档键填图片被拒、多组命中、组缺失/未知组拒绝、图片组内非图片拒绝、他人文件 403、归属优先于组、bizRef 不符、未声明组、保留旧值不发请求、已删除、路径注入） |
+| `FileBindingInternalControllerTest`（新增） | ✅ 4/4（IMAGE/DOCUMENT 组回传、未登记类型返回 null、内部凭据错误 401） |
+| `SupportImageServiceImplTest`（新增） | ✅ 8/8（组与 bizType 参数断言、去重、超三张、空白键、错误透传、坏 JSON、URL 派生） |
+| 离线编译 `file-service` / `support-service` | ✅ 19 / 50 个源文件，exit=0 |
+| file-service 全部测试 | ✅ 37/37（4+6+14+9+4） |
+| support-service 全部测试 | ✅ 13/13（8+5） |
+| user-service 全部测试 | ✅ 24 个测试类全绿（`ManagedImageClientTest` 已随构造调整改为 10 例，新增图片组内非图片用例） |
+| `tools/check-file-policy.py`（新增） | ✅ 通过；反向验证：删掉 `SUPPORT_IMAGE` 后脚本 exit=1 并指出该类型 |
+
+`tools/check-file-policy.py` 补的是 §8 风险表里「未知 bizType 改为拒绝，若旧客户端传了未登记的值会失败」这条的人工盲区：静态扫全部模块 `src/main/java` 里 `requireFileKey`/`requireImageKey`/`resolveUpdateKey`/`upload` 调用与 `*BIZ_TYPE*` 常量，与 `file.biz-types` 比对，同时校验 `file.upload-roles` 里的角色编码存在于 `RoleCode`。站内通知也用 `BIZ_TYPE_*` 命名（`COMMENT`/`COUPON`/`PAYMENT`），脚本按值形态过滤，不会把它们当成文件业务类型。
+
+仍未做：
+
+| 项 | 原因 |
+|---|---|
+| 阶段 3 三条运行期验收 | 需要起 `file-service` + `support-service` + 网关实测；单测已覆盖同等分支，但不能替代真实链路 |
+| 工单文档附件 | 工单表只有 `image_file_keys`，加文档附件要改列、改前端上传组件，且当前没有用户提这个需求；`TICKET_ATTACHMENT` 已在配置中就位，等需求 |
+| `ManagedImageClient` 重命名 | 见 §9，等阶段 3 稳定后单独提交做机械替换 |

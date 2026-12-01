@@ -1,6 +1,7 @@
 package com.hbue.ordering.user.controller;
 
 import com.hbue.ordering.common.core.exception.BusinessException;
+import com.hbue.ordering.common.web.media.ManagedFileClient;
 import com.hbue.ordering.common.web.media.ManagedImageClient;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
@@ -37,13 +38,19 @@ class ManagedImageClientTest {
             exchange.close();
         });
         server.start();
-        return new ManagedImageClient("http://127.0.0.1:" + server.getAddress().getPort(), "internal-test");
+        return new ManagedImageClient(
+                new ManagedFileClient("http://127.0.0.1:" + server.getAddress().getPort(), "internal-test"));
     }
 
     private String meta(long uploader, String bizType, Object ref, String contentType) {
+        return meta(uploader, bizType, ref, contentType, "IMAGE");
+    }
+
+    private String meta(long uploader, String bizType, Object ref, String contentType, String fileGroup) {
         return "{\"fileKey\":\"" + KEY + "\",\"uploaderId\":" + uploader
                 + ",\"bizType\":\"" + bizType + "\",\"bizRef\":" + ref
-                + ",\"contentType\":\"" + contentType + "\"}";
+                + ",\"contentType\":\"" + contentType + "\""
+                + (fileGroup == null ? "" : ",\"fileGroup\":\"" + fileGroup + "\"") + "}";
     }
 
     @Test
@@ -90,8 +97,16 @@ class ManagedImageClientTest {
     }
 
     @Test
-    void shouldRejectNonImageOrMissingFile() throws Exception {
-        var client = client(meta(7, "USER_AVATAR", null, "application/pdf"), 200);
+    void shouldRejectDocumentKeyForImageOnlyBusiness() throws Exception {
+        // 组为 DOCUMENT 的文件即使上传人正确，也不能挂到只收图片的头像上。
+        var client = client(meta(7, "USER_AVATAR", null, "application/pdf", "DOCUMENT"), 200);
+        assertThrows(BusinessException.class, () -> client.requireImageKey(KEY, 7L, "USER_AVATAR", null));
+    }
+
+    @Test
+    void shouldRejectNonImageContentInsideImageGroup() throws Exception {
+        // 类型组名对但 MIME 不是图片，说明策略配置把非图片登记进了图片组，仍要拒绝。
+        var client = client(meta(7, "USER_AVATAR", null, "application/pdf", "IMAGE"), 200);
         assertThrows(BusinessException.class, () -> client.requireImageKey(KEY, 7L, "USER_AVATAR", null));
     }
 

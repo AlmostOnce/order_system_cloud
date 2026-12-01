@@ -292,7 +292,7 @@ support-service/
 校验规则：
 
 - `type`、`category`、`description` 必填；描述去首尾空白后 10-1000 字。
-- `imageFileKeys` 最多 3 个，只接受 32 位十六进制文件键，且通过 `ManagedImageClient.requireImageKey(key, userId, "SUPPORT_IMAGE", null)` 校验归属、业务类型与图片类型。
+- `imageFileKeys` 最多 3 个，只接受 32 位十六进制文件键，且通过 `ManagedFileClient.requireFileKey(key, userId, "SUPPORT_IMAGE", null, FileGroup.IMAGE)` 校验归属、业务类型与类型组（2026-12-01 起由类型组取代调用方本地的图片 MIME 白名单）。
 - `DINING`：`orderId` 与 `windowId` 至少一个。
   - 有 `orderId`：携带学生自己的 `Authorization` 调用 order-service `GET /orders/{orderId}`，由订单服务校验归属；取订单的 `windowId`、`orderNo`、`windowName`，再经 product-service 内部接口换出 `restaurantId`。
   - 只有 `windowId`：经 product-service 内部接口确认窗口存在，取 `windowName` 与 `restaurantId`。

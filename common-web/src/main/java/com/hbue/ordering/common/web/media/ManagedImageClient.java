@@ -1,74 +1,61 @@
 package com.hbue.ordering.common.web.media;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.hbue.ordering.common.core.error.CommonErrorCode;
-import com.hbue.ordering.common.core.exception.BusinessException;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.HttpClientErrorException;
-import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
 
 /**
- * 通过文件服务验证图片归属；不跨库读取文件表，不访问客户端提供的地址。
+ * 图片归属校验的兼容层：内部固定声明 {@link FileGroup#IMAGE}。
+ *
+ * <p>文件名与 {@code requireImageKey} 保留图片语义，是因为五个既有调用点（头像、商品图、
+ * 门店图、评价图、工单图）都只收图片，改名对它们没有额外收益。真正通用的逻辑在
+ * {@link ManagedFileClient}：需要文档或混合类型的场景直接用那个类，并用类型组参数表达
+ * 「我接受什么」。</p>
+ *
+ * <p>这一层只做委托，不加任何判断，避免出现两套规则。</p>
+ *
+ * @author order-system
+ * @date 2026-10-16
  */
 @Component
 public class ManagedImageClient {
-    private final RestClient client;
-    private final String internalToken;
 
-    public ManagedImageClient(@Value("${file.service-base-url:http://localhost:9102}") String fileServiceBaseUrl,
-                              @Value("${internal.scope.token:}") String internalToken) {
-        this.internalToken = internalToken;
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(3000);
-        factory.setReadTimeout(5000);
-        this.client = RestClient.builder().baseUrl(fileServiceBaseUrl).requestFactory(factory).build();
+    /**
+     * 通用文件校验客户端。
+     */
+    private final ManagedFileClient files;
+
+    /**
+     * 创建图片校验客户端。
+     *
+     * @param files 通用文件校验客户端
+     */
+    public ManagedImageClient(ManagedFileClient files) {
+        this.files = files;
     }
 
     /**
-     * 省略字段保留旧图，空串清除；未改变的引用不重复要求原上传人权限。
+     * 更新场景下解析图片键：省略字段保留旧图，空串清除，未改变的引用不重复校验归属。
+     *
+     * @param requested 请求中的文件键；null 表示不修改
+     * @param existing  当前已保存的文件键
+     * @param operatorId 操作者用户 ID
+     * @param bizType   业务类型
+     * @param bizRef    关联业务主键
+     * @return 最终应保存的文件键
      */
     public String resolveUpdateKey(String requested, String existing, Long operatorId, String bizType, Long bizRef) {
-        if (requested == null) return existing;
-        String key = FileReferences.normalize(requested);
-        if (key == null || key.equals(existing)) return key;
-        return requireImageKey(key, operatorId, bizType, bizRef);
+        return files.resolveUpdateKey(requested, existing, operatorId, bizType, bizRef, FileGroup.IMAGE);
     }
 
+    /**
+     * 校验文件存在、由当前操作者上传、业务归属一致，且属于图片组。
+     *
+     * @param fileKey    客户端提交的文件键
+     * @param operatorId 操作者用户 ID
+     * @param bizType    业务类型
+     * @param bizRef     关联业务主键
+     * @return 规整后的文件键
+     */
     public String requireImageKey(String fileKey, Long operatorId, String bizType, Long bizRef) {
-        fileKey = FileReferences.normalize(fileKey);
-        if (fileKey == null) {
-            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "图片文件键格式不正确");
-        }
-        if (internalToken == null || internalToken.isBlank())
-            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "文件内部调用凭据未配置");
-        JsonNode response;
-        try {
-            response = client.get().uri("/internal/files/{key}", fileKey)
-                    .header("X-Internal-Token", internalToken).retrieve().body(JsonNode.class);
-        } catch (HttpClientErrorException.NotFound exception) {
-            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "图片不存在或已删除，请重新上传");
-        } catch (RestClientException exception) {
-            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "文件服务暂不可用，请稍后重试");
-        }
-        if (response == null || !"COMMON_000".equals(response.path("code").asText())) {
-            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "无法确认图片信息，请稍后重试");
-        }
-        JsonNode data = response.path("data");
-        if (!fileKey.equals(data.path("fileKey").asText())
-                || !data.path("uploaderId").isIntegralNumber()
-                || data.path("uploaderId").asLong() != operatorId
-                || !bizType.equals(data.path("bizType").asText())
-                || (bizRef == null ? (!data.path("bizRef").isNull() && !data.path("bizRef").isMissingNode())
-                : (!data.path("bizRef").isIntegralNumber() || data.path("bizRef").asLong() != bizRef))) {
-            throw new BusinessException(CommonErrorCode.FORBIDDEN, "图片不属于当前上传操作，请重新上传");
-        }
-        String type = data.path("contentType").asText();
-        if (!java.util.Set.of("image/jpeg", "image/png", "image/gif", "image/webp").contains(type)) {
-            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "仅支持 JPG、PNG、GIF、WebP 图片");
-        }
-        return fileKey;
+        return files.requireFileKey(fileKey, operatorId, bizType, bizRef, FileGroup.IMAGE);
     }
 }

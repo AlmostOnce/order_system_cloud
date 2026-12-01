@@ -3,9 +3,9 @@
 ## 调用流程
 
 1. 前端选择一张图片，经现有 `POST /api/files/upload` 上传；multipart 字段为 `file`、`bizType`、`bizRef`
-   。格式由文件服务按真实文件头校验，单张不超过 5MB。
+   。格式由文件服务按真实文件头校验，`IMAGE` 组的单张上限为 5MB（2026-12-01 起上限按类型组配置，文档组另有 20MB 额度）。
 2. 上传成功返回 fileKey，再调用业务绑定接口。上传本身不等于业务保存成功；保存失败可复用 fileKey 重试。
-3. 业务服务通过文件服务受共享密钥保护的内部元数据接口验证上传者、业务类型、目标 ID 和图片类型，再将
+3. 业务服务通过文件服务受共享密钥保护的内部元数据接口验证上传者、业务类型、目标 ID 和文件所属类型组，再将
    `/api/files/{fileKey}/content` 保存到既有字段。不新增表，不跨服务查询数据库。
 
 | 用途     | bizType       | bizRef                 | 绑定接口（网关 /api 前缀）                     |
@@ -19,8 +19,8 @@
 
 ## 服务地址与内容访问
 
-`ManagedImageClient` 默认访问文件服务 `http://localhost:9102`，可用 `FILE_SERVICE_BASE_URL` 指定地址。内部元数据端点为
-`/internal/files/{fileKey}`，使用 `INTERNAL_SCOPE_TOKEN` 校验，不接受客户端提供的远程 URL。公开文件元数据隐藏上传者和业务引用，防止泄露用户内部主键。
+`ManagedImageClient`（`ManagedFileClient` 固定声明 `IMAGE` 组的薄包装）默认访问文件服务 `http://localhost:9102`，可用 `FILE_SERVICE_BASE_URL` 指定地址。内部元数据端点为
+`/internal/files/{fileKey}`，使用 `INTERNAL_SCOPE_TOKEN` 校验，回传 `fileGroup` 供调用方比对，不接受客户端提供的远程 URL。公开文件元数据隐藏上传者和业务引用，防止泄露用户内部主键。
 
 网关仅允许匿名 `GET /api/files/*/content`，与文件服务内容读取规则一致；元数据、上传和删除仍需认证。前端把文件服务返回的
 localhost 内容地址转换到当前 API_BASE_URL，便于手机访问。

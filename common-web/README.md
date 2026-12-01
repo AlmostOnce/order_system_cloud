@@ -1,6 +1,6 @@
 # common-web Web 横切模块
 
-> Servlet 业务服务的 Web 横切能力：全局异常处理、JWT 身份转换、内部令牌校验、图片归属校验、管理审计、OpenAPI 共享配置。网关（WebFlux）不使用本模块。
+> Servlet 业务服务的 Web 横切能力：全局异常处理、JWT 身份转换、内部令牌校验、文件归属与类型组校验、管理审计、OpenAPI 共享配置。网关（WebFlux）不使用本模块。
 
 ## 关键类
 
@@ -10,7 +10,9 @@
 | `security/JwtUserIdentity` | 令牌 sub（UUID）→ 内部用户 ID 转换：本地 SPI 或远程身份接口，校验凭据版本防旧令牌 |
 | `security/PublicUserIdentityLookup` | 身份本地查询 SPI（仅用户服务实现） |
 | `security/InternalScopeTokenVerifier` | 内部令牌校验：常量时间比较 `X-Internal-Token`；未配置一律拒绝 |
-| `media/ManagedImageClient` | 调文件服务内部接口校验图片归属（上传人/类型/业务引用），不跨库读文件表 |
+| `media/ManagedFileClient` | 调文件服务内部接口校验文件归属（上传人/业务类型/业务引用）与类型组（`IMAGE`/`DOCUMENT`），不跨库读文件表 |
+| `media/ManagedImageClient` | `ManagedFileClient` 的薄包装，固定声明 `FileGroup.IMAGE`，供五个既有图片调用点使用 |
+| `media/FileGroup` | 调用方声明「我接受哪一类文件」的枚举，避免在业务侧复制扩展名白名单 |
 | `media/FileReferences` / `ImageFileRequest` | 文件键规范化、展示 URL 派生、请求校验 |
 | `audit/ManagementAuditLogger` | 管理操作审计日志（固定字段、只追加、独立 AUDIT 通道） |
 | `docs/OpenApiDocumentationConfig` | springdoc 共享配置：统一信息、JWT Bearer 安全方案、网关前缀 |
