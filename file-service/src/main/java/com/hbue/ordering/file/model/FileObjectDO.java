@@ -35,7 +35,8 @@ public class FileObjectDO {
     private String fileKey;
 
     /**
-     * 业务类型：AVATAR/WINDOW_IMAGE/PRODUCT_IMAGE/RESTAURANT_IMAGE/COMMENT_IMAGE/OTHER。
+     * 业务类型：USER_AVATAR/WINDOW_IMAGE/PRODUCT_IMAGE/RESTAURANT_IMAGE/COMMENT_IMAGE/
+     * TICKET_ATTACHMENT/OTHER。取值必须在 {@code file.biz-types} 中登记。
      */
     @TableField("biz_type")
     private String bizType;

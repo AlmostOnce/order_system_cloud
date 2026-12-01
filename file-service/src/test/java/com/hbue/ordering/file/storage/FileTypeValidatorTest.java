@@ -6,9 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
- * 文件类型校验器单元测试。
+ * 文件类型识别器单元测试。
  *
- * <p>覆盖白名单内各类图片的魔数识别、非白名单内容拒绝以及扩展名到 MIME 的映射。</p>
+ * <p>覆盖已支持格式的魔数识别、伪装内容与空内容拒绝，以及扩展名到 MIME 的映射。
+ * 识别只是第一步，是否允许上传由类型组策略决定，不在本类断言。</p>
  *
  * @author order-system
  * @date 2026-10-16
@@ -33,7 +34,8 @@ public class FileTypeValidatorTest {
         };
 
         // 期望识别为 png。
-        assertEquals("png", validator.resolveExtension(content));
+        assertEquals("png", validator.detect(content).ext());
+        assertEquals("image/png", validator.detect(content).contentType());
     }
 
     /**
@@ -47,8 +49,9 @@ public class FileTypeValidatorTest {
                 (byte) 0x00, (byte) 0x10
         };
 
-        // 期望识别为 jpg。
-        assertEquals("jpg", validator.resolveExtension(content));
+        // 期望识别为 jpg，MIME 为 image/jpeg。
+        assertEquals("jpg", validator.detect(content).ext());
+        assertEquals("image/jpeg", validator.detect(content).contentType());
     }
 
     /**
@@ -63,7 +66,7 @@ public class FileTypeValidatorTest {
         };
 
         // 期望识别为 gif。
-        assertEquals("gif", validator.resolveExtension(content));
+        assertEquals("gif", validator.detect(content).ext());
     }
 
     /**
@@ -79,19 +82,53 @@ public class FileTypeValidatorTest {
         };
 
         // 期望识别为 webp。
-        assertEquals("webp", validator.resolveExtension(content));
+        assertEquals("webp", validator.detect(content).ext());
     }
 
     /**
-     * 验证伪造扩展名（内容非白名单）会被拒绝。
+     * 只有 RIFF 头、缺少 WEBP 标识的内容不能被当成图片。
+     *
+     * <p>AVI、WAV 也以 RIFF 开头，只看前 4 字节会把它们误认成 webp。</p>
+     */
+    @Test
+    public void shouldRejectRiffContainerThatIsNotWebp() {
+        // RIFF 头 + 非 WEBP 标识。
+        byte[] content = {
+                (byte) 0x52, (byte) 0x49, (byte) 0x46, (byte) 0x46,
+                (byte) 0x00, (byte) 0x00, (byte) 0x00, (byte) 0x00,
+                (byte) 0x41, (byte) 0x56, (byte) 0x49, (byte) 0x20
+        };
+
+        // 期望识别失败。
+        assertNull(validator.detect(content));
+    }
+
+    /**
+     * 验证 PDF 文件头能被识别为 pdf。
+     */
+    @Test
+    public void shouldResolvePdfFormat() {
+        // PDF 以 %PDF- 开头，后接版本号。
+        byte[] content = {
+                (byte) 0x25, (byte) 0x50, (byte) 0x44, (byte) 0x46,
+                (byte) 0x2D, (byte) 0x31, (byte) 0x2E, (byte) 0x37
+        };
+
+        // 期望识别为 pdf，MIME 为 application/pdf。
+        assertEquals("pdf", validator.detect(content).ext());
+        assertEquals("application/pdf", validator.detect(content).contentType());
+    }
+
+    /**
+     * 验证伪造扩展名（内容不属于已支持格式）会被拒绝。
      */
     @Test
     public void shouldRejectUnknownContent() {
-        // 内容头部不属于任何白名单魔数，即使扩展名写成 png 也应拒绝。
+        // 内容头部不属于任何已支持魔数，即使扩展名写成 png 也应拒绝。
         byte[] content = {(byte) 0x00, (byte) 0x01, (byte) 0x02, (byte) 0x03};
 
-        // 期望返回 null，表示类型不在白名单内。
-        assertNull(validator.resolveExtension(content));
+        // 期望返回 null，表示无法识别。
+        assertNull(validator.detect(content));
     }
 
     /**
@@ -100,8 +137,8 @@ public class FileTypeValidatorTest {
     @Test
     public void shouldRejectEmptyContent() {
         // 空内容无法判定类型，期望返回 null。
-        assertNull(validator.resolveExtension(new byte[0]));
-        assertNull(validator.resolveExtension(null));
+        assertNull(validator.detect(new byte[0]));
+        assertNull(validator.detect(null));
     }
 
     /**
@@ -109,12 +146,13 @@ public class FileTypeValidatorTest {
      */
     @Test
     public void shouldResolveContentType() {
-        // 逐项校验常见图片扩展名对应的 MIME 类型。
+        // 逐项校验已支持格式对应的 MIME 类型。
         assertEquals("image/jpeg", validator.resolveContentType("jpg"));
         assertEquals("image/jpeg", validator.resolveContentType("jpeg"));
         assertEquals("image/png", validator.resolveContentType("png"));
         assertEquals("image/gif", validator.resolveContentType("gif"));
         assertEquals("image/webp", validator.resolveContentType("webp"));
+        assertEquals("application/pdf", validator.resolveContentType("pdf"));
 
         // 未知扩展名与空值均返回 null。
         assertNull(validator.resolveContentType("bmp"));

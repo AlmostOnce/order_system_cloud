@@ -60,7 +60,7 @@ public class FileController {
      *
      * @param jwt     当前登录用户 JWT
      * @param file    上传的文件
-     * @param bizType 业务类型，可选
+     * @param bizType 业务类型，可选；未登记的类型会被拒绝
      * @param bizRef  关联业务主键，可选
      * @return 上传结果
      */
@@ -74,9 +74,12 @@ public class FileController {
         // 上传者取自 JWT 的 sub 声明。
         Long uploaderId = Long.valueOf(jwt.getSubject());
 
+        // 角色用于类型组的上传角色限制（如文档类型仅开放给报障双方）。
+        List<String> roles = jwt.getClaimAsStringList("roles");
+
         // 转交服务层完成校验、落盘与元数据登记。
         return ApiResponse.success(
-                fileStorageService.upload(file, bizType, bizRef, uploaderId)
+                fileStorageService.upload(file, bizType, bizRef, uploaderId, roles)
         );
     }
 
@@ -94,7 +97,11 @@ public class FileController {
     }
 
     /**
-     * 按文件键读取文件内容，供图片直接引用。
+     * 按文件键读取文件内容，供图片直接引用或文档下载。
+     *
+     * <p>下载方式由文件业务类型所属的类型组决定：图片 {@code inline}，可直接被
+     * {@code <img>} 引用；文档 {@code attachment}，强制下载而不在浏览器内联打开——
+     * PDF 可以内嵌脚本与外部链接，内联等于把执行环境交给上传者。</p>
      *
      * @param fileKey 对外文件键
      * @return 文件字节内容响应
@@ -103,19 +110,21 @@ public class FileController {
     public ResponseEntity<byte[]> loadContent(
             @PathVariable("fileKey") String fileKey
     ) {
-        // 从服务层读取内容、类型与原始文件名。
+        // 从服务层读取内容、类型、原始文件名与下载方式。
         FileContent fileContent = fileStorageService.loadContent(fileKey);
 
-        // 设置内容类型与内联展示的文件名，禁止浏览器嗅探类型。
+        // 设置内容类型，禁止浏览器嗅探类型。
         HttpHeaders headers = new HttpHeaders();
         if (fileContent.getContentType() != null) {
             headers.setContentType(
                     MediaType.parseMediaType(fileContent.getContentType())
             );
         }
+        // 内联或下载由类型组决定，文件名统一清洗后写入响应头。
+        String disposition = fileContent.isInline() ? "inline" : "attachment";
         headers.set(
                 HttpHeaders.CONTENT_DISPOSITION,
-                "inline; filename=\"" + safeFileName(fileContent.getOriginalName()) + "\""
+                disposition + "; filename=\"" + safeFileName(fileContent.getOriginalName()) + "\""
         );
         headers.set("X-Content-Type-Options", "nosniff");
         headers.set(

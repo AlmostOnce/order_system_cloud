@@ -30,16 +30,26 @@ public class FileContent {
     private final String originalName;
 
     /**
+     * 是否允许浏览器内联打开。
+     *
+     * <p>由文件业务类型所属的类型组决定：图片内联，文档一律下载。把判定放在服务层，
+     * 是因为类型组策略只有服务层持有；控制器只负责照此写响应头。</p>
+     */
+    private final boolean inline;
+
+    /**
      * 创建文件内容载体。
      *
      * @param content      文件字节内容
      * @param contentType  MIME 类型
      * @param originalName 原始文件名
+     * @param inline       是否允许浏览器内联打开
      */
-    public FileContent(byte[] content, String contentType, String originalName) {
+    public FileContent(byte[] content, String contentType, String originalName, boolean inline) {
         this.content = content;
         this.contentType = contentType;
         this.originalName = originalName;
+        this.inline = inline;
     }
 
     /**
@@ -67,5 +77,14 @@ public class FileContent {
      */
     public String getOriginalName() {
         return originalName;
+    }
+
+    /**
+     * 是否允许浏览器内联打开。
+     *
+     * @return 允许内联返回 true，否则按附件下载
+     */
+    public boolean isInline() {
+        return inline;
     }
 }

@@ -56,10 +56,13 @@ spring:
 
   servlet:
     multipart:
-      # 单文件大小上限，超出由 Service 与容器双重拦截。
-      max-file-size: 5MB
+      # 单文件大小上限按最大类型组（文档 20MB）留出余量，真正的分级限制在 Service 层。
+      # 容器上限低于组上限时，大文件会在进入业务代码前被拒，报连接级错误，很难排查。
+      max-file-size: 25MB
       # 单次请求大小上限，略大于单文件上限以容纳表单其他字段。
-      max-request-size: 6MB
+      max-request-size: 26MB
+      # 超过 1MB 的上传先落到磁盘临时文件，避免大文件常驻堆内存。
+      file-size-threshold: 1MB
 
 mybatis-plus:
   configuration:
@@ -83,6 +86,41 @@ file:
     root: ${FILE_STORAGE_ROOT:file:/home/user/data/order-system/files}
   # 拼接对外访问地址的公共前缀，指向网关。
   public-base-url: ${FILE_PUBLIC_BASE_URL:http://localhost:9090/api}
+
+  # 类型组：决定「能传什么格式、多大、怎么下载」，不决定「谁能传」。
+  # extensions 统一按小写比对；max-size 支持 KB/MB/GB 写法；inline=false 时强制下载。
+  groups:
+    IMAGE:
+      # 组的中文名仅用于错误提示，便于用户理解为什么被拒。
+      label: 图片
+      extensions: [jpg, jpeg, png, gif, webp]
+      max-size: 5MB
+      inline: true
+    DOCUMENT:
+      label: 文档
+      # 第一版只放 PDF：docx/xlsx 与 zip 魔数相同，区分需要解压解析 OOXML，成本和攻击面都更高。
+      extensions: [pdf]
+      max-size: 20MB
+      inline: false
+
+  # 业务类型 → 类型组。未登记的类型一律拒绝，不再静默归入 OTHER。
+  # 新增业务类型时只需在此登记并指向已有组，不需要改代码。
+  biz-types:
+    USER_AVATAR: IMAGE
+    WINDOW_IMAGE: IMAGE
+    PRODUCT_IMAGE: IMAGE
+    RESTAURANT_IMAGE: IMAGE
+    COMMENT_IMAGE: IMAGE
+    # 工单反馈图片。工单提交时由 support-service 按该类型校验归属，漏登记会让反馈图片上传直接被拒。
+    SUPPORT_IMAGE: IMAGE
+    OTHER: IMAGE
+    TICKET_ATTACHMENT: DOCUMENT
+
+  # 组 → 允许上传的角色；不配置表示不限角色。
+  # 文档组必须配置（启动时校验），否则任何登录用户都能传 20MB 文件。
+  # 角色编码取自 RoleCode：CUSTOMER/STALL_MANAGER/RESTAURANT_MANAGER/GENERAL_MANAGER/SYSTEM_ADMIN。
+  upload-roles:
+    DOCUMENT: [CUSTOMER, STALL_MANAGER, RESTAURANT_MANAGER, GENERAL_MANAGER, SYSTEM_ADMIN]
 
 # 接口文档：本地默认开启，生产环境可通过 SWAGGER_ENABLED=false 关闭。
 springdoc:

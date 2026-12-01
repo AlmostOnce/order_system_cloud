@@ -3,11 +3,17 @@ package com.hbue.ordering.file.storage;
 import org.springframework.stereotype.Component;
 
 /**
- * 文件类型校验器。
+ * 文件类型识别器。
  *
  * <p>先读取文件头的魔数（magic number）判定真实类型，再映射扩展名与 MIME，
- * 不信任客户端提交的扩展名或 Content-Type，避免把可执行内容伪装成图片。
- * 白名单仅包含常见图片格式：jpg/jpeg/png/gif/webp。</p>
+ * 不信任客户端提交的扩展名或 Content-Type，避免把可执行内容伪装成图片。</p>
+ *
+ * <p>本类只做「识别」，不做「授权」：能识别出 pdf 不代表允许上传 pdf，
+ * 是否放行由 {@code FileGroupPolicy} 按业务类型所属的类型组决定。这样放开某类格式
+ * 只需调整配置，且不会顺带对所有业务类型生效。</p>
+ *
+ * <p>可识别的格式：{@code jpg/jpeg/png/gif/webp/pdf}。刻意不识别 docx/xlsx——它们本质
+ * 是 zip，魔数与普通压缩包相同，要区分必须解压解析 OOXML，成本与攻击面都更高。</p>
  *
  * @author order-system
  * @date 2026-10-16
@@ -52,36 +58,60 @@ public class FileTypeValidator {
     };
 
     /**
-     * 根据文件头魔数解析真实扩展名。
+     * PDF 文件头魔数（{@code %PDF-}）。
+     *
+     * <p>只比对前 5 字节：PDF 规范要求文件以 {@code %PDF-} 开头，版本号随后，
+     * 与 JPEG 之类需要更长特征头的格式不同。</p>
+     */
+    private static final byte[] MAGIC_PDF = {
+            (byte) 0x25, (byte) 0x50, (byte) 0x44, (byte) 0x46, (byte) 0x2D
+    };
+
+    /**
+     * 根据文件头魔数识别真实格式。
      *
      * @param content 文件字节内容
-     * @return 白名单内的小写扩展名；无法识别或内容为空时返回 null
+     * @return 识别结果（扩展名 + MIME）；内容为空或无法识别时返回 null
      */
-    public String resolveExtension(byte[] content) {
+    public DetectedFormat detect(byte[] content) {
         // 内容为空时无法判定类型。
         if (content == null || content.length == 0) {
             return null;
         }
 
-        // 依次匹配各类图片的文件头魔数。
+        // 依次匹配各类文件头的魔数，命中即返回识别结果。
         if (startsWith(content, MAGIC_JPEG, 0)) {
-            return "jpg";
+            return format("jpg");
         }
         if (startsWith(content, MAGIC_PNG, 0)) {
-            return "png";
+            return format("png");
         }
         if (startsWith(content, MAGIC_GIF, 0)) {
-            return "gif";
+            return format("gif");
         }
-        // WEBP 需同时满足前 4 字节为 RIFF、第 8-11 字节为 WEBP。
+        // WEBP 需同时满足前 4 字节为 RIFF、第 8-11 字节为 WEBP；
+        // 只看 RIFF 会把 AVI、WAV 也认成图片。
         if (content.length >= 12
                 && startsWith(content, MAGIC_RIFF, 0)
                 && startsWith(content, MAGIC_WEBP, 8)) {
-            return "webp";
+            return format("webp");
+        }
+        if (startsWith(content, MAGIC_PDF, 0)) {
+            return format("pdf");
         }
 
-        // 不在白名单内的类型一律返回 null。
+        // 无法识别的内容一律返回 null，由调用方拒绝。
         return null;
+    }
+
+    /**
+     * 组装识别结果，MIME 与扩展名共用一张映射表。
+     *
+     * @param ext 小写扩展名
+     * @return 识别结果
+     */
+    private DetectedFormat format(String ext) {
+        return new DetectedFormat(ext, resolveContentType(ext));
     }
 
     /**
@@ -96,7 +126,7 @@ public class FileTypeValidator {
             return null;
         }
 
-        // 按扩展名映射常见图片 MIME 类型。
+        // 按扩展名映射已识别格式的 MIME 类型。
         if ("jpg".equals(ext) || "jpeg".equals(ext)) {
             return "image/jpeg";
         }
@@ -108,6 +138,9 @@ public class FileTypeValidator {
         }
         if ("webp".equals(ext)) {
             return "image/webp";
+        }
+        if ("pdf".equals(ext)) {
+            return "application/pdf";
         }
 
         // 未知扩展名返回 null。

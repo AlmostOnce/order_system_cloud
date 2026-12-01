@@ -4,10 +4,13 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
+import com.hbue.ordering.file.config.FileGroupPolicy;
+import com.hbue.ordering.file.config.FilePolicyProperties;
 import com.hbue.ordering.file.mapper.FileObjectMapper;
 import com.hbue.ordering.file.model.FileObjectDO;
 import com.hbue.ordering.file.model.FileContent;
 import com.hbue.ordering.file.service.FileStorageService;
+import com.hbue.ordering.file.storage.DetectedFormat;
 import com.hbue.ordering.file.storage.FileStorage;
 import com.hbue.ordering.file.storage.FileTypeValidator;
 import com.hbue.ordering.file.vo.FileMetaVO;
@@ -22,14 +25,20 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.List;
 import java.util.UUID;
 
 /**
  * 文件存储业务实现。
  *
- * <p>上传流程为：校验大小与真实类型 → 计算内容摘要 → 按摘要生成存储路径并秒传判断
- * → 生成对外文件键 → 落库元数据。存储路径只由内容摘要决定（不含上传日期），
+ * <p>上传流程为：校验非空 → 按业务类型查类型组 → 校验上传角色 → 校验组内大小
+ * → 魔数识别真实格式并与组内允许格式比对 → 计算内容摘要 → 按摘要生成存储路径
+ * 并秒传判断 → 生成对外文件键 → 落库元数据。存储路径只由内容摘要决定（不含上传日期），
  * 因此同一内容无论何时上传都落到同一对象键，跨天也不会重复存盘。</p>
+ *
+ * <p>「识别」与「授权」分开：魔数识别是全局的，能认出 pdf 不代表允许上传 pdf；
+ * 放行与否由业务类型所属类型组的配置决定。业务类型未登记时直接拒绝，
+ * 避免客户端随便填一个字符串就绕过组规则。</p>
  *
  * <p>删除先做逻辑删除；仅当同一对象键已没有任何未删除记录引用时，才回收物理文件，
  * 避免误删仍被其它元数据引用的内容。物理回收失败不会让逻辑删除表现为失败，
@@ -40,11 +49,6 @@ import java.util.UUID;
  */
 @Service
 public class FileStorageServiceImpl implements FileStorageService {
-
-    /**
-     * 单文件大小上限，5MB。
-     */
-    private static final long MAX_FILE_SIZE = 5L * 1024 * 1024;
 
     /**
      * 业务类型缺省值。
@@ -97,6 +101,11 @@ public class FileStorageServiceImpl implements FileStorageService {
     private final FileTypeValidator fileTypeValidator;
 
     /**
+     * 文件类型策略：业务类型到类型组、组内格式与大小、组内上传角色。
+     */
+    private final FilePolicyProperties filePolicyProperties;
+
+    /**
      * 文件访问地址公共前缀。
      */
     private final String publicBaseUrl;
@@ -104,20 +113,23 @@ public class FileStorageServiceImpl implements FileStorageService {
     /**
      * 创建文件存储服务。
      *
-     * @param fileObjectMapper  文件元数据 Mapper
-     * @param fileStorage       文件存储介质
-     * @param fileTypeValidator 文件类型校验器
-     * @param publicBaseUrl     文件访问地址公共前缀
+     * @param fileObjectMapper     文件元数据 Mapper
+     * @param fileStorage          文件存储介质
+     * @param fileTypeValidator    文件类型校验器
+     * @param filePolicyProperties 文件类型策略配置
+     * @param publicBaseUrl        文件访问地址公共前缀
      */
     public FileStorageServiceImpl(
             FileObjectMapper fileObjectMapper,
             FileStorage fileStorage,
             FileTypeValidator fileTypeValidator,
+            FilePolicyProperties filePolicyProperties,
             @Value("${file.public-base-url}") String publicBaseUrl
     ) {
         this.fileObjectMapper = fileObjectMapper;
         this.fileStorage = fileStorage;
         this.fileTypeValidator = fileTypeValidator;
+        this.filePolicyProperties = filePolicyProperties;
         this.publicBaseUrl = publicBaseUrl;
     }
 
@@ -130,30 +142,37 @@ public class FileStorageServiceImpl implements FileStorageService {
             MultipartFile file,
             String bizType,
             Long bizRef,
-            Long uploaderId
+            Long uploaderId,
+            List<String> roles
     ) {
-        // 校验文件非空且大小在上限内。
-        requireUploadable(file);
+        // 文件必须存在且携带内容；大小上限按类型组判定，不在这里用全局常量。
+        requireNotEmpty(file);
+
+        // 业务类型必须已登记：未登记的类型没有组规则，不能猜测着放行。
+        String resolvedBizType = requireRegisteredBizType(bizType);
+        FileGroupPolicy policy = filePolicyProperties.policyOf(resolvedBizType);
+
+        // 类型组可限定上传角色，用于挡住普通账号上传大体积文档。
+        requireUploadRole(resolvedBizType, roles);
+
+        // 大小上限由类型组决定。
+        requireSizeWithin(file, policy);
 
         // 读取文件字节内容，读取失败按系统异常处理。
         byte[] content = readBytes(file);
 
-        // 用魔数判定真实扩展名，不在白名单内直接拒绝。
-        String fileExt = fileTypeValidator.resolveExtension(content);
-        if (fileExt == null) {
-            throw new BusinessException(
-                    CommonErrorCode.BAD_REQUEST,
-                    "不支持的文件类型，仅支持 jpg/jpeg/png/gif/webp"
-            );
-        }
+        // 先识别真实格式，再与类型组允许列表比对；识别不等于授权。
+        DetectedFormat format = fileTypeValidator.detect(content);
+        requireAllowedFormat(format, policy);
 
-        // 由已确认的扩展名映射 MIME 类型。
-        String contentType = fileTypeValidator.resolveContentType(fileExt);
+        // 识别结果已带 MIME，无需再按扩展名二次推断。
+        String fileExt = format.ext();
+        String contentType = format.contentType();
 
         // 计算内容摘要，作为存储路径与去重依据。
         String sha256 = computeSha256(content);
 
-        // 按日期与摘要拼出存储路径，路径只含服务端生成的摘要，不含用户输入。
+        // 按摘要拼出存储路径，路径只含服务端生成的摘要，不含用户输入与上传日期。
         String objectKey = buildObjectKey(sha256, fileExt);
 
         // 同一内容已存在时跳过写盘（秒传），否则写入存储介质。
@@ -167,7 +186,8 @@ public class FileStorageServiceImpl implements FileStorageService {
         // 组装文件元数据对象。
         FileObjectDO fileObject = new FileObjectDO();
         fileObject.setFileKey(fileKey);
-        fileObject.setBizType(resolveBizType(bizType));
+        // 落库时写入已校验过的业务类型，不再二次解析。
+        fileObject.setBizType(resolvedBizType);
         fileObject.setBizRef(bizRef);
         fileObject.setStorageType(STORAGE_TYPE_LOCAL);
         fileObject.setObjectKey(objectKey);
@@ -207,11 +227,19 @@ public class FileStorageServiceImpl implements FileStorageService {
         // 从存储介质读取文件字节内容。
         byte[] content = fileStorage.load(fileObject.getObjectKey());
 
+        // 是否内联由业务类型所属类型组决定：图片内联，文档强制下载。
+        FileGroupPolicy policy = filePolicyProperties.policyOf(fileObject.getBizType());
+
+        // 历史数据的业务类型都在映射内；查不到时按下载处理——宁可让图片变成下载，
+        // 也不能让文档在浏览器里内联执行。
+        boolean inline = policy != null && policy.isInline();
+
         // 组装内容载体，供内容接口设置响应头并写出字节流。
         return new FileContent(
                 content,
                 fileObject.getContentType(),
-                fileObject.getOriginalName()
+                fileObject.getOriginalName(),
+                inline
         );
     }
 
@@ -270,12 +298,12 @@ public class FileStorageServiceImpl implements FileStorageService {
     }
 
     /**
-     * 校验上传文件是否可被接受。
+     * 校验上传文件非空且携带内容。
      *
      * @param file 上传文件
-     * @throws BusinessException 文件为空或超出大小上限时抛出
+     * @throws BusinessException 文件为空时抛出
      */
-    private void requireUploadable(MultipartFile file) {
+    private void requireNotEmpty(MultipartFile file) {
         // 文件对象不能为空，且必须携带内容。
         if (file == null || file.isEmpty()) {
             throw new BusinessException(
@@ -283,14 +311,132 @@ public class FileStorageServiceImpl implements FileStorageService {
                     "上传文件不能为空"
             );
         }
+    }
 
-        // 文件大小不能超过上限。
-        if (file.getSize() > MAX_FILE_SIZE) {
+    /**
+     * 解析并校验业务类型。
+     *
+     * <p>留空按 OTHER 处理以兼容不传 bizType 的旧客户端；非空但未登记的类型直接拒绝。
+     * 原实现对未知值照单全收，等于「随便传个字符串就能换一组规则」，这里必须收紧。</p>
+     *
+     * @param bizType 请求中的业务类型
+     * @return 已登记的最终业务类型
+     * @throws BusinessException 业务类型未登记时抛出
+     */
+    private String requireRegisteredBizType(String bizType) {
+        // 未传业务类型时使用缺省值。
+        if (bizType == null || bizType.isBlank()) {
+            return DEFAULT_BIZ_TYPE;
+        }
+
+        // 去空白后按登记表校验，避免多余空格导致「已登记却被判未登记」。
+        String candidate = bizType.trim();
+        if (filePolicyProperties.policyOf(candidate) == null) {
             throw new BusinessException(
                     CommonErrorCode.BAD_REQUEST,
-                    "文件大小超过 5MB 限制"
+                    "不支持的业务类型"
             );
         }
+        return candidate;
+    }
+
+    /**
+     * 校验当前账号的角色允许上传该业务类型。
+     *
+     * @param bizType 业务类型
+     * @param roles   当前账号的角色编码
+     * @throws BusinessException 角色不在该类型组允许列表内时抛出
+     */
+    private void requireUploadRole(String bizType, List<String> roles) {
+        // 未配置角色限制的组对全部登录用户开放。
+        if (filePolicyProperties.allowsUpload(bizType, roles)) {
+            return;
+        }
+        throw new BusinessException(
+                CommonErrorCode.FORBIDDEN,
+                "当前账号无权上传该类型文件"
+        );
+    }
+
+    /**
+     * 校验文件大小未超过类型组上限。
+     *
+     * <p>容器层的 {@code multipart.max-file-size} 只是兜底，按最大组设置；
+     * 真正的分级限制在这里，否则 20MB 的 PDF 会被 5MB 的容器限制提前拒绝。</p>
+     *
+     * @param file   上传文件
+     * @param policy 类型组策略
+     * @throws BusinessException 超出该组上限时抛出
+     */
+    private void requireSizeWithin(MultipartFile file, FileGroupPolicy policy) {
+        // 策略缺失说明配置与校验脱节，按服务端错误处理，不猜测放行。
+        if (policy == null) {
+            throw new BusinessException(
+                    CommonErrorCode.INTERNAL_ERROR,
+                    "文件类型策略缺失"
+            );
+        }
+
+        // 超过该组上限时提示具体额度，便于用户自行压缩或改用其它格式。
+        if (file.getSize() > policy.getMaxSize().toBytes()) {
+            throw new BusinessException(
+                    CommonErrorCode.BAD_REQUEST,
+                    "文件大小超过 " + policy.getMaxSize().toMegabytes() + "MB 限制"
+            );
+        }
+    }
+
+    /**
+     * 校验识别出的格式在该类型组允许列表内。
+     *
+     * @param format 魔数识别结果
+     * @param policy 类型组策略
+     * @throws BusinessException 无法识别或格式不在组内时抛出
+     */
+    private void requireAllowedFormat(DetectedFormat format, FileGroupPolicy policy) {
+        // 策略缺失时不放行。
+        if (policy == null) {
+            throw new BusinessException(
+                    CommonErrorCode.INTERNAL_ERROR,
+                    "文件类型策略缺失"
+            );
+        }
+
+        // 识别失败：内容不属于任何已支持格式，即使扩展名伪装成图片也无法通过。
+        if (format == null) {
+            throw new BusinessException(
+                    CommonErrorCode.BAD_REQUEST,
+                    "文件内容无法识别，" + supportedFormatMessage(policy)
+            );
+        }
+
+        // 识别成功但该组不允许，例如把 PDF 传到只收图片的头像类型。
+        if (!policy.allows(format.ext())) {
+            throw new BusinessException(
+                    CommonErrorCode.BAD_REQUEST,
+                    supportedFormatMessage(policy)
+            );
+        }
+    }
+
+    /**
+     * 拼出「该类型支持什么」的提示文案。
+     *
+     * <p>配置了组中文名时给出更贴近用户的说法（如「仅支持图片」），
+     * 否则退回列出扩展名。</p>
+     *
+     * @param policy 类型组策略
+     * @return 提示文案
+     */
+    private String supportedFormatMessage(FileGroupPolicy policy) {
+        // 扩展名用斜杠连接，与既有提示风格保持一致。
+        String extensions = String.join("/", policy.getExtensions());
+
+        // 有中文名时说明类型语义，用户更容易理解为什么被拒。
+        if (policy.getLabel() != null && !policy.getLabel().isBlank()) {
+            return "该业务类型仅支持" + policy.getLabel() + "（" + extensions + "）";
+        }
+        return "该业务类型不支持此文件格式，允许：" + extensions;
     }
 
     /**
@@ -366,20 +512,6 @@ public class FileStorageServiceImpl implements FileStorageService {
     private String generateFileKey() {
         // 生成 UUID 并去掉横线，保证长度固定且不可枚举。
         return UUID.randomUUID().toString().replace("-", "");
-    }
-
-    /**
-     * 解析业务类型，留空时使用缺省值。
-     *
-     * @param bizType 请求中的业务类型
-     * @return 最终写入的业务类型
-     */
-    private String resolveBizType(String bizType) {
-        // 业务类型为空时缺省为 OTHER。
-        if (bizType == null || bizType.isBlank()) {
-            return DEFAULT_BIZ_TYPE;
-        }
-        return bizType;
     }
 
     /**
