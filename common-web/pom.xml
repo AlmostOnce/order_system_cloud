@@ -89,6 +89,18 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-aop</artifactId>
         </dependency>
+
+        <!--
+            服务间调用错误解码契约。
+            只需 feign.codec.ErrorDecoder 接口与 feign.Response，不必引入完整 starter。
+            provided 表示运行期由各业务服务自己的 openfeign starter 提供，
+            不向下游模块传递，避免与各服务已有的 starter 版本冲突。
+        -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-openfeign-core</artifactId>
+            <scope>provided</scope>
+        </dependency>
     </dependencies>
 
     <build>

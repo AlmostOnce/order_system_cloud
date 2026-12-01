@@ -15,6 +15,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 /**
  * 全局异常处理器。
@@ -138,6 +139,29 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * 处理上传文件超过容器上限的异常。
+     *
+     * <p>容器层（{@code spring.servlet.multipart.max-file-size}）在任何业务代码之前拦截，
+     * 抛出的是 {@link MaxUploadSizeExceededException}。若不单独处理，它会落到
+     * {@link #handleException(Exception)} 被报成 500「系统异常」，上传方无法区分
+     * 「文件太大」与「服务坏了」。分级大小限制在业务层，这里只负责容器兜底那一层。</p>
+     *
+     * @param exception 上传超限异常
+     * @return 参数错误响应
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMaxUploadSizeExceeded(
+            MaxUploadSizeExceededException exception) {
+
+        // 超限属于客户端可修正的问题，只记录简要信息，不打印堆栈。
+        log.warn("上传文件超过容器大小限制：{}", exception.getMessage());
+
+        // 返回 400 与可读文案，避免被兜底成 500。
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(
+                ApiResponse.failure(CommonErrorCode.BAD_REQUEST, "上传文件超过大小限制"));
+    }
+
+    /**
      * 处理请求体缺失或 JSON 格式错误。
      *
      * <p>这类异常由客户端提交的请求内容导致，不能按系统内部错误返回。</p>
@@ -231,47 +255,27 @@ public class GlobalExceptionHandler {
     /**
      * 将业务错误码转换为 HTTP 状态码。
      *
+     * <p>状态由错误码自身声明（{@link ErrorCode#httpStatus()}），本方法不再维护
+     * 码值与状态的对应表。这样新增通用码或业务码（如 {@code STOCK_409_01}、
+     * 以及跨服务透传的 {@code RemoteErrorCode}）都能自动得到正确状态，
+     * 不会因为没有在这里补一条 if 就退化成 500。</p>
+     *
      * @param errorCode 业务错误码
      * @return 对应的 HTTP 状态码
      */
     private HttpStatus resolveHttpStatus(ErrorCode errorCode) {
-        // 参数错误对应 HTTP 400。
-        if (CommonErrorCode.BAD_REQUEST.code().equals(errorCode.code())) {
-            return HttpStatus.BAD_REQUEST;
+        int status = errorCode.httpStatus();
+
+        // 用 resolve 而非 valueOf：后者对 499 这类非标准但真实存在的状态码会抛
+        // IllegalArgumentException，而下游服务完全可能返回这种状态。
+        HttpStatus resolved = HttpStatus.resolve(status);
+        if (resolved != null && resolved.isError()) {
+            return resolved;
         }
 
-        // 未登录对应 HTTP 401。
-        if (CommonErrorCode.UNAUTHORIZED.code().equals(errorCode.code())) {
-            return HttpStatus.UNAUTHORIZED;
-        }
-
-        // 无权限对应 HTTP 403。
-        if (CommonErrorCode.FORBIDDEN.code().equals(errorCode.code())) {
-            return HttpStatus.FORBIDDEN;
-        }
-
-        // 资源不存在对应 HTTP 404。
-        if (CommonErrorCode.NOT_FOUND.code().equals(errorCode.code())) {
-            return HttpStatus.NOT_FOUND;
-        }
-
-        // 请求与已有资源状态冲突时返回 HTTP 409。
-        if (CommonErrorCode.CONFLICT.code().equals(errorCode.code())) {
-            return HttpStatus.CONFLICT;
-        }
-
-        // 请求过于频繁或凭据被锁定对应 HTTP 429。
-        if (CommonErrorCode.TOO_MANY_REQUESTS.code().equals(errorCode.code())) {
-            return HttpStatus.TOO_MANY_REQUESTS;
-        }
-
-        // 服务暂不可用对应 HTTP 503。
-        if (CommonErrorCode.SERVICE_UNAVAILABLE.code()
-                .equals(errorCode.code())) {
-            return HttpStatus.SERVICE_UNAVAILABLE;
-        }
-
-        // 其他业务异常默认返回 HTTP 500。
+        // 走到这里说明错误码声明了非法状态（0、200 或未声明等），属于实现遗漏。
+        // 按系统错误处理并告警，不伪装成 4xx——否则代码缺陷会被显示成用户操作错误。
+        log.error("错误码 {} 未声明合法 httpStatus({})，按 500 处理", errorCode.code(), status);
         return HttpStatus.INTERNAL_SERVER_ERROR;
     }
 }

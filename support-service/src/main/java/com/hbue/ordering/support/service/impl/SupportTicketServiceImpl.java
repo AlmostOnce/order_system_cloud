@@ -464,11 +464,9 @@ public class SupportTicketServiceImpl implements SupportTicketService {
         ApiResponse<SupportOrderSnapshotVO> response;
         try {
             response = orderClient.getOrder(orderId, authorization);
-        } catch (FeignException.Unauthorized exception) {
-            throw new BusinessException(CommonErrorCode.UNAUTHORIZED, "登录状态已失效，请重新登录");
-        } catch (FeignException.Forbidden | FeignException.NotFound exception) {
-            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "订单不存在或不属于当前账号");
         } catch (FeignException exception) {
+            // 401/403/404 等业务拒绝已由 RemoteErrorDecoder 还原成携带下游原码的业务异常，
+            // 会直接冒泡而不进入本分支；这里只剩 5xx 与传输故障。
             log.warn("查询订单失败，orderId={}, httpStatus={}", orderId, exception.status());
             throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "订单服务暂不可用，请稍后重试");
         }

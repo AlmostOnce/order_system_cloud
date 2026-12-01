@@ -693,4 +693,44 @@ class AuthServiceImplTest {
         assertEquals("a".repeat(64), command.getValue().getEmailVerificationToken());
         assertEquals("user@example.com", command.getValue().getEmail());
     }
+
+    /**
+     * 注册冲突必须原样透传用户服务的码与状态。
+     *
+     * <p>压平成 {@code COMMON_400} 会让注册页无法判断是昵称还是邮箱被占用，
+     * 学生只能两栏都改一遍。这里断言码值与 HTTP 状态都来自下游。</p>
+     */
+    @Test
+    void registrationKeepsDownstreamConflictCodeAndStatus() {
+        var users = mock(UserServiceClient.class);
+        when(users.register(any())).thenReturn(ApiResponse.failure(
+                com.hbue.ordering.user.api.error.UserErrorCode.EMAIL_TAKEN));
+        var service = createAuthService(users, mock(LoginAttemptService.class));
+        var request = new com.hbue.ordering.auth.dto.request.RegisterRequest();
+        request.setUsername("校园用户");
+        request.setEmail("user@example.com");
+        request.setPassword("password");
+        request.setEmailVerificationToken("a".repeat(64));
+        BusinessException error = assertThrows(BusinessException.class, () -> service.register(request));
+        assertEquals("USER_409_11", error.getErrorCode().code());
+        assertEquals(409, error.getErrorCode().httpStatus());
+        assertEquals("该邮箱已被注册，请换一个邮箱或直接登录", error.getMessage());
+    }
+
+    /**
+     * 用户服务自身故障仍然按 503 处理，不得把 {@code COMMON_500} 当业务码透传给学生。
+     */
+    @Test
+    void registrationMapsInfrastructureFailureToServiceUnavailable() {
+        var users = mock(UserServiceClient.class);
+        when(users.register(any())).thenReturn(ApiResponse.failure(CommonErrorCode.INTERNAL_ERROR, "用户服务暂时不可用"));
+        var service = createAuthService(users, mock(LoginAttemptService.class));
+        var request = new com.hbue.ordering.auth.dto.request.RegisterRequest();
+        request.setUsername("校园用户");
+        request.setEmail("user@example.com");
+        request.setPassword("password");
+        request.setEmailVerificationToken("a".repeat(64));
+        BusinessException error = assertThrows(BusinessException.class, () -> service.register(request));
+        assertEquals(CommonErrorCode.SERVICE_UNAVAILABLE, error.getErrorCode());
+    }
 }

@@ -1,6 +1,5 @@
 package com.hbue.ordering.auth.service.impl;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hbue.ordering.auth.dto.request.EmailOwnershipSendRequest;
 import com.hbue.ordering.auth.service.CaptchaService;
 import com.hbue.ordering.auth.service.EmailOwnershipService;
@@ -31,8 +30,9 @@ import java.util.function.Supplier;
  * <p>频控键按"动作 + 来源 IP 摘要"区分：发送 10 次/10 分钟，校验与确认 30 次/10 分钟。
  * 用 SHA-256 摘要而不是明文 IP，避免 Redis 中出现可直接关联到个人的网络标识。</p>
  *
- * <p>远端失败处理原则：400/409/429 视为业务失败并原样透出错误码与提示，其余状态（超时、5xx、
- * 响应体损坏）统一收敛为 503，调用方据此提示"稍后重试"而不是误报"验证码错误"。</p>
+ * <p>远端失败处理原则：4xx 业务拒绝由 common-web 的 RemoteErrorDecoder 统一还原为携带下游原码与提示的
+ * 业务异常并直接冒泡；其余状态（超时、5xx、响应体损坏）在本类收敛为 503，
+ * 调用方据此提示"稍后重试"而不是误报"验证码错误"。</p>
  *
  * @author order-system
  * @date 2026-11-20
@@ -42,13 +42,11 @@ public class EmailOwnershipServiceImpl implements EmailOwnershipService {
     private final EmailOwnershipClient users;
     private final CaptchaService captcha;
     private final RedisOperationsService redis;
-    private final ObjectMapper json;
 
-    public EmailOwnershipServiceImpl(EmailOwnershipClient users, CaptchaService captcha, RedisOperationsService redis, ObjectMapper json) {
+    public EmailOwnershipServiceImpl(EmailOwnershipClient users, CaptchaService captcha, RedisOperationsService redis) {
         this.users = users;
         this.captcha = captcha;
         this.redis = redis;
-        this.json = json;
     }
 
     public void sendRegistration(EmailOwnershipSendRequest body, String source) {
@@ -104,18 +102,15 @@ public class EmailOwnershipServiceImpl implements EmailOwnershipService {
         try {
             var response = operation.get();
             if (response == null) throw unavailable();
-            if (!CommonErrorCode.SUCCESS.code().equals(response.getCode())) throw failure(response.getCode(), response.getMessage());
+            // 统一响应包以 200 返回但业务码非成功，属于下游显式拒绝，按通用码翻译后抛出。
+            if (!CommonErrorCode.SUCCESS.code().equals(response.getCode())) {
+                throw failure(response.getCode(), response.getMessage());
+            }
             return response.getData();
         } catch (FeignException error) {
-            if (error.status() == 400 || error.status() == 409 || error.status() == 429) {
-                try {
-                    var body = json.readTree(error.contentUTF8());
-                    if (body == null) throw unavailable();
-                    throw failure(body.path("code").asText(), body.path("message").asText());
-                } catch (com.fasterxml.jackson.core.JsonProcessingException malformed) {
-                    throw unavailable();
-                }
-            }
+            // 4xx 业务拒绝（邮箱已被占用、验证码错误等）已由 RemoteErrorDecoder 还原成
+            // 携带下游原码与文案的业务异常，不会进入本分支；
+            // 这里只剩超时、5xx 与响应体损坏，统一收敛为 503，避免误报成业务错误。
             throw unavailable();
         }
     }

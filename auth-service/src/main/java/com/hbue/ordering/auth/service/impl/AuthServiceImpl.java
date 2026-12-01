@@ -7,6 +7,7 @@ import com.hbue.ordering.auth.model.RefreshTokenInfo;
 import com.hbue.ordering.auth.service.*;
 import com.hbue.ordering.auth.vo.LoginVO;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
+import com.hbue.ordering.common.core.error.RemoteErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.user.api.client.UserServiceClient;
@@ -504,22 +505,23 @@ public class AuthServiceImpl implements AuthService {
             );
         }
 
-        // 用户服务发生系统异常时，返回系统异常。
-        if (CommonErrorCode.INTERNAL_ERROR.code()
-                .equals(response.getCode())) {
+        // 用户服务自身故障或降级时不透传它的码，统一按 503 让客户端重试。
+        if (CommonErrorCode.INTERNAL_ERROR.code().equals(response.getCode())
+                || CommonErrorCode.SERVICE_UNAVAILABLE.code().equals(response.getCode())) {
             throw new BusinessException(
-                    CommonErrorCode.INTERNAL_ERROR,
+                    CommonErrorCode.SERVICE_UNAVAILABLE,
                     "用户服务暂时不可用"
             );
         }
 
-        // 用户名或邮箱重复时，返回参数错误。
-        if (CommonErrorCode.BAD_REQUEST.code()
-                .equals(response.getCode())) {
-            throw new BusinessException(
-                    CommonErrorCode.BAD_REQUEST,
-                    response.getMessage()
-            );
+        // 业务失败必须原样透传码与文案：注册页要按 USER_409_10/11 把错误
+        // 定位到昵称或邮箱输入框，压平成 COMMON_400 会让两栏都无从判断。
+        String failureCode = response.getCode();
+        if (failureCode != null && !failureCode.isBlank()
+                && !CommonErrorCode.SUCCESS.code().equals(failureCode)) {
+            RemoteErrorCode remote = RemoteErrorCode.of(failureCode, response.getMessage(),
+                    RemoteErrorCode.statusOf(failureCode, 409));
+            throw new BusinessException(remote, remote.message());
         }
 
         // 注册成功但没有返回用户数据时，认为响应异常。

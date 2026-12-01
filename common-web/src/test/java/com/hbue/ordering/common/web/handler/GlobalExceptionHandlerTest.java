@@ -1,6 +1,7 @@
 package com.hbue.ordering.common.web.handler;
 
 import com.hbue.ordering.common.core.error.CommonErrorCode;
+import com.hbue.ordering.common.core.error.RemoteErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -104,6 +105,52 @@ class GlobalExceptionHandlerTest {
     }
 
     /**
+     * 验证跨服务透传的业务码保持原码与下游状态。
+     *
+     * <p>这是错误码透传链路的终点校验：下游服务返回 409 + {@code STOCK_409_01}，
+     * 上游经 {@code RemoteErrorDecoder} 还原为该异常后，对外响应必须仍是
+     * 409 与原始码值，不能退化成 {@code COMMON_409} 或 500。</p>
+     *
+     * @throws Exception MockMvc 请求执行异常
+     */
+    @Test
+    void shouldKeepRemoteCodeAndStatusWhenDownstreamRejectsRequest()
+            throws Exception {
+        MockMvc mockMvc = MockMvcBuilders
+                .standaloneSetup(new RequestBodyController())
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+
+        mockMvc.perform(get("/test/remote-conflict"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STOCK_409_01"))
+                .andExpect(jsonPath("$.message").value("库存不足，请调整购买数量"));
+    }
+
+    /**
+     * 验证上传超过容器上限返回 HTTP 400 且提示可读，而不是 500「系统异常」。
+     *
+     * <p>容器层的 multipart 限制在业务代码之前生效，抛出的
+     * {@code MaxUploadSizeExceededException} 若落到兜底分支，上传方只会看到
+     * 「系统内部异常」，无法判断该压缩文件还是重试。</p>
+     *
+     * @throws Exception MockMvc 请求执行异常
+     */
+    @Test
+    void shouldReturnBadRequestWhenUploadExceedsContainerLimit()
+            throws Exception {
+        MockMvc mockMvc = MockMvcBuilders
+                .standaloneSetup(new RequestBodyController())
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+
+        mockMvc.perform(post("/test/upload-too-large"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON_400"))
+                .andExpect(jsonPath("$.message").value("上传文件超过大小限制"));
+    }
+
+    /**
      * 用于模拟要求 JSON 请求体的接口。
      */
     @RestController
@@ -160,6 +207,31 @@ class GlobalExceptionHandlerTest {
         public String accessDenied() {
             // 方法级 @PreAuthorize 未通过时由 Spring Security 抛出该异常。
             throw new AccessDeniedException("Access Denied");
+        }
+
+        /**
+         * 模拟下游服务以业务码拒绝请求后，上游原样透传的场景。
+         *
+         * @return 此接口不会正常返回
+         */
+        @GetMapping("/test/remote-conflict")
+        public String remoteConflict() {
+            // 模拟 RemoteErrorDecoder 从下游 409 响应中还原出的错误码。
+            throw new BusinessException(
+                    RemoteErrorCode.of("STOCK_409_01", "库存不足，请调整购买数量", 409)
+            );
+        }
+
+        /**
+         * 模拟容器层拒绝超限上传。
+         *
+         * @return 此接口不会正常返回
+         */
+        @PostMapping("/test/upload-too-large")
+        public String uploadTooLarge() {
+            // 容器在进入控制器前拦截超限请求，这里直接模拟抛出的异常。
+            throw new org.springframework.web.multipart.MaxUploadSizeExceededException(
+                    25L * 1024 * 1024);
         }
     }
 }
