@@ -5,6 +5,7 @@ import com.hbue.ordering.comment.service.CommentService;
 import com.hbue.ordering.comment.service.OrderReviewService;
 import com.hbue.ordering.comment.service.WindowReviewService;
 import com.hbue.ordering.comment.vo.OrderReviewsVO;
+import com.hbue.ordering.comment.api.error.CommentErrorCode;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import feign.FeignException;
@@ -60,11 +61,11 @@ public class OrderReviewServiceImpl implements OrderReviewService {
                     || !orderId.equals(response.getData().orderId()))
                 throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "无法确认本人订单");
             if (!"已完成".equals(response.getData().status()))
-                throw new BusinessException(CommonErrorCode.CONFLICT, "订单完成后才能评价");
+                throw new BusinessException(CommentErrorCode.ORDER_NOT_COMPLETED);
         } catch (FeignException e) {
-            throw new BusinessException(e.status() == 401 ? CommonErrorCode.UNAUTHORIZED
-                    : e.status() == 403 || e.status() == 404 ? CommonErrorCode.NOT_FOUND
-                    : CommonErrorCode.SERVICE_UNAVAILABLE, "无法确认本人订单");
+            // 401/403/404 已由 RemoteErrorDecoder 还原成携带下游原码的业务异常并直接冒泡；
+            // 这里只剩 5xx 与传输故障，统一按依赖不可用处理。
+            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "无法确认本人订单");
         }
         return new OrderReviewsVO(orderId, windows.forOrder(userId, orderId), comments.forOrder(userId, orderId));
     }

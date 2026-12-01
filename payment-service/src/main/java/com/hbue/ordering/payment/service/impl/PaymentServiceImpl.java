@@ -1,11 +1,11 @@
 package com.hbue.ordering.payment.service.impl;
 
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.order.api.dto.OrderPaidCommand;
+import com.hbue.ordering.order.api.error.OrderErrorCode;
 import com.hbue.ordering.payment.channel.BalancePaymentChannel;
 import com.hbue.ordering.payment.channel.MockChannelNotifier;
 import com.hbue.ordering.payment.channel.PaymentChannel;
@@ -140,11 +140,6 @@ public class PaymentServiceImpl
     private final UserBalanceInternalClient userBalanceInternalClient;
 
     /**
-     * JSON 解析工具（解析下游失败响应体的业务提示）。
-     */
-    private final ObjectMapper objectMapper;
-
-    /**
      * 用户服务内部接口共享密钥。
      */
     private final String internalScopeToken;
@@ -156,7 +151,6 @@ public class PaymentServiceImpl
      * @param channelRegistry           支付渠道注册表
      * @param mockChannelNotifier       模拟渠道通知发送器
      * @param userBalanceInternalClient 用户余额内部调用客户端
-     * @param objectMapper              JSON 解析工具
      * @param internalScopeToken        用户服务内部接口共享密钥
      */
     public PaymentServiceImpl(
@@ -164,14 +158,12 @@ public class PaymentServiceImpl
             PaymentChannelRegistry channelRegistry,
             MockChannelNotifier mockChannelNotifier,
             UserBalanceInternalClient userBalanceInternalClient,
-            ObjectMapper objectMapper,
             @Value("${internal.scope.token:}") String internalScopeToken
     ) {
         this.orderInternalClient = orderInternalClient;
         this.channelRegistry = channelRegistry;
         this.mockChannelNotifier = mockChannelNotifier;
         this.userBalanceInternalClient = userBalanceInternalClient;
-        this.objectMapper = objectMapper;
         this.internalScopeToken = internalScopeToken;
     }
 
@@ -200,9 +192,13 @@ public class PaymentServiceImpl
             if (concurrentSuccess != null) return concurrentSuccess;
             // 创建与关闭意图共用支付库锁；远程扣款在提交该短事务后执行。
             if (!ORDER_STATUS_PENDING_PAYMENT.equals(order.getStatus()))
-                throw new BusinessException(CommonErrorCode.CONFLICT, "订单当前状态不允许发起支付");
+                // 订单一般是被超时任务或顾客另一端取消后才走到这里，
+                // 学生端拿到这个码应当刷新订单看到真实状态，而不是在原地重试支付。
+                throw new BusinessException(OrderErrorCode.ORDER_STATUS_CHANGED);
             if (order.getPaymentExpiresAt() == null || System.currentTimeMillis() >= order.getPaymentExpiresAt())
-                throw new BusinessException(CommonErrorCode.CONFLICT, "订单已超过支付期限");
+                // 超期是确定性拒绝：学生端拿到这个码应当关闭支付面板并刷新订单，
+                // 而不是继续让他输支付密码——那样只会再失败一次。
+                throw new BusinessException(OrderErrorCode.PAYMENT_EXPIRED);
             PaymentDO existing = baseMapper.selectActiveByOrderId(orderId);
             if (existing != null) {
                 if (!channel.channelCode().equals(existing.getChannelCode()))
@@ -312,7 +308,13 @@ public class PaymentServiceImpl
                     command
             );
         } catch (FeignException exception) {
-            throw mapBalanceFailure(exception);
+            // 4xx 业务拒绝（余额不足、支付密码错误等）已由 RemoteErrorDecoder 还原成
+            // 携带下游原码与文案的业务异常，会直接冒泡而不进入本分支；
+            // 能走到这里的只剩 5xx 与传输故障，统一按服务不可用提示用户稍后重试。
+            throw new BusinessException(
+                    CommonErrorCode.SERVICE_UNAVAILABLE,
+                    "余额支付暂时不可用，请稍后重试"
+            );
         }
         if (response == null
                 || !SUCCESS_CODE.equals(response.getCode())
@@ -322,55 +324,6 @@ public class PaymentServiceImpl
                     "余额支付暂时不可用，请稍后重试"
             );
         }
-    }
-
-    /**
-     * 把用户服务余额扣款的失败响应映射为本地业务异常。
-     *
-     * @param exception Feign 异常
-     * @return 对应的业务异常
-     */
-    private BusinessException mapBalanceFailure(FeignException exception) {
-        CommonErrorCode errorCode = switch (exception.status()) {
-            case 400 -> CommonErrorCode.BAD_REQUEST;
-            case 404 -> CommonErrorCode.NOT_FOUND;
-            case 409 -> CommonErrorCode.CONFLICT;
-            case 429 -> CommonErrorCode.TOO_MANY_REQUESTS;
-            default -> CommonErrorCode.SERVICE_UNAVAILABLE;
-        };
-        return new BusinessException(
-                errorCode,
-                extractFailureMessage(exception, errorCode)
-        );
-    }
-
-    /**
-     * 从失败响应体中提取业务提示，解析失败时退回错误码默认文案。
-     *
-     * @param exception Feign 异常
-     * @param fallback  兜底错误码
-     * @return 提示文案
-     */
-    private String extractFailureMessage(
-            FeignException exception,
-            CommonErrorCode fallback
-    ) {
-        String body = exception.contentUTF8();
-        if (body != null && !body.isBlank()) {
-            try {
-                ApiResponse<?> response = objectMapper.readValue(
-                        body,
-                        ApiResponse.class
-                );
-                if (response.getMessage() != null
-                        && !response.getMessage().isBlank()) {
-                    return response.getMessage();
-                }
-            } catch (Exception parseException) {
-                log.warn("解析余额扣款失败响应体失败：{}", parseException.getMessage());
-            }
-        }
-        return fallback.message();
     }
 
     /**
@@ -618,6 +571,9 @@ public class PaymentServiceImpl
         try {
             response = orderInternalClient.getOrder(orderId);
         } catch (FeignException exception) {
+            // 订单不存在（404）等 4xx 已由 RemoteErrorDecoder 还原成携带下游原码与文案的
+            // 业务异常，会直接冒泡而不进入本分支；这里只剩 5xx 与传输故障，
+            // 属于真正的依赖不可用。
             throw new BusinessException(
                     CommonErrorCode.SERVICE_UNAVAILABLE,
                     "订单服务暂时不可用"

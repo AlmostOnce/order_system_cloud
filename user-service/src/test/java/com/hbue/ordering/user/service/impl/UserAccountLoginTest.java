@@ -4,6 +4,7 @@ import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.web.audit.ManagementAuditLogger;
 import com.hbue.ordering.user.api.dto.UserPasswordVerifyCommand;
 import com.hbue.ordering.user.api.dto.UserRegisterCommand;
+import com.hbue.ordering.user.api.error.UserErrorCode;
 import com.hbue.ordering.user.mapper.UserMapper;
 import com.hbue.ordering.user.model.UserDO;
 import com.hbue.ordering.user.service.UserDataScopeService;
@@ -86,5 +87,62 @@ class UserAccountLoginTest {
         assertThrows(BusinessException.class, () -> service.register(command));
         verify(mapper, never()).insert(any(UserDO.class));
         verifyNoInteractions(passwords);
+    }
+
+    /**
+     * 昵称冲突与邮箱冲突必须返回不同的码。
+     *
+     * <p>注册页有两个输入框，只有区分命中哪一栏，前端才能把错误定位到具体字段。</p>
+     */
+    @Test
+    void shouldReportUsernameAndEmailConflictSeparately() {
+        UserDO occupied = new UserDO();
+        occupied.setUsername("校园用户");
+        occupied.setEmail("taken@example.com");
+
+        when(mapper.selectByUsername("校园用户")).thenReturn(occupied);
+        BusinessException usernameError = assertThrows(BusinessException.class,
+                () -> service.register(registerCommand("校园用户", "new@example.com")));
+        assertEquals(UserErrorCode.USERNAME_TAKEN, usernameError.getErrorCode());
+
+        reset(mapper);
+        when(mapper.selectByEmail("taken@example.com")).thenReturn(occupied);
+        BusinessException emailError = assertThrows(BusinessException.class,
+                () -> service.register(registerCommand("另一个昵称", "TAKEN@example.com")));
+        assertEquals(UserErrorCode.EMAIL_TAKEN, emailError.getErrorCode());
+        // 邮箱查重必须用小写规范化后的值，否则大小写变体可以注册出重复邮箱。
+        verify(mapper).selectByEmail("taken@example.com");
+    }
+
+    /**
+     * 并发注册时唯一键冲突要还原成具体字段，而不是笼统的「已存在」。
+     */
+    @Test
+    void duplicateKeyOnRegistrationShouldStillNameTheConflictingField() {
+        // Mockito 对 Long 默认返回 0，必须显式模拟「用户号未被占用」才能走到 insert。
+        when(mapper.selectIdByUserNo(anyString())).thenReturn(null);
+        when(mapper.insert(any(UserDO.class))).thenThrow(new org.springframework.dao.DuplicateKeyException(
+                "Duplicate entry 'taken@example.com' for key 'users.email'"));
+        when(mapper.selectByEmail("taken@example.com")).thenReturn(new UserDO());
+        when(passwords.encode(anyString())).thenReturn("hash");
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.register(registerCommand("校园用户", "taken@example.com")));
+        assertEquals(UserErrorCode.EMAIL_TAKEN, error.getErrorCode());
+    }
+
+    /**
+     * 构造注册命令。
+     *
+     * @param username 昵称
+     * @param email    邮箱
+     * @return 注册命令
+     */
+    private UserRegisterCommand registerCommand(String username, String email) {
+        UserRegisterCommand command = new UserRegisterCommand();
+        command.setUsername(username);
+        command.setEmail(email);
+        command.setPassword("password");
+        command.setEmailVerificationToken("a".repeat(64));
+        return command;
     }
 }

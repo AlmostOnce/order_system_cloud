@@ -2,6 +2,7 @@ package com.hbue.ordering.cart.service.impl;
 
 import com.hbue.ordering.cart.config.CartProperties;
 import com.hbue.ordering.cart.dto.request.CartItemAddRequest;
+import com.hbue.ordering.cart.error.CartErrorCode;
 import com.hbue.ordering.cart.model.CartItemDO;
 import com.hbue.ordering.cart.model.CartSelectionKey;
 import com.hbue.ordering.cart.repository.CartRedisRepository;
@@ -133,13 +134,17 @@ public class CartServiceImpl implements CartService {
             response = callQuote(windowId, List.of(quoteLine));
         } catch (QuoteRejectedException exception) {
             // 添加操作不能把无效选择写入购物车；调用方应重新打开商品规格选项。
-            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "所选规格已失效，请重新选择");
+            throw new BusinessException(CartErrorCode.SELECTION_EXPIRED);
         }
         Map<QuoteIdentity, ProductQuoteVO> indexed = indexProducts(response, Set.of(
                 new QuoteIdentity(request.getProductId(), requestedKey(selectedOptionIds))));
         ProductQuoteVO product = indexed.get(new QuoteIdentity(request.getProductId(), requestedKey(selectedOptionIds)));
-        if (!response.isWindowActive() || product == null) {
-            throw new BusinessException(CommonErrorCode.NOT_FOUND, "窗口、菜品或所选规格不存在、已停用或不可售");
+        // 窗口停业与单菜下架要分开：前者整个窗口都不能点单，后者换一道菜还能继续。
+        if (!response.isWindowActive()) {
+            throw new BusinessException(CartErrorCode.WINDOW_CLOSED);
+        }
+        if (product == null) {
+            throw new BusinessException(CartErrorCode.PRODUCT_UNAVAILABLE);
         }
         // Redis 只使用商品服务核验后的键、名称、编码和展示文字；前端不提交金额或规格键。
         repository.add(userId, windowId, request.getProductId(), product.getSelectionKey(), request.getQuantity(),

@@ -5,6 +5,7 @@ import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.coupon.api.dto.CouponLockRequest;
 import com.hbue.ordering.coupon.api.dto.CouponPaidEvent;
+import com.hbue.ordering.coupon.api.error.CouponErrorCode;
 import com.hbue.ordering.coupon.api.vo.CouponLockVO;
 import com.hbue.ordering.coupon.dto.CouponMineRow;
 import com.hbue.ordering.coupon.dto.CouponTemplateCreateRequest;
@@ -96,10 +97,11 @@ public class CouponServiceImpl implements CouponService {
             throw new BusinessException(CommonErrorCode.NOT_FOUND, "优惠券不存在");
         }
         if (!CouponTemplateStatus.PUBLISHED.name().equals(template.getStatus())) {
-            throw conflict("优惠券当前不接受领取");
+            // 学生看得到「不可领取」，也能据此判断要不要换一张券，因此给具体码而非通用冲突码。
+            throw new BusinessException(CouponErrorCode.COUPON_NOT_CLAIMABLE);
         }
         if (templateMapper.reserveClaim(templateId) != 1) {
-            throw conflict("优惠券已停止领取或库存不足");
+            throw new BusinessException(CouponErrorCode.COUPON_SOLD_OUT);
         }
 
         LocalDateTime now = LocalDateTime.now();
@@ -114,7 +116,7 @@ public class CouponServiceImpl implements CouponService {
             // uk_user_coupon_template 是每人限领的最终并发防线；重复请求异常会使库存预占一并回滚。
             userCouponMapper.insert(userCoupon);
         } catch (DuplicateKeyException exception) {
-            throw conflict("你已领取过这张优惠券");
+            throw new BusinessException(CouponErrorCode.COUPON_ALREADY_CLAIMED);
         }
         return toUserCoupon(userCoupon, template, readWindowIds(templateId));
     }
@@ -288,23 +290,32 @@ public class CouponServiceImpl implements CouponService {
             throw conflict("该订单已存在优惠券锁定或释放记录");
         }
         if (!UserCouponStatus.AVAILABLE.name().equals(userCoupon.getStatus())) {
-            throw conflict("该优惠券已使用、锁定、过期或被撤销");
+            // 拆开「过期」与「已用/占用/撤销」：前者学生可去领新券，后者只能换券，
+            // 两者文案不同，前端也能据此给不同引导。
+            String status = userCoupon.getStatus();
+            if (UserCouponStatus.EXPIRED.name().equals(status)) {
+                throw new BusinessException(CouponErrorCode.COUPON_EXPIRED);
+            }
+            if (UserCouponStatus.REVOKED.name().equals(status)) {
+                throw new BusinessException(CouponErrorCode.COUPON_DISABLED);
+            }
+            throw new BusinessException(CouponErrorCode.COUPON_UNAVAILABLE);
         }
         if (!CouponTemplateStatus.PUBLISHED.name().equals(template.getStatus())
                 && !CouponTemplateStatus.CLAIM_STOPPED.name().equals(template.getStatus())) {
-            throw conflict("该优惠券已停止使用");
+            throw new BusinessException(CouponErrorCode.COUPON_DISABLED);
         }
 
         LocalDateTime now = LocalDateTime.now();
         if (userCoupon.getValidFrom().isAfter(now) || !userCoupon.getValidUntil().isAfter(now)) {
-            throw conflict("该优惠券当前不在有效期内");
+            throw new BusinessException(CouponErrorCode.COUPON_EXPIRED);
         }
         if (request.getEligibleAmount().compareTo(template.getMinSpend()) < 0) {
-            throw conflict("订单金额未达到优惠券使用门槛");
+            throw new BusinessException(CouponErrorCode.COUPON_THRESHOLD_NOT_MET);
         }
         if ("WINDOWS".equals(template.getScopeType())
                 && templateWindowMapper.countWindow(template.getCouponTemplateId(), request.getWindowId()) == 0) {
-            throw conflict("该优惠券不适用于当前窗口");
+            throw new BusinessException(CouponErrorCode.COUPON_WINDOW_MISMATCH);
         }
         if (!"CAMPUS".equals(template.getScopeType()) && !"WINDOWS".equals(template.getScopeType())) {
             throw conflict("优惠券适用范围配置无效");

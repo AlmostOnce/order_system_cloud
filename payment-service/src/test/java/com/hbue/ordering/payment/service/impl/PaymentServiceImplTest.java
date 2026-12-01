@@ -4,7 +4,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.response.ApiResponse;
+import com.hbue.ordering.common.web.feign.RemoteErrorDecoder;
 import com.hbue.ordering.order.api.dto.OrderPaidCommand;
+import com.hbue.ordering.order.api.error.OrderErrorCode;
 import com.hbue.ordering.payment.channel.BalancePaymentChannel;
 import com.hbue.ordering.payment.channel.MockChannelNotifier;
 import com.hbue.ordering.payment.channel.PaymentChannel;
@@ -21,6 +23,7 @@ import com.hbue.ordering.payment.vo.PaymentCreateVO;
 import com.hbue.ordering.payment.vo.PaymentStatusVO;
 import com.hbue.ordering.user.api.client.UserBalanceInternalClient;
 import com.hbue.ordering.user.api.dto.UserBalanceDeductCommand;
+import com.hbue.ordering.user.api.error.UserErrorCode;
 import com.hbue.ordering.user.api.vo.UserBalanceDeductResultVO;
 import feign.FeignException;
 import feign.Request;
@@ -90,7 +93,6 @@ class PaymentServiceImplTest {
                 channelRegistry,
                 mockChannelNotifier,
                 userBalanceInternalClient,
-                objectMapper,
                 INTERNAL_SCOPE_TOKEN
         );
         ReflectionTestUtils.setField(paymentService, "paymentGate", paymentGate);
@@ -208,7 +210,7 @@ class PaymentServiceImplTest {
                 ));
 
         assertEquals(
-                CommonErrorCode.CONFLICT.code(),
+                OrderErrorCode.ORDER_STATUS_CHANGED.code(),
                 exception.getErrorCode().code()
         );
         verify(paymentMapper, never()).insert(any(PaymentDO.class));
@@ -295,15 +297,17 @@ class PaymentServiceImplTest {
         when(userBalanceInternalClient.deduct(
                 eq(USER_ID), eq(INTERNAL_SCOPE_TOKEN),
                 any(UserBalanceDeductCommand.class)
-        )).thenThrow(feignFailure(409, "余额不足，请先充值"));
+        )).thenThrow(remoteBusinessFailure(
+                UserErrorCode.BALANCE_NOT_ENOUGH.code(), 409, "余额不足，请先充值"));
 
         BusinessException exception = assertThrows(BusinessException.class,
                 () -> paymentService.createPayment(
                         USER_ID, balanceRequest("pay-pass-123456")
                 ));
 
+        // 余额不足必须把 user 域的码原样带到学生端：这是充值入口能否自动弹出的唯一判据。
         assertEquals(
-                CommonErrorCode.CONFLICT.code(),
+                UserErrorCode.BALANCE_NOT_ENOUGH.code(),
                 exception.getErrorCode().code()
         );
         assertEquals("余额不足，请先充值", exception.getMessage());
@@ -322,7 +326,8 @@ class PaymentServiceImplTest {
         when(userBalanceInternalClient.deduct(
                 eq(USER_ID), eq(INTERNAL_SCOPE_TOKEN),
                 any(UserBalanceDeductCommand.class)
-        )).thenThrow(feignFailure(429, "支付密码已锁定，请稍后再试"));
+        )).thenThrow(remoteBusinessFailure(
+                UserErrorCode.PAY_PASSWORD_LOCKED.code(), 429, "支付密码已锁定，请稍后再试"));
 
         BusinessException exception = assertThrows(BusinessException.class,
                 () -> paymentService.createPayment(
@@ -330,7 +335,7 @@ class PaymentServiceImplTest {
                 ));
 
         assertEquals(
-                CommonErrorCode.TOO_MANY_REQUESTS.code(),
+                UserErrorCode.PAY_PASSWORD_LOCKED.code(),
                 exception.getErrorCode().code()
         );
         verify(paymentMapper, never()).markSuccessIfCreated(
@@ -638,12 +643,31 @@ class PaymentServiceImplTest {
     }
 
     /**
-     * 构建下游业务失败异常（带统一响应体，供解析提示文案）。
+     * 构建下游业务失败响应，并交给真实的全局解码器还原成业务异常。
+     *
+     * <p>这一步不能省：真实链路里下游 4xx 早已被 {@code RemoteErrorDecoder} 转成携带原码的
+     * {@link com.hbue.ordering.common.core.exception.BusinessException}，只有 5xx 与传输故障
+     * 才会以 FeignException 冒泡到服务的 catch 分支。用假 FeignException 直接代替 4xx，
+     * 会让「余额不足」被断言成 503，与线上行为正好相反。</p>
+     *
+     * @param code    下游返回的业务错误码
+     * @param status  下游返回的 HTTP 状态码
+     * @param message 下游返回的提示文案
+     * @return 解码后的业务异常
      */
-    private FeignException feignFailure(int status, String message) {
-        String body = "{\"code\":\"COMMON_" + status + "\",\"message\":\""
+    private BusinessException remoteBusinessFailure(String code, int status, String message) {
+        Exception decoded = new RemoteErrorDecoder(new ObjectMapper())
+                .decode("UserBalanceInternalClient#deduct", failureResponse(code, status, message));
+        return (BusinessException) decoded;
+    }
+
+    /**
+     * 构建下游失败响应（带统一响应体，供解码器读取码值与文案）。
+     */
+    private Response failureResponse(String code, int status, String message) {
+        String body = "{\"code\":\"" + code + "\",\"message\":\""
                 + message + "\",\"data\":null}";
-        Response response = Response.builder()
+        return Response.builder()
                 .status(status)
                 .reason("Business Failure")
                 .request(Request.create(
@@ -656,7 +680,6 @@ class PaymentServiceImplTest {
                 ))
                 .body(body, StandardCharsets.UTF_8)
                 .build();
-        return FeignException.errorStatus("user-service", response);
     }
 
     /**

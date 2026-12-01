@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.user.api.dto.UserBalanceDeductCommand;
+import com.hbue.ordering.user.api.error.UserErrorCode;
 import com.hbue.ordering.user.api.vo.UserBalanceDeductResultVO;
 import com.hbue.ordering.user.mapper.BalanceRecordMapper;
 import com.hbue.ordering.user.mapper.UserMapper;
@@ -162,7 +163,7 @@ class UserBalanceServiceImplTest {
                 () -> userBalanceService.deduct(USER_ID, command(AMOUNT)));
 
         assertEquals(
-                CommonErrorCode.CONFLICT.code(),
+                UserErrorCode.BALANCE_NOT_ENOUGH.code(),
                 exception.getErrorCode().code()
         );
         // 回滚测试由事务承担，此处确认不再回填余额。

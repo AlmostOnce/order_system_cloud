@@ -17,6 +17,7 @@ import com.hbue.ordering.comment.service.ReviewDiscussionService;
 import com.hbue.ordering.comment.model.ReviewType;
 import com.hbue.ordering.comment.vo.CommentPageVO;
 import com.hbue.ordering.comment.vo.CommentVO;
+import com.hbue.ordering.comment.api.error.CommentErrorCode;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.web.media.FileReferences;
@@ -147,7 +148,7 @@ public class CommentServiceImpl implements CommentService {
         if (existing != null) return replay(existing, hash);
         Long window = purchases.requireCompletedPurchase(body.orderId(), body.productId(), bearer);
         if (rows.byPurchase(body.orderId(), body.productId()) != null)
-            throw new BusinessException(CommonErrorCode.CONFLICT, "该订单的这道菜已经评价");
+            throw new BusinessException(CommentErrorCode.ALREADY_REVIEWED, "该订单的这道菜已经评价");
         List<String> fileKeys = body.imageFileKeys().stream()
                 .map(file -> images.requireImageKey(file, userId, "COMMENT_IMAGE", null)).toList();
         String id = UUID.randomUUID().toString();
@@ -160,7 +161,7 @@ public class CommentServiceImpl implements CommentService {
             // 不删除Mongo：提交结果不确定时由延迟对账核实，避免误删已经提交的正文。
             existing = rows.byRequest(userId, key);
             if (existing != null) return replay(existing, hash);
-            throw new BusinessException(CommonErrorCode.CONFLICT, "该订单的这道菜已经评价");
+            throw new BusinessException(CommentErrorCode.ALREADY_REVIEWED, "该订单的这道菜已经评价");
         }
         try {
             contents.markCommitted(id);
@@ -357,7 +358,7 @@ public class CommentServiceImpl implements CommentService {
 
     private CommentRowDO requireRow(String id) {
         CommentRowDO row = rows.byId(id);
-        if (row == null) throw new BusinessException(CommonErrorCode.NOT_FOUND, "评价不存在");
+        if (row == null) throw new BusinessException(CommentErrorCode.REVIEW_NOT_FOUND);
         return row;
     }
 

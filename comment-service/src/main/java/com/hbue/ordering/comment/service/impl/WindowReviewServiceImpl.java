@@ -14,6 +14,7 @@ import com.hbue.ordering.comment.service.ReviewDiscussionService;
 import com.hbue.ordering.comment.service.WindowReviewService;
 import com.hbue.ordering.comment.vo.WindowReviewPageVO;
 import com.hbue.ordering.comment.vo.WindowReviewVO;
+import com.hbue.ordering.comment.api.error.CommentErrorCode;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.web.media.FileReferences;
@@ -156,7 +157,7 @@ public class WindowReviewServiceImpl implements WindowReviewService {
             } catch (DuplicateKeyException e) {
                 existing = reviews.byRequest(userId, key);
                 if (existing != null) return replay(existing, hash);
-                throw new BusinessException(CommonErrorCode.CONFLICT, "该订单已经评价过店铺");
+                throw new BusinessException(CommentErrorCode.ALREADY_REVIEWED, "该订单已经评价过店铺");
             }
             return view(row);
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
@@ -209,7 +210,7 @@ public class WindowReviewServiceImpl implements WindowReviewService {
         String imagesJson = writeList(keys);
         String tagsJson = writeList(tags);
         if (reviews.update(reviewId, input.score(), body, imagesJson, tagsJson) != 1) {
-            throw new BusinessException(CommonErrorCode.CONFLICT, "评价已被删除或状态已变化，请刷新后重试");
+            throw new BusinessException(CommentErrorCode.CONTENT_CHANGED, "评价已被删除或状态已变化，请刷新后重试");
         }
         Row revised = new Row(row.id(), row.userId(), row.author(), row.orderId(), row.windowId(), input.score(),
                 body, imagesJson, tagsJson, row.requestKey(), row.requestHash(), row.createdAt(), row.anonymous());
@@ -231,10 +232,10 @@ public class WindowReviewServiceImpl implements WindowReviewService {
     public void remove(Long operatorId, List<String> roles, String reviewId) {
         CommentServiceImpl.requireUuid(reviewId);
         Row row = reviews.byId(reviewId);
-        if (row == null) throw new BusinessException(CommonErrorCode.NOT_FOUND, "评价不存在");
+        if (row == null) throw new BusinessException(CommentErrorCode.REVIEW_NOT_FOUND);
         authority.requireManageable(operatorId, roles, row.userId(), row.windowId());
         if (reviews.softDelete(reviewId) != 1) {
-            throw new BusinessException(CommonErrorCode.NOT_FOUND, "评价不存在或已删除");
+            throw new BusinessException(CommentErrorCode.REVIEW_NOT_FOUND, "评价已被删除");
         }
     }
 
@@ -254,7 +255,7 @@ public class WindowReviewServiceImpl implements WindowReviewService {
             if (!id.equals(order.orderId()) || order.windowId() == null || order.windowId() <= 0)
                 throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "订单信息不完整");
             if (!"已完成".equals(order.status()))
-                throw new BusinessException(CommonErrorCode.CONFLICT, "订单完成后才能评价");
+                throw new BusinessException(CommentErrorCode.ORDER_NOT_COMPLETED);
             return order;
         } catch (FeignException e) {
             var code = e.status() == 401 ? CommonErrorCode.UNAUTHORIZED : (e.status() == 403 || e.status() == 404 ? CommonErrorCode.NOT_FOUND : CommonErrorCode.SERVICE_UNAVAILABLE);

@@ -3,6 +3,7 @@ package com.hbue.ordering.user.service.impl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.redis.RedisOperationsService;
+import com.hbue.ordering.user.api.error.UserErrorCode;
 import com.hbue.ordering.user.dto.request.PayPasswordSetRequest;
 import com.hbue.ordering.user.mapper.UserMapper;
 import com.hbue.ordering.user.model.UserDO;
@@ -170,7 +171,7 @@ class PayPasswordServiceImplTest {
                 () -> payPasswordService.verifyPayPassword(USER_ID, PAY_PASSWORD));
 
         assertEquals(
-                CommonErrorCode.CONFLICT.code(),
+                UserErrorCode.PAY_PASSWORD_NOT_SET.code(),
                 exception.getErrorCode().code()
         );
     }
@@ -188,7 +189,7 @@ class PayPasswordServiceImplTest {
                 () -> payPasswordService.verifyPayPassword(USER_ID, PAY_PASSWORD));
 
         assertEquals(
-                CommonErrorCode.BAD_REQUEST.code(),
+                UserErrorCode.PAY_PASSWORD_WRONG.code(),
                 exception.getErrorCode().code()
         );
         assertEquals("支付密码错误，还可尝试 3 次", exception.getMessage());
@@ -249,7 +250,7 @@ class PayPasswordServiceImplTest {
                 () -> payPasswordService.verifyPayPassword(USER_ID, PAY_PASSWORD));
 
         assertEquals(
-                CommonErrorCode.TOO_MANY_REQUESTS.code(),
+                UserErrorCode.PAY_PASSWORD_LOCKED.code(),
                 exception.getErrorCode().code()
         );
         verify(redisOperationsService).setValue(
@@ -265,7 +266,7 @@ class PayPasswordServiceImplTest {
                 () -> payPasswordService.verifyPayPassword(USER_ID, PAY_PASSWORD));
 
         assertEquals(
-                CommonErrorCode.TOO_MANY_REQUESTS.code(),
+                UserErrorCode.PAY_PASSWORD_LOCKED.code(),
                 exception.getErrorCode().code()
         );
         verify(userMapper, never()).selectBalanceById(any());

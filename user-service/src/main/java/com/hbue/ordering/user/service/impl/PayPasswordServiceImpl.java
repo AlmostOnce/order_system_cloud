@@ -3,6 +3,7 @@ package com.hbue.ordering.user.service.impl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.redis.RedisOperationsService;
+import com.hbue.ordering.user.api.error.UserErrorCode;
 import com.hbue.ordering.user.dto.request.PayPasswordSetRequest;
 import com.hbue.ordering.user.mapper.UserMapper;
 import com.hbue.ordering.user.model.UserDO;
@@ -215,19 +216,13 @@ public class PayPasswordServiceImpl implements PayPasswordService {
 
         // 锁定优先于密码比对，锁定期内不再消耗比对次数。
         if (isLocked(userId)) {
-            throw new BusinessException(
-                    CommonErrorCode.TOO_MANY_REQUESTS,
-                    "支付密码错误次数过多，请稍后再试"
-            );
+            throw new BusinessException(UserErrorCode.PAY_PASSWORD_LOCKED);
         }
 
         UserDO user = requireEnabledUser(userId);
         String payPasswordHash = user.getPayPasswordHash();
         if (payPasswordHash == null || payPasswordHash.isBlank()) {
-            throw new BusinessException(
-                    CommonErrorCode.CONFLICT,
-                    "尚未设置支付密码，请先设置后再使用余额"
-            );
+            throw new BusinessException(UserErrorCode.PAY_PASSWORD_NOT_SET);
         }
 
         if (passwordEncoder.matches(payPassword, payPasswordHash)) {
@@ -239,14 +234,15 @@ public class PayPasswordServiceImpl implements PayPasswordService {
         if (failures >= maxFailures) {
             lock(userId);
             throw new BusinessException(
-                    CommonErrorCode.TOO_MANY_REQUESTS,
+                    UserErrorCode.PAY_PASSWORD_LOCKED,
                     "支付密码错误次数过多，账号已锁定，请稍后再试"
             );
         }
 
         long remaining = maxFailures - failures;
+        // 用 409 而非 400：密码输错是「凭据不匹配」，不是请求格式有误。
         throw new BusinessException(
-                CommonErrorCode.BAD_REQUEST,
+                UserErrorCode.PAY_PASSWORD_WRONG,
                 "支付密码错误，还可尝试 " + remaining + " 次"
         );
     }

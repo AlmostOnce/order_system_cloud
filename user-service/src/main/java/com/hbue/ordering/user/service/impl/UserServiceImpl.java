@@ -10,6 +10,7 @@ import com.hbue.ordering.common.web.audit.ManagementAuditLogger;
 import com.hbue.ordering.common.web.media.FileReferences;
 import com.hbue.ordering.user.api.dto.UserPasswordVerifyCommand;
 import com.hbue.ordering.user.api.dto.UserRegisterCommand;
+import com.hbue.ordering.user.api.error.UserErrorCode;
 import com.hbue.ordering.user.api.vo.UserBasicVO;
 import com.hbue.ordering.user.dto.request.ChangeOwnEmailRequest;
 import com.hbue.ordering.user.dto.request.UpdateProfileRequest;
@@ -265,18 +266,13 @@ public class UserServiceImpl
         if (command.getEmail() == null || command.getEmail().isBlank() || command.getEmail().length() > 254) {
             throw new BusinessException(CommonErrorCode.BAD_REQUEST, "邮箱不能为空或超出长度限制");
         }
-        // 校验昵称或邮箱是否已经注册。
-        UserDO existingUser = baseMapper.selectByUsernameOrEmail(
-                command.getUsername(),
-                command.getEmail().trim().toLowerCase(java.util.Locale.ROOT)
-        );
-
-        // 昵称或邮箱重复时拒绝注册。
-        if (existingUser != null) {
-            throw new BusinessException(
-                    CommonErrorCode.BAD_REQUEST,
-                    "昵称或邮箱已存在"
-            );
+        // 分别查重：注册页有「昵称」「邮箱」两个输入框，只有区分是哪一栏命中，
+        // 前端才能把错误定位到具体字段，学生才知道该改哪里。
+        if (baseMapper.selectByUsername(command.getUsername()) != null) {
+            throw new BusinessException(UserErrorCode.USERNAME_TAKEN);
+        }
+        if (baseMapper.selectByEmail(command.getEmail().trim().toLowerCase(java.util.Locale.ROOT)) != null) {
+            throw new BusinessException(UserErrorCode.EMAIL_TAKEN);
         }
 
         emailOwnership.consumeRegistration(command.getEmail(), command.getEmailVerificationToken());
@@ -308,15 +304,38 @@ public class UserServiceImpl
             // 保存用户数据。
             saveWithUserNo(userDO);
         } catch (DuplicateKeyException exception) {
-            // 防止并发注册绕过前置重复校验。
-            throw new BusinessException(
-                    CommonErrorCode.BAD_REQUEST,
-                    "昵称或邮箱已存在"
-            );
+            // 并发注册绕过前置查重时，唯一键是唯一可靠的判据；重查一次把冲突字段定位到具体输入框，
+            // 查不到（记录已被并发删除）才退回通用冲突，不让学生看到「系统内部异常」。
+            throw registrationConflict(userDO.getUsername(), userDO.getEmail());
         }
 
         // 返回注册成功后的用户基础信息。
         return buildUserBasicVO(userDO);
+    }
+
+    /**
+     * 把唯一键冲突还原成「昵称被占用」或「邮箱被占用」。
+     *
+     * <p>并发注册时前置查重会同时通过，只有数据库唯一键能阻止重复写入；
+     * 但 {@link DuplicateKeyException} 只说是某个唯一键冲突，不说是哪一个。
+     * 这里重查一次两个字段，把冲突定位到具体输入框——注册页据此高亮昵称或邮箱，
+     * 而不是笼统提示「已存在」让学生两个都改。</p>
+     *
+     * <p>重查不到说明冲突记录已被并发删除，此时退回通用冲突码：
+     * 学生重试即可成功，不需要更细的原因。</p>
+     *
+     * @param username 本次注册使用的昵称
+     * @param email    本次注册使用的小写邮箱
+     * @return 与冲突字段对应的业务异常
+     */
+    private BusinessException registrationConflict(String username, String email) {
+        if (baseMapper.selectByUsername(username) != null) {
+            return new BusinessException(UserErrorCode.USERNAME_TAKEN);
+        }
+        if (baseMapper.selectByEmail(email) != null) {
+            return new BusinessException(UserErrorCode.EMAIL_TAKEN);
+        }
+        return new BusinessException(CommonErrorCode.CONFLICT, "昵称或邮箱已被占用，请更换后重试");
     }
 
 

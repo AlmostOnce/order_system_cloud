@@ -2,6 +2,7 @@ package com.hbue.ordering.order.service.impl;
 
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
+import com.hbue.ordering.common.core.error.RemoteErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.core.scope.DataScopeService;
 import com.hbue.ordering.common.response.ApiResponse;
@@ -10,6 +11,7 @@ import com.hbue.ordering.coupon.api.client.CouponServiceClient;
 import com.hbue.ordering.coupon.api.dto.CouponLockRequest;
 import com.hbue.ordering.coupon.api.dto.CouponReleaseRequest;
 import com.hbue.ordering.coupon.api.vo.CouponLockVO;
+import com.hbue.ordering.order.api.error.OrderErrorCode;
 import com.hbue.ordering.order.api.vo.OrderPaidSalesSnapshotVO;
 import com.hbue.ordering.order.dto.request.OrderCreateRequest;
 import com.hbue.ordering.order.dto.request.OrderItemCreateRequest;
@@ -225,10 +227,9 @@ public class OrderServiceImpl
         // 将订单不存在和不属于当前用户统一按 404 返回，避免泄露订单是否存在。
         OrderDO orderDO = getById(orderId);
         if (orderDO == null || !userId.equals(orderDO.getUserId())) {
-            throw new BusinessException(
-                    CommonErrorCode.NOT_FOUND,
-                    "订单不存在"
-            );
+            // 越权访问同样按不存在处理，避免泄露他人订单是否存在；
+            // 用专用码而非通用 NOT_FOUND，前端才能确定「该退回列表」而不是留在空白详情页。
+            throw new BusinessException(OrderErrorCode.ORDER_NOT_FOUND);
         }
 
         // 用户展示信息通过用户服务查询；菜品名称和价格来自下单时保存的明细快照。
@@ -362,16 +363,20 @@ public class OrderServiceImpl
                 || response.getData() == null) {
             String code = response == null ? null : response.getCode();
             String message = response == null ? null : response.getMessage();
-            if (CommonErrorCode.SERVICE_UNAVAILABLE.code().equals(code)) {
-                throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE,
-                        message == null || message.isBlank() ? "优惠券服务暂时不可用" : message);
+            if (code == null || code.isBlank()) {
+                // 既没有数据也没有码，说明返回体本身不成立，属于依赖故障而非业务拒绝。
+                throw new BusinessException(
+                        CommonErrorCode.SERVICE_UNAVAILABLE,
+                        "优惠券服务返回了无效的锁券结果"
+                );
             }
-            if (CommonErrorCode.BAD_REQUEST.code().equals(code)) {
-                throw new BusinessException(CommonErrorCode.BAD_REQUEST,
-                        message == null || message.isBlank() ? "所选优惠券不适用于当前订单" : message);
-            }
-            throw new BusinessException(CommonErrorCode.CONFLICT,
-                    message == null || message.isBlank() ? "所选优惠券已不可用，请刷新后重试" : message);
+            // 内接口把业务失败编进 200 响应的 code 里，这里原样保留下游的码、文案与状态。
+            // 早期版本按三类通用码压平，导致「未达门槛」和「已过期」到学生端都只是
+            // COMMON_409，前端无法给出「加购」还是「换券」的不同引导。
+            throw new BusinessException(
+                    RemoteErrorCode.of(code, message, resolveRemoteStatus(code)),
+                    message == null || message.isBlank() ? "所选优惠券已不可用，请刷新后重试" : message
+            );
         }
 
         CouponLockVO coupon = response.getData();
@@ -395,6 +400,55 @@ public class OrderServiceImpl
         // 分摊快照先在内存中完整校验，再一次性写入订单头和全部明细；任何失败触发 Seata 回滚。
         allocateCouponDiscount(order, items, userCouponId, coupon.getTitle(), discount);
         orderPersistenceService.applyCouponSnapshot(order, items);
+    }
+
+    /**
+     * 构造一个原样透传下游业务码的业务异常。
+     *
+     * <p>下游内接口在 200 响应体里回传自己的码（如 {@code STOCK_409_01}）。上游必须原样保留，
+     * 否则学生端只能读文案猜原因，「库存不足可以改数量」和「菜品已下架」会挤在同一个通用码里。</p>
+     *
+     * <p>但下游也可能返回空响应体或没有码的失败。那种情况不是业务拒绝而是依赖故障，
+     * 必须退回服务不可用：用空码构造 {@link RemoteErrorCode} 会直接抛
+     * {@link IllegalArgumentException}，把一次可解释的下游故障变成 500 内部错误。</p>
+     *
+     * @param code            下游错误码，可为 null
+     * @param message         下游提示，可为 null
+     * @param fallbackMessage 下游未给码或文案时使用的中文提示
+     * @return 可直接抛出的业务异常
+     */
+    private BusinessException remoteFailure(String code, String message, String fallbackMessage) {
+        if (code == null || code.isBlank()) {
+            return new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, fallbackMessage);
+        }
+        return new BusinessException(
+                RemoteErrorCode.of(code, message, resolveRemoteStatus(code)),
+                message == null || message.isBlank() ? fallbackMessage : message);
+    }
+
+    /**
+     * 从「域_状态_序号」格式的码值中取出 HTTP 状态。
+     *
+     * <p>内接口返回 200 时，真实状态只存在于码值里（如 {@code COUPON_409_05}），
+     * 不解析就只能在本地猜一个。猜错的代价很实际：把 409 猜成 400 会让前端
+     * 提示「请求参数有误」，把 503 猜成 409 则会让学生反复重试一个服务故障。</p>
+     *
+     * @param code 下游错误码
+     * @return 码值中的状态段；不符合约定或超出 4xx/5xx 时返回 409（券失败的默认语义）
+     */
+    private int resolveRemoteStatus(String code) {
+        String[] segments = code.split("_");
+        if (segments.length >= 2) {
+            try {
+                int status = Integer.parseInt(segments[1]);
+                if (status >= 400 && status <= 599) {
+                    return status;
+                }
+            } catch (NumberFormatException ignored) {
+                // 码值不遵循约定时退回冲突语义，不因解析失败丢掉业务失败本身。
+            }
+        }
+        return 409;
     }
 
     /**
@@ -503,22 +557,11 @@ public class OrderServiceImpl
             return;
         }
 
-        // 区分两类失败：服务不可用可稍后重试；业务拒绝（如库存不足）需要用户调整订单。
-        String message = response.getMessage();
-        if (CommonErrorCode.SERVICE_UNAVAILABLE.code().equals(response.getCode())) {
-            throw new BusinessException(
-                    CommonErrorCode.SERVICE_UNAVAILABLE,
-                    message == null || message.isBlank()
-                            ? "库存服务暂时不可用"
-                            : message
-            );
-        }
-        throw new BusinessException(
-                CommonErrorCode.CONFLICT,
-                message == null || message.isBlank()
-                        ? "库存扣减失败，请调整后重试"
-                        : message
-        );
+        // 库存内接口用 200 + 业务码回传失败原因（如 STOCK_409_01 库存不足、STOCK_404_01 无库存记录）。
+        // 必须原样透传而不是压成通用 CONFLICT：这是下单主链路上学生遇到最多的失败，
+        // 「库存不足，请调整购买数量」和「部分菜品已下架」需要的处置完全不同，
+        // 只给一个 COMMON_409 会让前端只能读文案猜，无法稳定地引导用户改数量或删菜品。
+        throw remoteFailure(response.getCode(), response.getMessage(), "库存扣减失败，请调整后重试");
     }
 
     /**
@@ -569,10 +612,9 @@ public class OrderServiceImpl
         OrderDO orderDO = getOrderForStatusChange(orderId);
         if (userId == null || !userId.equals(orderDO.getUserId())) {
             // 对其他用户的订单按不存在处理，避免泄露订单信息。
-            throw new BusinessException(
-                    CommonErrorCode.NOT_FOUND,
-                    "订单不存在"
-            );
+            // 越权访问同样按不存在处理，避免泄露他人订单是否存在；
+            // 用专用码而非通用 NOT_FOUND，前端才能确定「该退回列表」而不是留在空白详情页。
+            throw new BusinessException(OrderErrorCode.ORDER_NOT_FOUND);
         }
 
         // 仅允许待支付订单取消，实际更新仍由状态与版本号条件保护并发写入。
@@ -583,7 +625,10 @@ public class OrderServiceImpl
         }
         if (currentStatus != OrderStatus.PENDING_PAYMENT
                 || !currentStatus.canTransitionTo(OrderStatus.CANCELLED)) {
-            throw invalidStatusTransition();
+            // 带上真实状态名：只说「不能取消」学生猜不到是自己已经付过款，
+            // 还是会反复点取消；明确告诉他当前状态才能引导他去申请售后。
+            throw new BusinessException(OrderErrorCode.ORDER_NOT_CANCELLABLE,
+                    "订单当前为「" + currentStatus.getLabel() + "」，无法取消");
         }
 
         // 关单请求本身可能超时或返回失败；支付库可能已经置位关闭，而订单取消并未成立，因此同样要补偿。
@@ -645,13 +690,13 @@ public class OrderServiceImpl
                 log.warn("取消订单时调用库存回补失败：订单 {}", orderId, exception);
                 throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "库存服务暂时不可用，请稍后重试取消");
             }
-            if (response == null || CommonErrorCode.SERVICE_UNAVAILABLE.code().equals(response.getCode())) {
+            if (response == null) {
                 throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "库存服务暂时不可用，请稍后重试取消");
             }
             if (!CommonErrorCode.SUCCESS.code().equals(response.getCode())) {
-                throw new BusinessException(CommonErrorCode.CONFLICT,
-                        response.getMessage() == null || response.getMessage().isBlank()
-                                ? "库存回补失败，请稍后重试取消" : response.getMessage());
+                // 与扣减一致：保留库存服务的业务码，避免把「库存记录不存在」这类可解释的拒绝
+                // 变成一句笼统的「库存回补失败」。
+                throw remoteFailure(response.getCode(), response.getMessage(), "库存回补失败，请稍后重试取消");
             }
             if (cancellationNotificationEnabled) {
                 CancellationNotificationTcc participant = cancellationNotification.getIfAvailable();
@@ -702,14 +747,12 @@ public class OrderServiceImpl
             throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "优惠券服务暂时不可用，请稍后重试取消");
         }
         if (response != null && CommonErrorCode.SUCCESS.code().equals(response.getCode())) return;
-        String code = response == null ? null : response.getCode();
-        String message = response == null ? null : response.getMessage();
-        if (CommonErrorCode.SERVICE_UNAVAILABLE.code().equals(code)) {
-            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE,
-                    message == null || message.isBlank() ? "优惠券服务暂时不可用，请稍后重试取消" : message);
-        }
-        throw new BusinessException(CommonErrorCode.CONFLICT,
-                message == null || message.isBlank() ? "优惠券释放失败，请稍后重试取消" : message);
+        // 券服务在这里返回的是「券已被核销」「订单与券不匹配」等可解释的业务拒绝，
+        // 透传原码让取消失败的原因可被前端区分，而不是统一成 CONFLICT。
+        throw remoteFailure(
+                response == null ? null : response.getCode(),
+                response == null ? null : response.getMessage(),
+                "优惠券释放失败，请稍后重试取消");
     }
 
     /**
@@ -743,10 +786,9 @@ public class OrderServiceImpl
                 operatorId,
                 orderDO.getWindowId()
         )) {
-            throw new BusinessException(
-                    CommonErrorCode.NOT_FOUND,
-                    "订单不存在"
-            );
+            // 越权访问同样按不存在处理，避免泄露他人订单是否存在；
+            // 用专用码而非通用 NOT_FOUND，前端才能确定「该退回列表」而不是留在空白详情页。
+            throw new BusinessException(OrderErrorCode.ORDER_NOT_FOUND);
         }
 
         OrderStatus currentStatus = getCurrentStatus(orderDO);
@@ -865,10 +907,9 @@ public class OrderServiceImpl
         // 各状态变更入口复用此查询，统一处理订单缺失和对应 404 错误码。
         OrderDO orderDO = getById(orderId);
         if (orderDO == null) {
-            throw new BusinessException(
-                    CommonErrorCode.NOT_FOUND,
-                    "订单不存在"
-            );
+            // 越权访问同样按不存在处理，避免泄露他人订单是否存在；
+            // 用专用码而非通用 NOT_FOUND，前端才能确定「该退回列表」而不是留在空白详情页。
+            throw new BusinessException(OrderErrorCode.ORDER_NOT_FOUND);
         }
         return orderDO;
     }
@@ -939,9 +980,11 @@ public class OrderServiceImpl
      * @return 状态不合法或并发更新冲突异常
      */
     private BusinessException invalidStatusTransition() {
+        // 原提示「订单当前状态不允许执行该操作」既没说清是什么状态，也没告诉用户能做什么。
+        // 这类冲突的绝大多数成因是页面数据已过期（另一处操作先推进了状态），
+        // 因此给一个可操作的码，前端据此刷新而不是原地重试。
         return new BusinessException(
-                CommonErrorCode.CONFLICT,
-                "订单当前状态不允许执行该操作"
+                OrderErrorCode.ORDER_STATUS_CHANGED
         );
     }
 

@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.user.api.dto.UserBalanceDeductCommand;
+import com.hbue.ordering.user.api.error.UserErrorCode;
 import com.hbue.ordering.user.api.vo.UserBalanceDeductResultVO;
 import com.hbue.ordering.user.mapper.BalanceRecordMapper;
 import com.hbue.ordering.user.mapper.UserMapper;
@@ -306,10 +307,7 @@ public class UserBalanceServiceImpl implements UserBalanceService {
                     "用户不存在"
             );
         }
-        return new BusinessException(
-                CommonErrorCode.CONFLICT,
-                "账户余额不足"
-        );
+        return new BusinessException(UserErrorCode.BALANCE_NOT_ENOUGH);
     }
 
     /**

@@ -3,6 +3,7 @@ package com.hbue.ordering.comment.service.impl;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hbue.ordering.comment.api.ProductRatingChangedEvent;
+import com.hbue.ordering.comment.api.error.CommentErrorCode;
 import com.hbue.ordering.comment.mapper.CommentWriteMapper;
 import com.hbue.ordering.comment.model.CommentRowDO;
 import com.hbue.ordering.comment.service.CommentMetadataWriter;
@@ -89,7 +90,7 @@ public class CommentMetadataWriterImpl implements CommentMetadataWriter {
     @Transactional(timeout = 15)
     public void revise(String commentId, Long productId, int previousScore, int score, boolean hasImages) {
         if (mapper.updateComment(commentId, score, hasImages) != 1) {
-            throw new BusinessException(CommonErrorCode.CONFLICT, "评价已被删除或状态已变化，请刷新后重试");
+            throw new BusinessException(CommentErrorCode.CONTENT_CHANGED, "评价已被删除或状态已变化，请刷新后重试");
         }
         // 评分未变化时只改了正文，汇总与版本都不需要动，也就没有下游事件。
         if (previousScore == score) {
@@ -112,7 +113,7 @@ public class CommentMetadataWriterImpl implements CommentMetadataWriter {
     @Transactional(timeout = 15)
     public void remove(CommentRowDO row) {
         if (mapper.deleteComment(row.commentId()) != 1) {
-            throw new BusinessException(CommonErrorCode.NOT_FOUND, "评价不存在或已删除");
+            throw new BusinessException(CommentErrorCode.REVIEW_NOT_FOUND);
         }
         if (mapper.adjustRating(row.productId(), -1, -row.score()) != 1) {
             throw new IllegalStateException("评分统计调整失败，事务必须回滚");

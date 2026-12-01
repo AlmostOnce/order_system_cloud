@@ -2,6 +2,7 @@ package com.hbue.ordering.order.util;
 
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
+import com.hbue.ordering.order.api.error.OrderErrorCode;
 import com.hbue.ordering.order.enums.OrderStatus;
 
 import java.math.BigDecimal;
@@ -57,10 +58,13 @@ public final class RefundRules {
      * @throws BusinessException 状态不允许或已超过售后时限
      */
     public static void requireApplicable(String status, LocalDateTime completedAt, LocalDateTime now) {
-        if (!APPLICABLE_STATUSES.contains(status)) throw bad("当前订单不能申请退款");
+        if (!APPLICABLE_STATUSES.contains(status))
+            throw new BusinessException(OrderErrorCode.ORDER_NOT_REFUNDABLE);
         if (OrderStatus.COMPLETED.getLabel().equals(status)
                 && (completedAt == null || !now.isBefore(completedAt.plusHours(REFUND_WINDOW_HOURS))))
-            throw bad("已超过完成后72小时申请期限");
+            // 超期是确定性拒绝，重试永远不会成功；用独立码让前端收起售后入口，
+            // 而不是让学生反复提交申请再收到同一句提示。
+            throw new BusinessException(OrderErrorCode.REFUND_WINDOW_EXPIRED);
     }
 
     /**
@@ -78,8 +82,12 @@ public final class RefundRules {
      * @throws BusinessException 份数越界或金额不足
      */
     public static BigDecimal amount(BigDecimal lineAmount, int total, int reserved, BigDecimal committed, int requested) {
-        if (total <= 0 || requested <= 0 || reserved < 0 || requested > total - reserved || lineAmount == null || lineAmount.signum() <= 0)
-            throw bad("可退款数量不足");
+        // 金额或总份数非正是在描述数据本身有问题，用户无从处置，继续走通用冲突码。
+        if (total <= 0 || lineAmount == null || lineAmount.signum() <= 0)
+            throw bad("可退款金额数据异常");
+        // 份数越界才是用户能修正的：通常是可退份数已被另一笔申请占用，刷新即可看到真实数量。
+        if (requested <= 0 || reserved < 0 || requested > total - reserved)
+            throw new BusinessException(OrderErrorCode.REFUND_QUANTITY_INSUFFICIENT);
         BigDecimal remaining = lineAmount.subtract(committed);
         BigDecimal value = requested == total - reserved ? remaining : lineAmount.divide(BigDecimal.valueOf(total), 2, RoundingMode.DOWN).multiply(BigDecimal.valueOf(requested));
         if (value.signum() <= 0 || value.compareTo(remaining) > 0) throw bad("可退款金额不足");

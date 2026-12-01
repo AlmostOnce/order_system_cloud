@@ -2,6 +2,7 @@ package com.hbue.ordering.cart.service.impl;
 
 import com.hbue.ordering.cart.config.CartProperties;
 import com.hbue.ordering.cart.dto.request.CartItemAddRequest;
+import com.hbue.ordering.cart.error.CartErrorCode;
 import com.hbue.ordering.cart.model.CartItemDO;
 import com.hbue.ordering.cart.repository.CartRedisRepository;
 import com.hbue.ordering.cart.vo.CartItemVO;
@@ -95,23 +96,40 @@ class CartServiceImplTest {
 
     /**
      * 下架菜品或不属于窗口的菜品不能被添加。
+     *
+     * <p>断言精确到「菜品不可售」码：加购失败时学生要判断是换一道菜、重选规格
+     * 还是换窗口，三种原因不能共用一个码。</p>
      */
     @Test
     void shouldRejectUnavailableProductWithoutWriting() {
         when(products.quote(any())).thenReturn(quote(true));
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.addItem(5L, 1L, add(11L, 1)));
-        assertEquals(CommonErrorCode.NOT_FOUND, error.getErrorCode());
+        assertEquals(CartErrorCode.PRODUCT_UNAVAILABLE, error.getErrorCode());
         verifyNoInteractions(repository);
     }
 
     /**
-     * 窗口停用时返回空菜品集，添加应按"窗口或菜品不存在"拒绝，而不是当成服务故障。
+     * 窗口停用时返回空菜品集，添加应按"窗口停业"拒绝，而不是当成服务故障。
      */
     @Test
     void shouldRejectDisabledWindow() {
         when(products.quote(any())).thenReturn(quote(false));
-        assertEquals(CommonErrorCode.NOT_FOUND, assertThrows(BusinessException.class,
+        assertEquals(CartErrorCode.WINDOW_CLOSED, assertThrows(BusinessException.class,
+                () -> service.addItem(5L, 1L, add(11L, 1))).getErrorCode());
+        verifyNoInteractions(repository);
+    }
+
+    /**
+     * 商品服务以 400 拒绝规格组合时，加购应返回「规格失效」码而不是参数错误。
+     *
+     * <p>参数错误会被学生理解为「我填错了」，规格失效才提示「重新选规格」，
+     * 两者的下一步动作不同。</p>
+     */
+    @Test
+    void shouldRejectExpiredSelectionWithDedicatedCode() {
+        when(products.quote(any())).thenReturn(ApiResponse.failure(CommonErrorCode.BAD_REQUEST, "规格已失效"));
+        assertEquals(CartErrorCode.SELECTION_EXPIRED, assertThrows(BusinessException.class,
                 () -> service.addItem(5L, 1L, add(11L, 1))).getErrorCode());
         verifyNoInteractions(repository);
     }

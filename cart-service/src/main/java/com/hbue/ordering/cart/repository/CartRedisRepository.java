@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hbue.ordering.cart.config.CartProperties;
 import com.hbue.ordering.cart.dto.request.CartSubmittedItemRequest;
+import com.hbue.ordering.cart.error.CartErrorCode;
 import com.hbue.ordering.cart.model.CartItemDO;
 import com.hbue.ordering.cart.model.CartSelectionKey;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
@@ -293,13 +294,13 @@ public class CartRedisRepository {
                 throw unavailable("购物车数据状态无法确认，请稍后重试");
             }
             if (result == MISSING) {
-                throw new BusinessException(CommonErrorCode.NOT_FOUND, "购物车中不存在该菜品");
+                throw new BusinessException(CartErrorCode.ITEM_NOT_FOUND);
             }
             if (result == CAPACITY_EXCEEDED) {
-                throw new BusinessException(CommonErrorCode.BAD_REQUEST, "购物车菜品种类已达上限");
+                throw new BusinessException(CartErrorCode.CART_FULL);
             }
             if (result == QUANTITY_EXCEEDED) {
-                throw new BusinessException(CommonErrorCode.BAD_REQUEST, "菜品数量超出购物车限制");
+                throw new BusinessException(CartErrorCode.QUANTITY_EXCEEDED);
             }
         } catch (DataAccessException exception) {
             log.error("修改购物车失败，userId={}", userId, exception);

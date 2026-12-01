@@ -7,6 +7,7 @@ import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.common.web.audit.ManagementAuditLogger;
 import com.hbue.ordering.coupon.api.client.CouponServiceClient;
 import com.hbue.ordering.coupon.api.dto.CouponLockRequest;
+import com.hbue.ordering.coupon.api.error.CouponErrorCode;
 import com.hbue.ordering.coupon.api.vo.CouponLockVO;
 import com.hbue.ordering.order.dto.request.OrderCreateRequest;
 import com.hbue.ordering.order.dto.request.OrderItemCreateRequest;
@@ -236,6 +237,34 @@ class OrderServiceImplTest {
         verify(stockServiceClient, never()).deduct(any(), any());
     }
 
+    /**
+     * 券服务返回具体业务码时，订单层必须原样上抛，不能压平成通用冲突码。
+     *
+     * <p>压平的代价直接落在学生端：拿不到 {@code COUPON_409_05} 就只能显示
+     * 「数据状态已变化」，而实际上学生只要再加购几元就能用掉这张券。</p>
+     */
+    @Test
+    void shouldPreserveCouponErrorCodeWhenLockRejected() {
+        stubQuotes(new ProductQuoteVO(101L, "A101", "鸡肉饭", new BigDecimal("5.25")));
+        stubUser();
+        when(couponServiceClient.lock(eq("test-internal-token"), any(CouponLockRequest.class)))
+                .thenReturn(ApiResponse.failure(
+                        CouponErrorCode.COUPON_THRESHOLD_NOT_MET,
+                        "订单金额未达到该优惠券的使用门槛"
+                ));
+        OrderCreateRequest request = createRequest(null, item(101L, 1));
+        request.setUserCouponId(7001L);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> orderService.createOrder(USER_ID, IDEMPOTENCY_KEY, request));
+
+        assertEquals(CouponErrorCode.COUPON_THRESHOLD_NOT_MET.code(),
+                exception.getErrorCode().code());
+        assertEquals(409, exception.getErrorCode().httpStatus());
+        assertEquals("订单金额未达到该优惠券的使用门槛", exception.getMessage());
+        verify(orderPersistenceService, never()).applyCouponSnapshot(any(), any());
+    }
+
     @Test
     void shouldReplaySameBasketRegardlessOfItemOrderWithoutRepricing() {
         AtomicReference<OrderDO> persistedOrder = new AtomicReference<>();
@@ -442,7 +471,9 @@ class OrderServiceImplTest {
                 )
         );
 
-        assertEquals(CommonErrorCode.CONFLICT.code(), exception.getErrorCode().code());
+        // 库存不足必须原样透传库存侧的码：前端据此提示「调整数量」，
+        // 而不是拿一个 COMMON_409 去猜到底是缺货还是菜品下架。
+        assertEquals(StockErrorCode.STOCK_NOT_ENOUGH.code(), exception.getErrorCode().code());
         verify(stockServiceClient, times(1)).deduct(any(), any());
     }
 

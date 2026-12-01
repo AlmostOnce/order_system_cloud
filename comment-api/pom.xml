@@ -13,4 +13,12 @@
         <maven.compiler.source>${java.version}</maven.compiler.source>
         <maven.compiler.target>${java.version}</maven.compiler.target>
     </properties>
+    <dependencies>
+        <!-- 错误码枚举需要 ErrorCode 契约；与其它 *-api 模块保持一致，经 common-response 传递 common-core。 -->
+        <dependency>
+            <groupId>com.hbue.ordering</groupId>
+            <artifactId>common-response</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+    </dependencies>
 </project>

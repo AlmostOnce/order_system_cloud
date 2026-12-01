@@ -153,40 +153,10 @@ public interface UserMapper extends BaseMapper<UserDO> {
     );
 
     /**
-     * 根据用户名或邮箱查询用户。
-     *
-     * <p>用于注册查重：只要用户名或邮箱任一命中即视为已注册。
-     * 需要区分是哪个字段命中时，改用 {@link #selectByUsername(String)}
-     * 与 {@link #selectByEmail(String)} 分别精确查询。</p>
-     *
-     * @param username 用户名
-     * @param email    邮箱
-     * @return 已存在的用户
-     */
-    @Select("""
-            SELECT
-                user_id,
-                user_uuid, user_no, credential_version, email_verified_at,
-                username,
-                role_code,
-                email,
-                status,
-                deleted_at
-            FROM users
-            WHERE username = #{username}
-               OR email = #{email}
-            LIMIT 1
-            """)
-    UserDO selectByUsernameOrEmail(
-            @Param("username") String username,
-            @Param("email") String email
-    );
-
-    /**
      * 按用户名精确查询用户。
      *
-     * <p>引导流程先用它判断"目标用户名是否就是待引导账号"，与邮箱分开查询，
-     * 避免 {@code username OR email} 的合并查询无法区分是用户名命中还是邮箱命中。</p>
+     * <p>注册查重与引导流程共用：注册必须逐字段查，才能把冲突告诉学生是昵称还是邮箱；
+     * {@code username OR email} 的合并查询无法区分是哪一栏命中，已随该需求一并删除。</p>
      *
      * @param username 用户名
      * @return 用户持久化对象，不存在时返回 null

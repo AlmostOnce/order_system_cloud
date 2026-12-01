@@ -2,6 +2,7 @@ package com.hbue.ordering.order.service.impl;
 
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
+import com.hbue.ordering.order.api.error.OrderErrorCode;
 import com.hbue.ordering.order.coupon.CouponConsumeOutboxWriter;
 import com.hbue.ordering.order.enums.OrderStatus;
 import com.hbue.ordering.order.mapper.OrderItemMapper;
@@ -50,14 +51,14 @@ public class OrderPersistenceServiceImpl implements OrderPersistenceService {
         if (!assigned) throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "取餐码生成繁忙，请稍后重试");
         OrderDO current = orderMapper.selectById(orderId);
         if (current == null || !userId.equals(current.getUserId()))
-            throw new BusinessException(CommonErrorCode.NOT_FOUND, "订单不存在");
+            throw new BusinessException(OrderErrorCode.ORDER_NOT_FOUND);
         OrderStatus status = OrderStatus.findByLabel(current.getStatus());
         if (status != OrderStatus.PAID && status != OrderStatus.PREPARING && status != OrderStatus.WAITING_FOR_PICKUP)
-            throw new BusinessException(CommonErrorCode.CONFLICT, "当前订单不能获取取餐码");
+            throw new BusinessException(OrderErrorCode.PICKUP_NOT_AVAILABLE);
         // 全部份数已经批准退款时，旧码也不能继续展示；真正核销还受SQL条件及版本保护。
         if (orderItemMapper.selectByOrderId(orderId).stream().noneMatch(item ->
                 item.getQuantity() > (item.getRefundApprovedQuantity() == null ? 0 : item.getRefundApprovedQuantity())))
-            throw new BusinessException(CommonErrorCode.CONFLICT, "全部菜品已进入退款，无需取餐");
+            throw new BusinessException(OrderErrorCode.ALL_ITEMS_REFUNDED);
         if (current.getPickupCode() == null || !current.getPickupCode().matches("[0-9]{6}"))
             throw new BusinessException(CommonErrorCode.CONFLICT, "取餐码暂不可用，请联系窗口处理");
         return current.getPickupCode();

@@ -7,6 +7,7 @@ import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.common.web.audit.ManagementAuditLogger;
 import com.hbue.ordering.coupon.api.client.CouponServiceClient;
 import com.hbue.ordering.coupon.api.dto.CouponReleaseRequest;
+import com.hbue.ordering.order.api.error.OrderErrorCode;
 import com.hbue.ordering.order.enums.OrderStatus;
 import com.hbue.ordering.order.mapper.OrderItemMapper;
 import com.hbue.ordering.order.mapper.OrderMapper;
@@ -309,7 +310,7 @@ class OrderStatusServiceTest {
                 () -> orderService.cancelOrder(CUSTOMER_ID, ORDER_ID)
         );
 
-        assertEquals(CommonErrorCode.NOT_FOUND.code(),
+        assertEquals(OrderErrorCode.ORDER_NOT_FOUND.code(),
                 exception.getErrorCode().code());
         verify(orderPersistenceService, never())
                 .updateStatusIfUnchanged(ORDER_ID, "待支付", 0, "已取消");
@@ -329,7 +330,7 @@ class OrderStatusServiceTest {
                 () -> orderService.cancelOrder(CUSTOMER_ID, ORDER_ID)
         );
 
-        assertEquals(CommonErrorCode.NOT_FOUND.code(),
+        assertEquals(OrderErrorCode.ORDER_NOT_FOUND.code(),
                 exception.getErrorCode().code());
         verify(orderPersistenceService, never())
                 .updateStatusIfUnchanged(ORDER_ID, "待支付", 2, "已取消");
@@ -349,7 +350,7 @@ class OrderStatusServiceTest {
                 () -> orderService.cancelOrder(CUSTOMER_ID, ORDER_ID)
         );
 
-        assertEquals(CommonErrorCode.CONFLICT.code(),
+        assertEquals(OrderErrorCode.ORDER_NOT_CANCELLABLE.code(),
                 exception.getErrorCode().code());
         verify(orderPersistenceService, never())
                 .updateStatusIfUnchanged(ORDER_ID, "已支付", 5, "已取消");
@@ -407,7 +408,7 @@ class OrderStatusServiceTest {
                 )
         );
 
-        assertEquals(CommonErrorCode.NOT_FOUND.code(),
+        assertEquals(OrderErrorCode.ORDER_NOT_FOUND.code(),
                 exception.getErrorCode().code());
         verify(orderPersistenceService, never())
                 .updateStatusIfUnchanged(ORDER_ID, "已支付", 6, "制作中");
@@ -441,9 +442,9 @@ class OrderStatusServiceTest {
                 )
         );
 
-        assertEquals(CommonErrorCode.CONFLICT.code(),
+        assertEquals(OrderErrorCode.ORDER_STATUS_CHANGED.code(),
                 skippedTransition.getErrorCode().code());
-        assertEquals(CommonErrorCode.CONFLICT.code(),
+        assertEquals(OrderErrorCode.ORDER_STATUS_CHANGED.code(),
                 fakePayment.getErrorCode().code());
         verify(orderPersistenceService, never())
                 .updateStatusIfUnchanged(ORDER_ID, "已支付", 6, "已完成");
@@ -508,7 +509,7 @@ class OrderStatusServiceTest {
                 () -> orderService.cancelOrder(CUSTOMER_ID, ORDER_ID)
         );
 
-        assertEquals(CommonErrorCode.CONFLICT.code(),
+        assertEquals(OrderErrorCode.ORDER_STATUS_CHANGED.code(),
                 exception.getErrorCode().code());
         verify(stockServiceClient, never()).restore(any(), any());
     }

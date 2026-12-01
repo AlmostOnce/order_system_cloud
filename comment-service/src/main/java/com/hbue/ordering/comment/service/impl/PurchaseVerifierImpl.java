@@ -2,6 +2,7 @@ package com.hbue.ordering.comment.service.impl;
 
 import com.hbue.ordering.comment.client.CommentOrderClient;
 import com.hbue.ordering.comment.service.PurchaseVerifier;
+import com.hbue.ordering.comment.api.error.CommentErrorCode;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.order.api.vo.OrderReviewSnapshotVO;
@@ -45,18 +46,15 @@ public class PurchaseVerifierImpl implements PurchaseVerifier {
                 throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "无法确认订单，请稍后重试");
             order = response.getData();
         } catch (FeignException exception) {
-            var code = switch (exception.status()) {
-                case 401 -> CommonErrorCode.UNAUTHORIZED;
-                case 403, 404 -> CommonErrorCode.NOT_FOUND;
-                default -> CommonErrorCode.SERVICE_UNAVAILABLE;
-            };
-            throw new BusinessException(code, "无法确认本人订单");
+            // 401/403/404 已由 RemoteErrorDecoder 还原成携带下游原码的业务异常并直接冒泡；
+            // 这里只剩 5xx 与传输故障。
+            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "无法确认本人订单");
         }
         if (!orderId.equals(order.orderId()) || order.windowId() == null || order.windowId() <= 0
                 || order.items() == null)
             throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "订单信息不完整");
         if (!"已完成".equals(order.status()))
-            throw new BusinessException(CommonErrorCode.CONFLICT, "订单完成后才能评价");
+            throw new BusinessException(CommentErrorCode.ORDER_NOT_COMPLETED);
         if (order.items().stream().noneMatch(i -> i != null && productId.equals(i.productId())
                 && i.quantity() != null && i.quantity() > 0))
             throw new BusinessException(CommonErrorCode.BAD_REQUEST, "该订单未购买此菜品");

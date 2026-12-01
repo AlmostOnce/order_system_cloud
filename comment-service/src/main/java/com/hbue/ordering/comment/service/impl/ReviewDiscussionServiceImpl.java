@@ -17,6 +17,7 @@ import com.hbue.ordering.comment.service.ReviewAuthorityService;
 import com.hbue.ordering.comment.service.ReviewDiscussionService;
 import com.hbue.ordering.comment.vo.ReviewDiscussionPageVO;
 import com.hbue.ordering.comment.vo.ReviewDiscussionVO;
+import com.hbue.ordering.comment.api.error.CommentErrorCode;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.core.role.RoleCode;
@@ -205,7 +206,7 @@ public class ReviewDiscussionServiceImpl implements ReviewDiscussionService {
                 if (winner != null) {
                     return replay(winner, content, userId);
                 }
-                throw new BusinessException(CommonErrorCode.CONFLICT, "评论提交冲突，请刷新后重试");
+                throw new BusinessException(CommentErrorCode.CONTENT_CHANGED, "评论提交冲突，请刷新后重试");
             }
             saved = row;
         }
@@ -240,11 +241,11 @@ public class ReviewDiscussionServiceImpl implements ReviewDiscussionService {
             throw new BusinessException(CommonErrorCode.NOT_FOUND, "评论不存在");
         }
         if (parent.status() != 1) {
-            throw new BusinessException(CommonErrorCode.CONFLICT, "该评论已不可回复");
+            throw new BusinessException(CommentErrorCode.DISCUSSION_CLOSED);
         }
         ReviewDiscussionDO root = parent.depth() == 1 ? parent : discussions.byId(parent.rootId());
         if (root == null || root.status() != 1) {
-            throw new BusinessException(CommonErrorCode.CONFLICT, "该评论已不可回复");
+            throw new BusinessException(CommentErrorCode.DISCUSSION_CLOSED);
         }
         ReviewType type = ReviewType.fromCode(root.reviewType());
         if (type == null) {
@@ -278,7 +279,7 @@ public class ReviewDiscussionServiceImpl implements ReviewDiscussionService {
                 if (winner != null) {
                     return replay(winner, content, userId);
                 }
-                throw new BusinessException(CommonErrorCode.CONFLICT, "评论提交冲突，请刷新后重试");
+                throw new BusinessException(CommentErrorCode.CONTENT_CHANGED, "评论提交冲突，请刷新后重试");
             }
             saved = row;
         }
@@ -308,13 +309,13 @@ public class ReviewDiscussionServiceImpl implements ReviewDiscussionService {
         ReviewDiscussionDO row = requireRow(id);
         requireAuthor(row, userId);
         if (row.status() != 1) {
-            throw new BusinessException(CommonErrorCode.CONFLICT, "该评论已不可操作");
+            throw new BusinessException(CommentErrorCode.DISCUSSION_CLOSED);
         }
         // 内容未变化时直接返回，不递增版本，避免无意义的写库。
         if (!content.equals(row.content())) {
             int updated = discussions.updateContent(id, userId, input.version(), content);
             if (updated != 1) {
-                throw new BusinessException(CommonErrorCode.CONFLICT, "评论已变更，请刷新后重试");
+                throw new BusinessException(CommentErrorCode.CONTENT_CHANGED);
             }
             row = requireRow(id);
         }
@@ -337,14 +338,14 @@ public class ReviewDiscussionServiceImpl implements ReviewDiscussionService {
             return;
         }
         if (row.status() != 1) {
-            throw new BusinessException(CommonErrorCode.CONFLICT, "该评论已不可操作");
+            throw new BusinessException(CommentErrorCode.DISCUSSION_CLOSED);
         }
         if (discussions.revoke(id, userId) != 1) {
             ReviewDiscussionDO latest = discussions.byId(id);
             if (latest != null && latest.status() == 2) {
                 return;
             }
-            throw new BusinessException(CommonErrorCode.CONFLICT, "该评论已变更，请刷新后重试");
+            throw new BusinessException(CommentErrorCode.CONTENT_CHANGED);
         }
     }
 
@@ -616,13 +617,13 @@ public class ReviewDiscussionServiceImpl implements ReviewDiscussionService {
         if (type == ReviewType.COMMENT) {
             CommentRowDO row = comments.byId(reviewId);
             if (row == null) {
-                throw new BusinessException(CommonErrorCode.NOT_FOUND, "评价不存在");
+                throw new BusinessException(CommentErrorCode.REVIEW_NOT_FOUND);
             }
             return new ReviewTarget(row.windowId(), row.productId(), row.userId());
         }
         WindowReviewMapper.Row row = windowReviews.byId(reviewId);
         if (row == null) {
-            throw new BusinessException(CommonErrorCode.NOT_FOUND, "评价不存在");
+            throw new BusinessException(CommentErrorCode.REVIEW_NOT_FOUND);
         }
         return new ReviewTarget(row.windowId(), row.windowId(), row.userId());
     }

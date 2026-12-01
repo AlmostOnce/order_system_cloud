@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.core.scope.DataScopeService;
+import com.hbue.ordering.order.api.error.OrderErrorCode;
 import com.hbue.ordering.order.dto.request.RefundApplyRequest;
 import com.hbue.ordering.order.dto.request.RefundDecisionRequest;
 import com.hbue.ordering.order.feign.PaymentRefundClient;
@@ -239,7 +240,8 @@ public class OrderRefundServiceImpl implements OrderRefundService {
         boolean sameOutcome = target.equals(row.getStatus()) || (request.approve() && Set.of("PROCESSING", "SUCCESS").contains(row.getStatus()));
         if (operatorId.equals(row.getDecidedBy()) && sameOutcome && request.reason().trim().equals(row.getDecisionReason()) && (request.restock() ? 1 : 0) == row.getRestock())
             return RefundVO.from(row);
-        if (!(manager ? "APPEALED" : "PENDING").equals(row.getStatus())) throw bad("退款状态已变化，请刷新后处理");
+        if (!(manager ? "APPEALED" : "PENDING").equals(row.getStatus()))
+            throw new BusinessException(OrderErrorCode.REFUND_STATUS_CHANGED);
         if ("PENDING".equals(row.getStatus()) && !LocalDateTime.now().isBefore(row.getDueAt()))
             throw bad("商家处理期限已到，系统将自动退款");
         boolean completed = "已完成".equals(order.getStatus()) || "已完成".equals(row.getOriginalStatus());
@@ -415,7 +417,7 @@ public class OrderRefundServiceImpl implements OrderRefundService {
      * 条件更新未命中视为冲突，由本地事务回滚，不能继续拼出部分成功。
      */
     private void requireOne(int count) {
-        if (count != 1) throw bad("退款数据已变化，请刷新重试");
+        if (count != 1) throw new BusinessException(OrderErrorCode.REFUND_STATUS_CHANGED);
     }
 
     /**
@@ -429,6 +431,6 @@ public class OrderRefundServiceImpl implements OrderRefundService {
      * 隐藏私有订单与退款是否存在，避免越权探测。
      */
     private BusinessException missing() {
-        return new BusinessException(CommonErrorCode.NOT_FOUND, "退款或订单不存在");
+        return new BusinessException(OrderErrorCode.ORDER_NOT_FOUND, "退款或订单不存在");
     }
 }
