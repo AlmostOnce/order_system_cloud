@@ -5,6 +5,11 @@
 -- 痕迹。独立库配独立受限账号，边界一眼可见，也便于单独设备份与留存策略。
 --
 -- 本脚本幂等，可重复执行。
+--
+-- SET NAMES 必须出现在任何建表语句之前。客户端默认连接字符集不是 utf8mb4 时，
+-- MySQL 会把本文件里的中文注释按 latin1 解释一次再转存为 utf8mb4，
+-- 落库即变成「å®¡è®¡」这类双重编码乱码，且事后只能靠 ALTER 重写注释修复。
+SET NAMES utf8mb4;
 
 CREATE DATABASE IF NOT EXISTS audit_db
     DEFAULT CHARACTER SET utf8mb4
@@ -50,11 +55,13 @@ CREATE TABLE IF NOT EXISTS management_audit_log
 -- 审计库账号：只授读与追加，不给 UPDATE / DELETE / DDL。
 --
 -- 账号名刻意叫 audit_writer 而不是 audit_service，名字直接表明它只能写。
--- 统计服务用这个账号连接 audit_db 的第二个数据源；它与 statistics_service 账号的
+-- audit-service 用这个账号连接它唯一的库；它与 statistics_service 账号的
 -- 授权互不相交，任一侧都无法越过自己的库。
-CREATE
-USER IF NOT EXISTS 'audit_writer'@'%' IDENTIFIED BY 'audit_writer_dev_2026';
-GRANT INSERT, SELECT ON audit_db.* TO
-'audit_writer'@'%';
-FLUSH
-PRIVILEGES;
+--
+-- 注意 CREATE USER IF NOT EXISTS 的语义：账号已存在时静默跳过，不会更新密码。
+-- 因此改了这里的密码，对已存在的账号必须另行执行：
+--   ALTER USER 'audit_writer'@'%' IDENTIFIED BY '<新密码>';
+-- 否则服务连接会一直报 1045，而脚本看上去「执行成功」。
+CREATE USER IF NOT EXISTS 'audit_writer'@'%' IDENTIFIED BY 'audit_writer_dev_2026';
+GRANT INSERT, SELECT ON audit_db.* TO 'audit_writer'@'%';
+FLUSH PRIVILEGES;
