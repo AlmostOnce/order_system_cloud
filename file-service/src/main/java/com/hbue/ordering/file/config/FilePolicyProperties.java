@@ -21,8 +21,8 @@ import java.util.Map;
  * {@code uploaderId + bizType + bizRef} 三元组。因此这里的角色配置只用于挡住
  * 「普通账号上传大体积文档」这类粗粒度风险，不能替代归属校验。</p>
  *
- * <p>启动时校验配置自洽性：业务类型必须指向存在的组；文档类组（{@code inline=false}）
- * 必须配置上传角色，否则等于给所有登录用户开放大文件入口。</p>
+ * <p>启动时校验配置自洽性：缺省业务类型 {@code OTHER} 必须登记；业务类型必须指向存在的组；
+ * 文档类组（{@code inline=false}）必须配置上传角色，否则等于给所有登录用户开放大文件入口。</p>
  *
  * @author order-system
  * @date 2026-12-01
@@ -31,6 +31,14 @@ import java.util.Map;
 @Component
 @ConfigurationProperties(prefix = "file")
 public class FilePolicyProperties {
+
+    /**
+     * 缺省业务类型：上传时未指定 {@code bizType} 的回退值。
+     *
+     * <p>上传端与启动校验共用这一处常量，避免「留空落回 OTHER」与「OTHER 必须登记」
+     * 各写一份字符串，改了一边忘了另一边。</p>
+     */
+    public static final String DEFAULT_BIZ_TYPE = "OTHER";
 
     /**
      * 类型组：组名 → 组内规则。
@@ -140,6 +148,15 @@ public class FilePolicyProperties {
         }
         if (bizTypes == null || bizTypes.isEmpty()) {
             throw new IllegalStateException("业务类型映射未配置：请检查 file.biz-types");
+        }
+
+        // 缺省业务类型必须登记：bizType 留空时会回落到它。若配置里删掉 OTHER，
+        // 请求会带着 null 策略走到大小校验，被兜底成 500「文件类型策略缺失」——
+        // 客户端看到的是一句与自身无关的内核错误。宁可启动失败。
+        if (!bizTypes.containsKey(DEFAULT_BIZ_TYPE)) {
+            throw new IllegalStateException(
+                    "缺省业务类型 " + DEFAULT_BIZ_TYPE + " 未登记：bizType 留空的上传无法处理，"
+                            + "请在 file.biz-types 中登记它，或改为强制传 bizType");
         }
 
         // 组内规则必须可判定：有格式、有正数上限。

@@ -14,8 +14,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 文件类型策略配置测试。
  *
- * <p>覆盖业务类型到组的解析、未登记类型的处理，以及启动校验的两条硬约束：
- * 不允许内联的组必须配置上传角色；业务类型不能指向未定义的组。</p>
+ * <p>覆盖业务类型到组的解析、未登记类型的处理，以及启动校验的三条硬约束：
+ * 缺省业务类型必须登记；不允许内联的组必须配置上传角色；业务类型不能指向未定义的组。</p>
  *
  * @author order-system
  * @date 2026-12-01
@@ -100,6 +100,22 @@ class FilePolicyPropertiesTest {
     }
 
     /**
+     * 启动校验：缺省业务类型 {@code OTHER} 未登记时必须失败。
+     *
+     * <p>{@code bizType} 留空会回落到 {@code OTHER}。若它没有登记，请求会带着 null 策略走到大小校验，
+     * 被兜底成 500「文件类型策略缺失」——客户端看到的是一句与自身无关的内核错误。
+     * 这条校验的作用是把「配置漂移导致的 500」提前成启动失败。</p>
+     */
+    @Test
+    void shouldFailFastWhenDefaultBizTypeMissing() {
+        FilePolicyProperties properties = properties();
+        properties.getBizTypes().remove(FilePolicyProperties.DEFAULT_BIZ_TYPE);
+
+        IllegalStateException error = assertThrows(IllegalStateException.class, properties::validate);
+        assertTrue(error.getMessage().contains(FilePolicyProperties.DEFAULT_BIZ_TYPE), error.getMessage());
+    }
+
+    /**
      * 配置完整时校验通过。
      */
     @Test
@@ -129,6 +145,7 @@ class FilePolicyPropertiesTest {
         document.setInline(false);
         properties.getGroups().put("DOCUMENT", document);
 
+        properties.getBizTypes().put(FilePolicyProperties.DEFAULT_BIZ_TYPE, "IMAGE");
         properties.getBizTypes().put("USER_AVATAR", "IMAGE");
         properties.getBizTypes().put("TICKET_ATTACHMENT", "DOCUMENT");
         properties.getUploadRoles().put("DOCUMENT", List.of("CUSTOMER", "SYSTEM_ADMIN"));
