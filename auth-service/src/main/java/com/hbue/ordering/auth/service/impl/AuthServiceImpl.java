@@ -325,7 +325,15 @@ public class AuthServiceImpl implements AuthService {
         }
         if (refreshTokenInfo.getCredentialVersion() != currentIdentity.getCredentialVersion()) {
             refreshTokenService.deleteRefreshToken(oldRefreshToken);
-            throw new BusinessException(CommonErrorCode.UNAUTHORIZED, "登录密码已重置，请重新登录");
+            // 版本不一致都表现为会话失效，但用户该看到的提示不同：标记在说明最近一次
+            // 版本变更是管理员强制下线，文案直接说「被强制下线」；否则维持密码重置语义
+            // （改密码、邮箱验证、注销申请、改角色等清标记路径均归入此类）。
+            throw new BusinessException(
+                    CommonErrorCode.UNAUTHORIZED,
+                    currentIdentity.isSessionRevoked()
+                            ? "您的账号已被管理员强制下线，请重新登录"
+                            : "登录密码已重置，请重新登录"
+            );
         }
 
         // 本次轮换必须沿用会话首次签发时间；旧版本令牌没有该字段时按当前时间起算，避免升级即失效。

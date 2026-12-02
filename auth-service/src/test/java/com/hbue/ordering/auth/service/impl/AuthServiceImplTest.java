@@ -628,7 +628,30 @@ class AuthServiceImplTest {
         var auth = new AuthServiceImpl(users, mock(LoginAttemptService.class), mock(CaptchaService.class), jwt, refresh, mock(AccessTokenBlacklistService.class), lock, org.mockito.Mockito.mock(com.hbue.ordering.auth.service.EmailOwnershipService.class));
         var request = new RefreshTokenRequest();
         request.setRefreshToken("old-token");
-        assertThrows(BusinessException.class, () -> auth.refreshAccessToken(request));
+        // 未打「被踢」标记（改密码找回场景）：文案维持密码重置语义。
+        var thrown = assertThrows(BusinessException.class, () -> auth.refreshAccessToken(request));
+        org.junit.jupiter.api.Assertions.assertEquals("登录密码已重置，请重新登录", thrown.getMessage());
+        verify(refresh).deleteRefreshToken("old-token");
+        verifyNoInteractions(jwt);
+    }
+
+    @Test
+    void refreshMismatchWithKickFlagReportsForcedOffline() {
+        // 刷新时凭据版本不一致且「被踢」标记在：文案必须准确告知是被管理员强制下线，
+        // 而不是误报成密码重置——这是客户端 toast 的文案来源。
+        var users = mock(UserServiceClient.class);
+        var refresh = mock(RefreshTokenService.class);
+        var lock = mock(RefreshTokenLockService.class);
+        var jwt = mock(JwtTokenService.class);
+        when(lock.acquire("old-token")).thenReturn(mock(RefreshTokenLockService.LockHandle.class));
+        when(refresh.getRefreshTokenInfo("old-token")).thenReturn(new RefreshTokenInfo(9L, "同学", "CUSTOMER", 0));
+        when(users.getUserById(9L)).thenReturn(ApiResponse.success(com.hbue.ordering.user.api.vo.UserBasicVO.builder().emailVerified(true)
+                .userId(9L).userUuid("12345678-1234-4234-8234-123456789abc").credentialVersion(1L).sessionRevoked(true).build()));
+        var auth = new AuthServiceImpl(users, mock(LoginAttemptService.class), mock(CaptchaService.class), jwt, refresh, mock(AccessTokenBlacklistService.class), lock, org.mockito.Mockito.mock(com.hbue.ordering.auth.service.EmailOwnershipService.class));
+        var request = new RefreshTokenRequest();
+        request.setRefreshToken("old-token");
+        var thrown = assertThrows(BusinessException.class, () -> auth.refreshAccessToken(request));
+        org.junit.jupiter.api.Assertions.assertEquals("您的账号已被管理员强制下线，请重新登录", thrown.getMessage());
         verify(refresh).deleteRefreshToken("old-token");
         verifyNoInteractions(jwt);
     }
