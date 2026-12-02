@@ -1,6 +1,7 @@
 # 违规处置方案：封禁截止时间 + 处罚升级制
 
-> 状态：方案定稿（2026-12-01 用户拍板），待实施。
+> 状态：已实施（2026-12-02，user-service 53 例测试全绿；迁移实际编号 V15/V16，
+> 因 user_db 已用到 V14，文档撰写时的 V11/V12 占位号顺延）。
 > 决策记录：移除账号级 `content_restricted` 限制资料功能（已回滚，见 PENDING_TASKS B4 备注）；
 > 封禁带截止时间，快捷档含「永久」；解封不做定时扫描，登录时惰性判断；
 > 处罚升级制只对「封禁头像」这一类操作计数。
@@ -123,25 +124,31 @@ CREATE TABLE user_violation (
 | 账号列表 | status=0 的行显示"封禁中 · 至 xxxx-xx-xx"或"永久封禁"；到期时间来自目录接口 |
 | 确认框文案 | 说清三件事：存量令牌立即失效、到期自动恢复（无需人工解封）、永久封禁只能人工解封 |
 
-## 5. 实施步骤
+## 5. 实施步骤（均已落地）
 
 后端（`user-service`，迁移走 `tools/` 既有模式：先备份再执行）：
 
-1. 迁移 V11（`users.banned_until`）+ V12（`user_violation` 表）。
+1. 迁移 V15（`users.banned_until` + 索引）+ V16（`user_violation` 表）。已在开发库执行并核验
+   （执行前 users 备份 19 行；注释 HEX 校验正常）。
 2. `UserStatusUpdateRequest` 加 `bannedUntil`；`UserService(UserImpl).updateUserStatus` 改封禁语义
-   （文案"停用"→"封禁"、校验截止时间、写/清 `banned_until`、审计带量刑）。
-3. 登录/刷新路径接惰性解封（`releaseExpiredBan` 条件更新）。
+   （文案"停用"→"封禁"、校验截止时间、写/清 `banned_until`、审计带量刑如 `0:2026-12-09T08:00`）。
+3. 登录（`authenticate`）与身份解析（`UserUuidLookup.findInternalId`，覆盖本地与 HTTP 内部两条
+   路径）接惰性解封（`releaseExpiredBan` 条件更新）。
 4. `resetUserAvatar` 接升级制：查 30 天前科 → WARN / AUTO_BAN_7D → 写 `user_violation`；
-   通知服务调用失败吞掉。
-5. 目录 VO/SQL 加 `banned_until`。
-6. 测试：启停回归改封禁语义（校验、审计、最后管理员保护）；升级制边界（首违 WARN、
-   二违自动封、窗口外不计、通知失败不回滚）；惰性解封（未到期不解、到期解、并发安全）。
+   通知走 `ViolationWarningClient`（Feign → notification-service 新端点
+   `/internal/notifications/violation-warning`，新增 SYSTEM 治理分类，不受用户偏好控制），
+   事务提交后发送，失败只记日志。安全降级：目标已封禁或最后一个启用的系统管理员时自动封禁
+   降级为警告（避免覆盖更重量刑 / "无人可管理"死局）。
+5. 目录 VO/SQL 加 `banned_until`（三处查询：管理员目录、范围候选、经理候选）。
+6. 测试：8 个测试类 53 例全绿（封禁校验/审计量刑/最后管理员保护；首违 WARN、二违自动封、
+   已封禁与最后管理员降级、通知失败不阻断；惰性解封到期恢复/未到期拒绝）。
 
 管理端（`oreder_sys_cloud_admin`）：
 
-7. accounts.ts + 封禁确认框快捷档 + 列表封禁状态展示；单测同步。
-8. 文档：本文档落地记录、ADMIN_ROLE_SYSTEM_ADMIN §5 失败语义表补封禁两行、§7 验收清单、
-   PENDING_TASKS 登记状态。
+7. accounts.ts `updateUserStatus(userUuid, status, bannedUntil?)` + `AdminUserSummary.bannedUntil`；
+   「停用/启用」改「封禁/解封」；封禁走量刑对话框（快捷档 1 天/7 天/30 天/永久/自定义，
+   默认 7 天）再二次确认；列表封禁行显示"封禁至 xx / 永久封禁"；37 例单测与类型检查通过。
+8. 文档：本文档落地记录、ADMIN_ROLE_SYSTEM_ADMIN §5 失败语义表、PENDING_TASKS 登记。
 
 ## 6. 失败语义
 
