@@ -14,16 +14,24 @@ import com.hbue.ordering.user.api.error.UserErrorCode;
 import com.hbue.ordering.user.api.vo.UserBasicVO;
 import com.hbue.ordering.user.dto.request.ChangeOwnEmailRequest;
 import com.hbue.ordering.user.dto.request.UpdateProfileRequest;
+import com.hbue.ordering.user.client.ViolationWarningClient;
 import com.hbue.ordering.user.mapper.UserMapper;
+import com.hbue.ordering.user.mapper.UserViolationMapper;
 import com.hbue.ordering.user.model.UserDO;
+import com.hbue.ordering.user.model.UserViolationDO;
 import com.hbue.ordering.user.service.EmailVerification;
 import com.hbue.ordering.user.service.UserDataScopeService;
 import com.hbue.ordering.user.service.UserService;
 import com.hbue.ordering.user.vo.UserProfileVO;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.security.SecureRandom;
@@ -104,6 +112,28 @@ public class UserServiceImpl
      */
     private static final String ACTION_AVATAR_RESET = "USER_AVATAR_RESET";
 
+    /**
+     * 违规类型：违规头像（升级制当前唯一计数类型，方案 §3.1）。
+     */
+    private static final String VIOLATION_TYPE_AVATAR = "AVATAR";
+
+    /**
+     * 升级制处罚：首违警告（只通知，不封号）。
+     */
+    private static final String VIOLATION_ACTION_WARN = "WARN";
+
+    /**
+     * 升级制处罚：30 天内再犯自动封 7 天。
+     */
+    private static final String VIOLATION_ACTION_AUTO_BAN = "AUTO_BAN_7D";
+
+    /**
+     * 升级制自动封禁的天数（方案 §3.2：二违自动封 7 天，管理员可事后人工干预）。
+     */
+    private static final int AUTO_BAN_DAYS = 7;
+
+    private static final Logger log = LoggerFactory.getLogger(UserServiceImpl.class);
+
     private final PasswordEncoder passwordEncoder;
     private final EmailVerification emailVerificationService;
 
@@ -111,6 +141,21 @@ public class UserServiceImpl
      * 文件客户端，用于头像重置时按内容封禁并删除原文件。
      */
     private final com.hbue.ordering.common.web.media.ManagedFileClient managedFileClient;
+
+    /**
+     * 违规前科数据访问，升级制的计数与记账来源。
+     */
+    private final UserViolationMapper violationMapper;
+
+    /**
+     * 通知服务违规警告客户端，首违警告的告知通道（尽力而为，失败不阻断处罚）。
+     */
+    private final ViolationWarningClient violationWarningClient;
+
+    /**
+     * 服务间共享密钥，通知内部接口鉴权用。
+     */
+    private final String internalScopeToken;
 
     /**
      * 用户数据范围业务服务，用于为初始总经理写入全平台范围。
@@ -125,10 +170,15 @@ public class UserServiceImpl
     /**
      * 创建用户业务服务。
      *
-     * @param passwordEncoder      密码加密器
-     * @param userDataScopeService 用户数据范围业务服务
-     * @param auditLogger          管理操作审计记录器
-     * @param managedFileClient    文件客户端（内容封禁与删除）
+     * @param passwordEncoder        密码加密器
+     * @param userDataScopeService   用户数据范围业务服务
+     * @param auditLogger            管理操作审计记录器
+     * @param emailVerificationService 邮箱验证服务
+     * @param emailOwnership         邮箱归属服务
+     * @param managedFileClient      文件客户端（内容封禁与删除）
+     * @param violationMapper        违规前科数据访问
+     * @param violationWarningClient 违规警告通知客户端
+     * @param internalScopeToken     服务间共享密钥
      */
     public UserServiceImpl(
             PasswordEncoder passwordEncoder,
@@ -136,7 +186,10 @@ public class UserServiceImpl
             ManagementAuditLogger auditLogger,
             EmailVerification emailVerificationService,
             com.hbue.ordering.user.service.EmailOwnershipService emailOwnership,
-            com.hbue.ordering.common.web.media.ManagedFileClient managedFileClient
+            com.hbue.ordering.common.web.media.ManagedFileClient managedFileClient,
+            UserViolationMapper violationMapper,
+            ViolationWarningClient violationWarningClient,
+            @Value("${internal.scope.token:}") String internalScopeToken
     ) {
         this.emailOwnership = emailOwnership;
         this.passwordEncoder = passwordEncoder;
@@ -144,6 +197,9 @@ public class UserServiceImpl
         this.auditLogger = auditLogger;
         this.emailVerificationService = emailVerificationService;
         this.managedFileClient = managedFileClient;
+        this.violationMapper = violationMapper;
+        this.violationWarningClient = violationWarningClient;
+        this.internalScopeToken = internalScopeToken;
     }
 
     @Override
@@ -372,18 +428,28 @@ public class UserServiceImpl
             throw new BusinessException(CommonErrorCode.UNAUTHORIZED, "账号或密码错误");
         }
         // 仅按永久用户号或规范化后的邮箱登录，昵称不再充当登录账号。
-        UserDO userDO = baseMapper.selectByAccountForLogin(
-                command.getAccount().trim().toLowerCase(java.util.Locale.ROOT)
-        );
+        String account = command.getAccount().trim().toLowerCase(java.util.Locale.ROOT);
+        UserDO userDO = baseMapper.selectByAccountForLogin(account);
 
-        // 用户不存在、已禁用或已删除时统一返回认证失败。
+        // 用户不存在、已封禁或已删除时统一返回认证失败。
         if (userDO == null
                 || !Integer.valueOf(1).equals(userDO.getStatus())
                 || userDO.getDeletedAt() != null) {
-            throw new BusinessException(
-                    CommonErrorCode.UNAUTHORIZED,
-                    "账号或密码错误"
-            );
+            // 惰性解封（违规处置方案 §2.3）：封禁中的账号登录时检查截止时间，
+            // 已到期由条件更新自动恢复（以数据库服务器时间判断，可安全重试），
+            // 释放成功后重读账号走正常登录；未到期或永久封禁维持拒绝。
+            if (userDO != null && userDO.getDeletedAt() == null
+                    && baseMapper.releaseExpiredBan(userDO.getUserId()) > 0) {
+                userDO = baseMapper.selectByAccountForLogin(account);
+            }
+            if (userDO == null
+                    || !Integer.valueOf(1).equals(userDO.getStatus())
+                    || userDO.getDeletedAt() != null) {
+                throw new BusinessException(
+                        CommonErrorCode.UNAUTHORIZED,
+                        "账号或密码错误"
+                );
+            }
         }
 
         // 使用 BCrypt 校验明文密码和数据库密码哈希。
@@ -528,6 +594,9 @@ public class UserServiceImpl
             update.eq("user_id", targetUserId)
                     .set("role_code", targetRole.getCode())
                     .setSql("credential_version = credential_version + 1")
+                    // 改角色也是一次凭据版本变更：清掉可能残留的「被踢」标记，
+                    // 保证标记始终表示最近一次版本变更的原因。
+                    .set("sessions_revoked_at", null)
                     .set("updated_at", LocalDateTime.now());
             update(null, update);
             targetUser.setRoleCode(targetRole.getCode());
@@ -547,18 +616,20 @@ public class UserServiceImpl
     }
 
     /**
-     * 启用或禁用指定账号。
+     * 封禁或解封指定账号（违规处置方案 §2）。
      *
      * @param operatorId   操作者用户 ID
      * @param targetUserId 目标用户 ID
-     * @param status       目标状态：1 启用，0 禁用
-     * @throws BusinessException 状态值非法、用户不存在或禁用最后一个启用的系统管理员时抛出
+     * @param status       目标状态：1 启用（解封），0 封禁
+     * @param bannedUntil  封禁截止时间：仅封禁时有意义，缺省表示永久封禁；解封时必须为 null
+     * @throws BusinessException 状态值非法、解封携带截止时间、截止时间在过去、用户不存在或封禁最后一个启用的系统管理员时抛出
      */
     @Override
     public void updateUserStatus(
             Long operatorId,
             Long targetUserId,
-            Integer status
+            Integer status,
+            LocalDateTime bannedUntil
     ) {
         if (operatorId == null) {
             throw new BusinessException(
@@ -576,11 +647,27 @@ public class UserServiceImpl
                 && !USER_STATUS_DISABLED.equals(status)) {
             throw new BusinessException(
                     CommonErrorCode.BAD_REQUEST,
-                    "账号状态只能是 0（禁用）或 1（启用）"
+                    "账号状态只能是 0（封禁）或 1（启用）"
+            );
+        }
+        // 量刑校验（方案 §2.2）：解封不接受截止时间——解封语义就是立即恢复，带上时间
+        // 只能说明调用方语义混乱；封禁时给出的截止时间必须晚于服务器当前时间（不信任
+        // 客户端时间， LocalDateTime 由请求体反序列化而来，但"现在"以服务器为准）。
+        if (USER_STATUS_ENABLED.equals(status) && bannedUntil != null) {
+            throw new BusinessException(
+                    CommonErrorCode.BAD_REQUEST,
+                    "解封不接受封禁截止时间"
+            );
+        }
+        if (USER_STATUS_DISABLED.equals(status)
+                && bannedUntil != null && !bannedUntil.isAfter(LocalDateTime.now())) {
+            throw new BusinessException(
+                    CommonErrorCode.BAD_REQUEST,
+                    "封禁截止时间必须晚于当前时间"
             );
         }
 
-        // 账号状态变更需要读到已停用账号，因此按"未删除"而不按"启用"查询。
+        // 账号状态变更需要读到已封禁账号，因此按"未删除"而不按"启用"查询。
         UserDO targetUser = baseMapper.selectNotDeletedById(targetUserId);
         if (targetUser == null) {
             throw new BusinessException(
@@ -595,7 +682,7 @@ public class UserServiceImpl
             return;
         }
 
-        // 硬约束③：禁止禁用最后一个启用的系统管理员，避免"无人可管理"。
+        // 硬约束③：禁止封禁最后一个启用的系统管理员，避免"无人可管理"。
         if (USER_STATUS_DISABLED.equals(status)
                 && SYSTEM_ADMIN_ROLE_CODE.equals(targetUser.getRoleCode())) {
             Long enabledAdmins = baseMapper.selectCount(
@@ -607,25 +694,38 @@ public class UserServiceImpl
             if (enabledAdmins != null && enabledAdmins <= 1) {
                 throw new BusinessException(
                         CommonErrorCode.CONFLICT,
-                        "禁止禁用最后一个启用的系统管理员"
+                        "禁止封禁最后一个启用的系统管理员"
                 );
             }
         }
 
-        // 只有通过最后一个管理员保护后才更新状态，并记录操作者及变更前后值。
+        // 只有通过最后一个管理员保护后才更新状态与量刑字段。封禁写入截止时间
+        //（可为 NULL 即永久）；解封必须清掉历史截止时间——残留的过去时间会被
+        // 登录惰性解封的 releaseExpiredBan 条件误判，虽然条件里同时要求 status=0
+        // 兜了一层，显式清空让列状态始终与语义一致（status=1 时 banned_until 必为空）。
         UpdateWrapper<UserDO> update = new UpdateWrapper<>();
         update.eq("user_id", targetUserId)
                 .set("status", status)
                 .set("updated_at", LocalDateTime.now());
+        if (USER_STATUS_DISABLED.equals(status)) {
+            update.set("banned_until", bannedUntil);
+        } else {
+            update.set("banned_until", null);
+        }
         update(null, update);
 
+        // 审计新值带量刑：形如 "0:2026-12-08T00:00"，永久封禁只写状态值——
+        // 审计里能直接看出这次封禁有没有到期时间、到期是何时。
+        String afterValue = USER_STATUS_DISABLED.equals(status) && bannedUntil != null
+                ? status + ":" + bannedUntil
+                : String.valueOf(status);
         auditLogger.record(
                 operatorId,
                 ACTION_STATUS_UPDATE,
                 TARGET_TYPE_USER,
                 targetUserId,
                 String.valueOf(beforeStatus),
-                String.valueOf(status),
+                afterValue,
                 true
         );
     }
@@ -686,6 +786,10 @@ public class UserServiceImpl
         UpdateWrapper<UserDO> update = new UpdateWrapper<>();
         update.eq("user_id", targetUserId)
                 .setSql("credential_version = credential_version + 1")
+                // 写入「被踢」标记：这是唯一写入该列的路径。目标账号下次刷新令牌时，
+                // 认证服务读到版本不一致 + 标记在，即可返回「被强制下线」的准确文案；
+                // 标记不在则说明是改密码等原因，文案保持不变。
+                .set("sessions_revoked_at", LocalDateTime.now())
                 .set("updated_at", LocalDateTime.now());
         update(null, update);
 
@@ -702,12 +806,17 @@ public class UserServiceImpl
     }
 
     /**
-     * 一键重置指定账号的违规头像。
+     * 一键重置指定账号的违规头像，并按处罚升级制自动量刑（违规处置方案 §3）。
      *
      * <p>四步处置：按内容封禁并删除原文件（先做——失败时本地尚未清列，可整体重试；
      * 顺序反过来会留下「列清了、内容没封住」的窗口）→ 清空 {@code avatar_file_key}
-     * （评论/评价读实时头像，全端展示立即回落默认头像）→ 审计记录原文件键。
+     * （评论/评价读实时头像，全端展示立即回落默认头像）→ 审计记录原文件键 →
+     * 升级制量刑（查 30 天前科 → 首违警告 / 再犯自动封 7 天 → 记一条前科）。
      * 条件更新带旧文件键：并发处置时只有一方生效，另一方可见地失败。</p>
+     *
+     * <p>升级制只对「封禁头像」这一类操作计数，管理员手动封禁（启停接口）不进前科；
+     * 警告通知是尽力而为：调用失败只记日志，不回滚重置、不回滚前科、不阻断自动封禁；
+     * 前科插入与自动封禁与重置同事务，失败整体回滚后重试即可（重置幂等安全）。</p>
      *
      * @param operatorId   操作者（管理员）用户 ID
      * @param targetUserId 目标用户 ID
@@ -740,7 +849,7 @@ public class UserServiceImpl
             );
         }
 
-        // 行锁读取：已停用账号的头像同样在线上挂着，处置不应被停用挡住，因此不筛 status。
+        // 行锁读取：已封禁账号的头像同样在线上挂着，处置不应被状态挡住，因此不筛 status。
         UserDO targetUser = baseMapper.selectAdministrationForUpdate(targetUserId);
         if (targetUser == null) {
             throw new BusinessException(
@@ -785,6 +894,141 @@ public class UserServiceImpl
                 "",
                 true
         );
+
+        // 第三步：升级制量刑（方案 §3.2）。先查窗口内前科（不含本次），再决定处罚并记账；
+        // 两步都在同一事务与行锁保护内，并发处置已被上面的条件更新串行化，计数不会翻倍。
+        long recentCount = violationMapper.countRecentViolations(targetUserId, VIOLATION_TYPE_AVATAR);
+        String action = recentCount == 0 ? VIOLATION_ACTION_WARN : VIOLATION_ACTION_AUTO_BAN;
+        boolean shouldWarn = recentCount == 0;
+        if (recentCount > 0) {
+            // 30 天内再犯：自动封 7 天。两种情况降级为警告——
+            // ① 目标已经是封禁状态：自动封禁不能覆盖更重的既有量刑（如永久封禁）；
+            // ② 目标是最后一个启用的系统管理员：自动量刑也不能把系统推向"无人可管理"。
+            boolean applied = applyAutoBanAfterRepeatViolation(operatorId, targetUserId, targetUser);
+            if (!applied) {
+                action = VIOLATION_ACTION_WARN;
+                shouldWarn = true;
+            }
+        }
+
+        // 记一条前科：detail 带被封的原文件键，审计可追溯；action 是实际执行的处罚。
+        UserViolationDO violation = new UserViolationDO();
+        violation.setUserId(targetUserId);
+        violation.setType(VIOLATION_TYPE_AVATAR);
+        violation.setDetail(oldFileKey);
+        violation.setAction(action);
+        violation.setOperatorId(operatorId);
+        violationMapper.insert(violation);
+
+        // 警告通知放事务提交后执行（§3.4）：外部 HTTP 调用不拖长行锁持有时间；
+        // 失败只记日志——处罚是主业务，通知只是附带的告知义务，不能因通知失败回滚。
+        final String warnAction = action;
+        final Long violationId = violation.getId();
+        Runnable warnTask = () -> sendViolationWarningQuietly(
+                targetUserId, operatorId, violationId, oldFileKey, warnAction);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    warnTask.run();
+                }
+            });
+        } else {
+            warnTask.run();
+        }
+    }
+
+    /**
+     * 30 天内再犯后的自动封禁（方案 §3.2：升级是自动量刑、不是终审）。
+     *
+     * <p>写 {@code status=0} 与 {@code banned_until = now + 7 天}，封禁即时生效——
+     * 存量令牌在下一次请求即 401、登录被拦。以触发处置的管理员身份写一条
+     * {@code USER_STATUS_UPDATE} 审计，新值注明升级制自动量刑，与管理员手动封禁可区分。</p>
+     *
+     * <p>两种情况不执行并返回 false（调用方降级为警告）：
+     * ① 目标当前已是封禁状态——再写会把既有量刑（含永久封禁）覆盖成 7 天，绝不允许；
+     * ② 目标是最后一个启用的系统管理员——自动量刑同样不得造成"无人可管理"死局。</p>
+     *
+     * @param operatorId   触发处置的管理员用户 ID（审计记录操作者）
+     * @param targetUserId 目标用户 ID
+     * @param targetUser   行锁内读到的目标账号
+     * @return true 表示自动封禁已执行；false 表示被安全规则降级为警告
+     */
+    private boolean applyAutoBanAfterRepeatViolation(Long operatorId, Long targetUserId, UserDO targetUser) {
+        // 目标已封禁：不覆盖既有量刑。
+        if (!USER_STATUS_ENABLED.equals(targetUser.getStatus())) {
+            return false;
+        }
+        // 最后管理员保护：与手动封禁共用硬约束③。
+        if (SYSTEM_ADMIN_ROLE_CODE.equals(targetUser.getRoleCode())) {
+            Long enabledAdmins = baseMapper.selectCount(
+                    new QueryWrapper<UserDO>()
+                            .eq("role_code", SYSTEM_ADMIN_ROLE_CODE)
+                            .eq("status", USER_STATUS_ENABLED)
+                            .isNull("deleted_at")
+            );
+            if (enabledAdmins != null && enabledAdmins <= 1) {
+                log.warn("升级制自动封禁被最后管理员保护拦截：userId={}，降级为警告", targetUserId);
+                return false;
+            }
+        }
+
+        LocalDateTime bannedUntil = LocalDateTime.now().plusDays(AUTO_BAN_DAYS);
+        UpdateWrapper<UserDO> update = new UpdateWrapper<>();
+        update.eq("user_id", targetUserId)
+                .set("status", USER_STATUS_DISABLED)
+                .set("banned_until", bannedUntil)
+                .set("updated_at", LocalDateTime.now());
+        update(null, update);
+
+        // 审计新值格式与手动封禁一致（"状态:截止时间"），追加自动量刑标记供审计区分。
+        auditLogger.record(
+                operatorId,
+                ACTION_STATUS_UPDATE,
+                TARGET_TYPE_USER,
+                targetUserId,
+                String.valueOf(targetUser.getStatus()),
+                USER_STATUS_DISABLED + ":" + bannedUntil + ":AUTO_BAN_7D",
+                true
+        );
+        return true;
+    }
+
+    /**
+     * 发送违规警告站内信，尽力而为（方案 §3.3：通知失败不阻断）。
+     *
+     * <p>在事务提交后执行；任何异常（通知服务不可用、网络超时等）只记 WARN 日志，
+     * 不向上抛——调用方是 afterCommit 回调，抛出也无济于事且会污染日志。</p>
+     *
+     * @param targetUserId 被警告的违规者
+     * @param operatorId   触发处置的管理员
+     * @param violationId  前科记录 ID（幂等事件标识）
+     * @param oldFileKey   被封禁的原文件键
+     * @param action       实际执行的处罚（决定通知文案）
+     */
+    private void sendViolationWarningQuietly(
+            Long targetUserId, Long operatorId, Long violationId, String oldFileKey, String action) {
+        try {
+            String content;
+            String title;
+            if (VIOLATION_ACTION_AUTO_BAN.equals(action)) {
+                title = "账号已被封禁";
+                content = "您的头像再次违规已被重置，账号已被自动封禁 7 天。请遵守社区规范，解封后请更换合规头像。";
+            } else {
+                title = "头像违规警告";
+                content = "您的头像违反社区规范已被重置。这是首次违规，仅作警告；30 天内再次违规将被自动封禁 7 天。";
+            }
+            java.util.Map<String, Object> request = new java.util.HashMap<>();
+            request.put("recipientId", targetUserId);
+            request.put("eventId", "violation:" + violationId);
+            request.put("title", title);
+            request.put("content", content);
+            violationWarningClient.sendViolationWarning(internalScopeToken, request);
+        } catch (Exception e) {
+            // 尽力而为：处罚已生效（重置/自动封禁/前科均已提交），通知失败不追溯。
+            log.warn("违规警告通知发送失败（不阻断处罚）：userId={}, violationId={}, operatorId={}, fileKey={}",
+                    targetUserId, violationId, operatorId, oldFileKey, e);
+        }
     }
 
     /**
@@ -898,6 +1142,8 @@ public class UserServiceImpl
                 // 注销待生效状态交给认证服务判断：为 true 时不签发正常令牌。
                 .deletionPending(userDO.getDeletionEffectiveAt() != null)
                 .deletionEffectiveAt(userDO.getDeletionEffectiveAt())
+                // 会话失效原因标记：认证服务刷新时凭据版本不一致据此区分「被踢」与「改密」。
+                .sessionRevoked(userDO.getSessionsRevokedAt() != null)
                 .build();
     }
 

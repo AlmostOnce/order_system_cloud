@@ -21,7 +21,10 @@ class UserProfileEditTest {
     private final com.hbue.ordering.user.service.EmailVerification codes = mock(com.hbue.ordering.user.service.EmailVerification.class);
     private final UserServiceImpl service = new UserServiceImpl(passwords,
             mock(UserDataScopeService.class), mock(ManagementAuditLogger.class), codes, org.mockito.Mockito.mock(com.hbue.ordering.user.service.EmailOwnershipService.class),
-            org.mockito.Mockito.mock(com.hbue.ordering.common.web.media.ManagedFileClient.class));
+            org.mockito.Mockito.mock(com.hbue.ordering.common.web.media.ManagedFileClient.class),
+            org.mockito.Mockito.mock(com.hbue.ordering.user.mapper.UserViolationMapper.class),
+            org.mockito.Mockito.mock(com.hbue.ordering.user.client.ViolationWarningClient.class),
+            "test-internal-token");
     private final UserDO current = new UserDO();
 
     UserProfileEditTest() {

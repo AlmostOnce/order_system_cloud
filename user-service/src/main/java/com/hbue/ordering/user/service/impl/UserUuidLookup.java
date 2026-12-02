@@ -45,6 +45,18 @@ public class UserUuidLookup implements PublicUserIdentityLookup {
 
     @Override
     public Long findInternalId(String userUuid) {
-        return mapper.selectIdByUuid(userUuid);
+        Long internalId = mapper.selectIdByUuid(userUuid);
+        if (internalId != null) {
+            return internalId;
+        }
+        // 惰性解封（违规处置方案 §2.3）：selectIdByUuid 按 status=1 过滤，查不到可能是
+        // 该账号处于封禁中。尝试释放已到期的封禁（条件更新以数据库服务器时间 NOW()
+        // 判断，未到期/永久封禁/已并发释放时返回 0），释放成功后重查放行本次请求。
+        // 这里不做定时扫描——每个被封账号在下一次携带令牌的请求或登录时自然触发判断。
+        Long userId = mapper.selectExistingIdByUuid(userUuid);
+        if (userId != null && mapper.releaseExpiredBan(userId) > 0) {
+            return mapper.selectIdByUuid(userUuid);
+        }
+        return null;
     }
 }

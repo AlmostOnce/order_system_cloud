@@ -62,6 +62,11 @@ public class NotificationPreferenceServiceImpl implements NotificationPreference
         }
         List<NotificationPreferenceVO> items = new ArrayList<>(NotificationCategory.values().length);
         for (NotificationCategory category : NotificationCategory.values()) {
+            // SYSTEM 是平台治理分类（如违规处罚警告）：不是用户可选的偏好，
+            // 不出现在设置列表里，避免用户以为能关掉处罚告知。
+            if (category == NotificationCategory.SYSTEM) {
+                continue;
+            }
             items.add(new NotificationPreferenceVO(
                     category.code(),
                     category.label(),
@@ -93,6 +98,10 @@ public class NotificationPreferenceServiceImpl implements NotificationPreference
             NotificationCategory category = NotificationCategory.fromCode(item.category());
             if (category == null) {
                 throw new BusinessException(CommonErrorCode.BAD_REQUEST, "通知类型不正确");
+            }
+            if (category == NotificationCategory.SYSTEM) {
+                // 治理通知不可关闭：处罚告知是平台的正式义务，写库会造成"已关"假象。
+                throw new BusinessException(CommonErrorCode.BAD_REQUEST, "该类通知不可关闭");
             }
             if (item.enabled() == null) {
                 // 客户端漏传开关状态时拒绝，不能默认成关闭或开启，否则会静默改变用户选择。

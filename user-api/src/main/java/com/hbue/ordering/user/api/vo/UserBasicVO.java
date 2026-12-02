@@ -69,16 +69,25 @@ public class UserBasicVO {
      */
     private LocalDateTime deletionEffectiveAt;
 
+    /**
+     * 最近的凭据版本变更是否为「管理员强制下线」。
+     *
+     * <p>刷新令牌时凭据版本不一致即会话失效，认证服务据此选择提示文案：
+     * true 返回「账号已被强制下线」，false 维持「登录密码已重置」等原有语义。
+     * 该字段只描述失效原因，不影响令牌签发逻辑。</p>
+     */
+    private boolean sessionRevoked;
+
     public UserBasicVO(Long userId, String userUuid, String userNo, String username, String roleCode) {
-        // 新增注销字段后全参构造器参数增加，这里显式补全默认值，保持旧调用方兼容。
-        this(userId, 0L, false, userUuid, userNo, username, roleCode, false, null);
+        // 新增失效原因字段后全参构造器参数增加，这里显式补全默认值，保持旧调用方兼容。
+        this(userId, 0L, false, userUuid, userNo, username, roleCode, false, null, false);
     }
 
     public UserBasicVO(Long userId, String username, String roleCode) {
-        this(userId, 0L, false, null, null, username, roleCode, false, null);
+        this(userId, 0L, false, null, null, username, roleCode, false, null, false);
     }
 
     public UserBasicVO(Long userId, long version, String uuid, String userNo, String username, String role) {
-        this(userId, version, false, uuid, userNo, username, role, false, null);
+        this(userId, version, false, uuid, userNo, username, role, false, null, false);
     }
 }

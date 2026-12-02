@@ -28,7 +28,10 @@ class UserAccountLoginTest {
     private final UserServiceImpl service = new UserServiceImpl(passwords,
             mock(UserDataScopeService.class), mock(ManagementAuditLogger.class),
             mock(com.hbue.ordering.user.service.EmailVerification.class), ownership,
-            org.mockito.Mockito.mock(com.hbue.ordering.common.web.media.ManagedFileClient.class));
+            org.mockito.Mockito.mock(com.hbue.ordering.common.web.media.ManagedFileClient.class),
+            org.mockito.Mockito.mock(com.hbue.ordering.user.mapper.UserViolationMapper.class),
+            org.mockito.Mockito.mock(com.hbue.ordering.user.client.ViolationWarningClient.class),
+            "test-internal-token");
 
     UserAccountLoginTest() {
         ReflectionTestUtils.setField(service, "baseMapper", mapper);
@@ -53,6 +56,51 @@ class UserAccountLoginTest {
         wrong.setAccount("1234567890");
         wrong.setPassword("incorrect");
         assertThrows(BusinessException.class, () -> service.authenticate(wrong));
+    }
+
+    /**
+     * 惰性解封（违规处置方案 §2.3）：封禁已到期的账号登录时自动恢复并放行本次登录。
+     */
+    @Test
+    void shouldReleaseExpiredBanAndAuthenticateOnLogin() {
+        UserDO banned = new UserDO();
+        banned.setUserId(9L);
+        banned.setUserNo("1234567890");
+        banned.setStatus(0);
+        banned.setPasswordHash("hash");
+        UserDO released = new UserDO();
+        released.setUserNo("1234567890");
+        released.setStatus(1);
+        released.setPasswordHash("hash");
+        when(mapper.selectByAccountForLogin("1234567890")).thenReturn(banned, released);
+        when(mapper.releaseExpiredBan(9L)).thenReturn(1);
+        when(passwords.matches("password", "hash")).thenReturn(true);
+
+        UserPasswordVerifyCommand command = new UserPasswordVerifyCommand();
+        command.setAccount("1234567890");
+        command.setPassword("password");
+        assertEquals("1234567890", service.authenticate(command).getUserNo());
+        verify(mapper).releaseExpiredBan(9L);
+    }
+
+    /**
+     * 惰性解封：封禁未到期（条件更新返回 0）时维持拒绝，且不泄露"账号被封"的细节。
+     */
+    @Test
+    void shouldRejectLoginWhenBanNotExpired() {
+        UserDO banned = new UserDO();
+        banned.setUserId(9L);
+        banned.setUserNo("1234567890");
+        banned.setStatus(0);
+        banned.setPasswordHash("hash");
+        when(mapper.selectByAccountForLogin("1234567890")).thenReturn(banned);
+        when(mapper.releaseExpiredBan(9L)).thenReturn(0);
+
+        UserPasswordVerifyCommand command = new UserPasswordVerifyCommand();
+        command.setAccount("1234567890");
+        command.setPassword("password");
+        assertThrows(BusinessException.class, () -> service.authenticate(command));
+        verify(passwords, never()).matches(anyString(), anyString());
     }
 
     @Test

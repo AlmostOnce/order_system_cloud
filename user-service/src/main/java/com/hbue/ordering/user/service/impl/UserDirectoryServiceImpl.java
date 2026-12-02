@@ -402,6 +402,7 @@ public class UserDirectoryServiceImpl implements UserDirectoryService {
                 user.getUsername(),
                 user.getRoleCode(),
                 user.getStatus(),
+                user.getBannedUntil(),
                 maskEmail(user.getEmail()),
                 user.getEmailVerifiedAt() != null,
                 user.getCreatedAt()

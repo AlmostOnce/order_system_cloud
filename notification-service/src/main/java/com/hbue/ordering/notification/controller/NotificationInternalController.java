@@ -6,9 +6,11 @@ import com.hbue.ordering.notification.dto.CouponExpiryNotificationRequest;
 import com.hbue.ordering.notification.dto.ReviewDiscussionNotificationRequest;
 import com.hbue.ordering.notification.dto.SupportReplyNotificationRequest;
 import com.hbue.ordering.notification.dto.SupportStatusNotificationRequest;
+import com.hbue.ordering.notification.dto.ViolationWarningNotificationRequest;
 import com.hbue.ordering.notification.service.impl.CouponExpiryNotificationService;
 import com.hbue.ordering.notification.service.impl.ReviewDiscussionNotificationService;
 import com.hbue.ordering.notification.service.impl.SupportNotificationService;
+import com.hbue.ordering.notification.service.impl.ViolationNotificationService;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -50,21 +52,29 @@ public class NotificationInternalController {
     private final ReviewDiscussionNotificationService reviewDiscussionNotificationService;
 
     /**
+     * 平台治理警告通知业务服务。
+     */
+    private final ViolationNotificationService violationNotificationService;
+
+    /**
      * 创建通知内部接口控制器。
      *
      * @param supportNotificationService           支持回复通知业务服务
      * @param internalScopeTokenVerifier           服务间共享密钥校验器
      * @param couponExpiryNotificationService      优惠券到期提醒业务服务
      * @param reviewDiscussionNotificationService  评价评论提醒业务服务
+     * @param violationNotificationService         平台治理警告通知业务服务
      */
     public NotificationInternalController(SupportNotificationService supportNotificationService,
                                           InternalScopeTokenVerifier internalScopeTokenVerifier,
                                           CouponExpiryNotificationService couponExpiryNotificationService,
-                                          ReviewDiscussionNotificationService reviewDiscussionNotificationService) {
+                                          ReviewDiscussionNotificationService reviewDiscussionNotificationService,
+                                          ViolationNotificationService violationNotificationService) {
         this.supportNotificationService = supportNotificationService;
         this.internalScopeTokenVerifier = internalScopeTokenVerifier;
         this.couponExpiryNotificationService = couponExpiryNotificationService;
         this.reviewDiscussionNotificationService = reviewDiscussionNotificationService;
+        this.violationNotificationService = violationNotificationService;
     }
 
     /**
@@ -138,6 +148,25 @@ public class NotificationInternalController {
             @RequestBody ReviewDiscussionNotificationRequest request) {
         internalScopeTokenVerifier.verify(internalToken);
         reviewDiscussionNotificationService.send(request);
+        return ApiResponse.success(null);
+    }
+
+    /**
+     * 写入并推送平台治理警告站内信（违规处置方案 §3.2）。
+     *
+     * <p>由用户服务处罚升级制在首违警告时调用。事件标识取前科记录 ID，
+     * 同一前科重试只落一条；分类为 SYSTEM，不受用户偏好控制、不可关闭。</p>
+     *
+     * @param internalToken 服务间共享密钥
+     * @param request       幂等事件与正文
+     * @return 处理成功响应
+     */
+    @PostMapping("/violation-warning")
+    public ApiResponse<Void> violationWarning(
+            @RequestHeader(value = "X-Internal-Token", required = false) String internalToken,
+            @RequestBody ViolationWarningNotificationRequest request) {
+        internalScopeTokenVerifier.verify(internalToken);
+        violationNotificationService.sendViolationWarning(request);
         return ApiResponse.success(null);
     }
 }

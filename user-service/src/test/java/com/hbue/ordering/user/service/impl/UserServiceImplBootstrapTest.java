@@ -52,7 +52,10 @@ class UserServiceImplBootstrapTest {
                 auditLogger,
                 org.mockito.Mockito.mock(com.hbue.ordering.user.service.EmailVerification.class)
                 , org.mockito.Mockito.mock(com.hbue.ordering.user.service.EmailOwnershipService.class)
-                , org.mockito.Mockito.mock(com.hbue.ordering.common.web.media.ManagedFileClient.class));
+                , org.mockito.Mockito.mock(com.hbue.ordering.common.web.media.ManagedFileClient.class)
+                , org.mockito.Mockito.mock(com.hbue.ordering.user.mapper.UserViolationMapper.class)
+                , org.mockito.Mockito.mock(com.hbue.ordering.user.client.ViolationWarningClient.class)
+                , "test-internal-token");
         ReflectionTestUtils.setField(userService, "baseMapper", userMapper);
     }
 

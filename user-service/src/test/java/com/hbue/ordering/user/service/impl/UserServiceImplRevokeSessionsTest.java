@@ -65,7 +65,10 @@ class UserServiceImplRevokeSessionsTest {
                 auditLogger,
                 org.mockito.Mockito.mock(com.hbue.ordering.user.service.EmailVerification.class),
                 org.mockito.Mockito.mock(com.hbue.ordering.user.service.EmailOwnershipService.class),
-                org.mockito.Mockito.mock(com.hbue.ordering.common.web.media.ManagedFileClient.class));
+                org.mockito.Mockito.mock(com.hbue.ordering.common.web.media.ManagedFileClient.class),
+                org.mockito.Mockito.mock(com.hbue.ordering.user.mapper.UserViolationMapper.class),
+                org.mockito.Mockito.mock(com.hbue.ordering.user.client.ViolationWarningClient.class),
+                "test-internal-token");
         ReflectionTestUtils.setField(userService, "baseMapper", userMapper);
     }
 
@@ -156,6 +159,9 @@ class UserServiceImplRevokeSessionsTest {
         String sqlSet = String.join(",", ((UpdateWrapper<UserDO>) wrapperCaptor.getValue()).getSqlSet());
         assertTrue(sqlSet.contains("credential_version = credential_version + 1"),
                 "下线必须递增凭据版本，实际 SET 子句：" + sqlSet);
+        // 会话失效原因标记：这是全系统唯一写该列的路径，认证服务靠它区分「被踢」与「改密」。
+        assertTrue(sqlSet.contains("sessions_revoked_at"),
+                "下线必须写入被踢标记（sessions_revoked_at），实际 SET 子句：" + sqlSet);
         assertTrue(!sqlSet.contains("status"), "下线不该改账号状态，实际 SET 子句：" + sqlSet);
         assertTrue(!sqlSet.contains("role_code"), "下线不该改角色，实际 SET 子句：" + sqlSet);
 

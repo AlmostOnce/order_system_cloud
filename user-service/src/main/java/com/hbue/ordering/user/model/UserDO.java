@@ -104,6 +104,27 @@ public class UserDO {
     private Integer status;
 
     /**
+     * 封禁截止时间（违规处置方案 §2.1）。
+     *
+     * <p>仅 {@code status=0} 时有意义：NULL 表示永久封禁，非空表示到期自动解封
+     * （登录/令牌刷新路径按服务器时间惰性判断，不做定时扫描）。{@code status=1}
+     * 时该列必须为空——解封动作由服务端显式清空，保证列状态与语义一致。</p>
+     */
+    @TableField("banned_until")
+    private LocalDateTime bannedUntil;
+
+    /**
+     * 最近一次被管理员强制下线的时间（会话失效原因标记）。
+     *
+     * <p>只由强制下线（revokeUserSessions）写入；改密码、邮箱验证、注销申请、
+     * 注销生效、改角色等其它会递增 {@code credential_version} 的操作一律清空。
+     * 这样凭据版本不一致时，认证服务能据此区分「被踢下线」与「密码重置」，
+     * 让客户端展示准确的提示文案，而不是一律误报成密码重置。</p>
+     */
+    @TableField("sessions_revoked_at")
+    private LocalDateTime sessionsRevokedAt;
+
+    /**
      * 乐观锁版本号。
      */
     @Version

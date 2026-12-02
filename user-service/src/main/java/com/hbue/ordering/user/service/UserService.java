@@ -9,6 +9,8 @@ import com.hbue.ordering.user.dto.request.UpdateProfileRequest;
 import com.hbue.ordering.user.model.UserDO;
 import com.hbue.ordering.user.vo.UserProfileVO;
 
+import java.time.LocalDateTime;
+
 /**
  * 用户业务服务契约。
  *
@@ -121,23 +123,30 @@ public interface UserService extends IService<UserDO> {
     );
 
     /**
-     * 启用或禁用指定账号。
+     * 封禁或解封指定账号（违规处置方案 §2）。
      *
      * <p>账号生命周期是技术角色的职责（角色权限设计 §3.3），只改
-     * {@code users.status}，不触碰业务数据。受硬约束③保护：禁止禁用
-     * **最后一个处于启用状态的** {@code SYSTEM_ADMIN}（对外表现为 409），
-     * 避免系统进入"无人可管理"的死局。目标用户不存在返回 404，
+     * {@code users.status} 与 {@code users.banned_until}，不触碰业务数据。
+     * 受硬约束③保护：禁止封禁**最后一个处于启用状态的** {@code SYSTEM_ADMIN}
+     * （对外表现为 409），避免系统进入"无人可管理"的死局。目标用户不存在返回 404，
      * 目标状态不是 0/1 返回 400。</p>
+     *
+     * <p>量刑语义：封禁时可携带 {@code bannedUntil} 作为截止时间（NULL 表示永久封禁），
+     * 解封时必须缺省；给出的截止时间必须晚于服务器当前时间。封禁即时生效——身份内部
+     * 查询按 {@code status=1} 过滤，被封账号的存量令牌在下一次请求即 401、登录被拦；
+     * 到期不靠定时扫描，由登录/令牌刷新路径惰性判断自动解封（见 {@code releaseExpiredBan}）。</p>
      *
      * @param operatorId   操作者用户 ID
      * @param targetUserId 目标用户 ID
-     * @param status       目标状态：1 启用，0 禁用
-     * @throws com.hbue.ordering.common.core.exception.BusinessException 目标状态无效、目标用户不存在或禁用最后一个启用的系统管理员时抛出
+     * @param status       目标状态：1 启用（解封），0 封禁
+     * @param bannedUntil  封禁截止时间：仅封禁时有意义，缺省表示永久封禁；解封时必须为 null
+     * @throws com.hbue.ordering.common.core.exception.BusinessException 目标状态无效、解封携带截止时间、截止时间在过去、目标用户不存在或封禁最后一个启用的系统管理员时抛出
      */
     void updateUserStatus(
             Long operatorId,
             Long targetUserId,
-            Integer status
+            Integer status,
+            LocalDateTime bannedUntil
     );
 
     /**
@@ -158,12 +167,17 @@ public interface UserService extends IService<UserDO> {
     );
 
     /**
-     * 一键重置指定账号的违规头像（台账 B4）。
+     * 一键重置指定账号的违规头像，并按处罚升级制自动量刑（台账 B4 + 违规处置方案 §3）。
      *
      * <p>处置动作含四步：把头像的内容对象键写入文件服务黑名单（同一张图换任何文件键、
      * 传到任何业务位都进不来）→ 逻辑删除原文件并按引用情况回收物理文件（直链立即 404）
      * → 清空 {@code avatar_file_key}（评论/评价读实时头像，全端展示立即回落默认头像）
      * → 审计 {@code USER_AVATAR_RESET} 记录原文件键。目标未设置自定义头像返回 409。</p>
+     *
+     * <p>处置成功后进入升级制量刑：查该用户 AVATAR 类型最近 30 天的前科，首违发警告
+     * 通知（尽力而为，失败不阻断），30 天内再犯自动封禁 7 天（目标已封禁或最后一个
+     * 启用的系统管理员时降级为警告）；每次处置都记一条 {@code user_violation} 前科，
+     * 只有「封禁头像」计数，管理员手动封禁不进前科。</p>
      *
      * <p>已知可接受的瑕疵：图片组是 {@code public, max-age=3600} 缓存，重置后部分浏览器
      * 最长 1 小时内仍显示旧头像，缓存到期后自动消失；这不是缺陷，是分级缓存的既定代价。</p>

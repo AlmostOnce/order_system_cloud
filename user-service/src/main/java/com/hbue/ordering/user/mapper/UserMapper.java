@@ -39,7 +39,7 @@ public interface UserMapper extends BaseMapper<UserDO> {
 
     @Update("""
             UPDATE users SET password_hash=#{hash}, credential_version=credential_version+1,
-                version=version+1, updated_at=NOW()
+                version=version+1, updated_at=NOW(), sessions_revoked_at=NULL
             WHERE user_id=#{id} AND email=#{email} AND credential_version=#{credentialVersion}
                 AND status=1 AND deleted_at IS NULL
             """)
@@ -94,6 +94,26 @@ public interface UserMapper extends BaseMapper<UserDO> {
 
     @Select("SELECT user_id FROM users WHERE user_uuid = #{userUuid} AND status = 1 AND deleted_at IS NULL")
     Long selectIdByUuid(@Param("userUuid") String userUuid);
+
+    /**
+     * 释放单个已到期的封禁：登录/令牌刷新路径的惰性解封（违规处置方案 §2.3）。
+     *
+     * <p>条件同时要求 {@code status=0}、截止时间非空且已到期（以数据库服务器时间
+     * NOW() 为准，不信任应用服务器时钟），可安全重试：未到期、已永久封禁或已被
+     * 并发释放时返回 0，调用方不报错。定时解封扫描明确不做，本方法是唯一自动解封通道。</p>
+     *
+     * @param userId 用户 ID
+     * @return 实际更新的行数；0 表示封禁未到期或已被并发处理
+     */
+    @Update("""
+            UPDATE users
+            SET status = 1, banned_until = NULL, version = version + 1, updated_at = NOW()
+            WHERE user_id = #{userId}
+              AND status = 0
+              AND banned_until IS NOT NULL
+              AND banned_until <= NOW()
+            """)
+    int releaseExpiredBan(@Param("userId") Long userId);
 
     @Select("SELECT user_id FROM users WHERE user_uuid = #{userUuid} AND deleted_at IS NULL")
     Long selectExistingIdByUuid(@Param("userUuid") String userUuid);
@@ -155,6 +175,7 @@ public interface UserMapper extends BaseMapper<UserDO> {
                 avatar_file_key,
                 status,
                 version,
+                sessions_revoked_at,
                 created_at,
                 updated_at,
                 deleted_at,
@@ -395,7 +416,8 @@ public interface UserMapper extends BaseMapper<UserDO> {
 
     @Update("""
             UPDATE users SET email=#{email},email_verified_at=CURRENT_TIMESTAMP,
-              credential_version=credential_version+1,version=version+1,updated_at=CURRENT_TIMESTAMP
+              credential_version=credential_version+1,version=version+1,updated_at=CURRENT_TIMESTAMP,
+              sessions_revoked_at=NULL
             WHERE user_id=#{id} AND email_verified_at IS NULL AND status=1 AND deleted_at IS NULL
             """)
     int completeEmailEnrollment(@Param("id") Long id, @Param("email") String email);
@@ -459,6 +481,7 @@ public interface UserMapper extends BaseMapper<UserDO> {
                 deletion_reminded_at = NULL,
                 credential_version = credential_version + 1,
                 version = version + 1,
+                sessions_revoked_at = NULL,
                 updated_at = NOW()
             WHERE user_id = #{userId}
               AND status = 1
@@ -591,6 +614,7 @@ public interface UserMapper extends BaseMapper<UserDO> {
                 deleted_at = #{deletedAt},
                 credential_version = credential_version + 1,
                 version = version + 1,
+                sessions_revoked_at = NULL,
                 updated_at = NOW()
             WHERE user_id = #{userId}
               AND status = 1
@@ -623,7 +647,7 @@ public interface UserMapper extends BaseMapper<UserDO> {
             <script>
             SELECT
                 user_id, user_uuid, user_no, username, role_code, email,
-                email_verified_at, status, created_at
+                email_verified_at, status, banned_until, created_at
             FROM users
             WHERE deleted_at IS NULL
             <if test="roleCode != null">AND role_code = #{roleCode}</if>
@@ -669,7 +693,7 @@ public interface UserMapper extends BaseMapper<UserDO> {
             <script>
             SELECT
                 user_id, user_uuid, user_no, username, role_code, email,
-                email_verified_at, status, created_at
+                email_verified_at, status, banned_until, created_at
             FROM users
             WHERE deleted_at IS NULL
               AND role_code IN
@@ -720,7 +744,7 @@ public interface UserMapper extends BaseMapper<UserDO> {
             <script>
             SELECT
                 u.user_id, u.user_uuid, u.user_no, u.username, u.role_code, u.email,
-                u.email_verified_at, u.status, u.created_at
+                u.email_verified_at, u.status, u.banned_until, u.created_at
             FROM users u
             WHERE u.deleted_at IS NULL
               AND u.role_code IN
