@@ -2,8 +2,11 @@ package com.hbue.ordering.audit.messaging;
 
 import com.hbue.ordering.audit.service.AuditLogService;
 import com.hbue.ordering.common.web.audit.AuditEvent;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.messaging.Message;
 import org.springframework.messaging.support.ErrorMessage;
 
 import java.util.function.Consumer;
@@ -26,6 +29,14 @@ import java.util.function.Consumer;
  */
 @Configuration(proxyBeanMethods = false)
 public class AuditLogMessaging {
+
+    /**
+     * 本类日志对象。
+     *
+     * <p>消费失败必须在这里留一条 ERROR：错误处理器把异常抛回 Binder 后，重试过程由
+     * 中间件接管，应用侧不再有其它可见痕迹；没有这行日志，重试耗尽进死信时线上完全无感。</p>
+     */
+    private static final Logger LOG = LoggerFactory.getLogger(AuditLogMessaging.class);
 
     /**
      * 审计流水服务。
@@ -65,7 +76,34 @@ public class AuditLogMessaging {
     @Bean
     public Consumer<ErrorMessage> auditLogRetryError() {
         return error -> {
-            throw new IllegalStateException("审计事件入库失败，交由 RocketMQ 重试", error.getPayload());
+            // ErrorMessage 的载荷是异常本身，原始事件要从 getOriginalMessage() 里取。
+            Throwable cause = error.getPayload();
+            AuditEvent event = originalEvent(error);
+            if (event != null) {
+                LOG.error("审计事件入库失败，交由 RocketMQ 重试 eventId={} action={} service={} targetType={}",
+                        event.eventId(), event.action(), event.serviceName(), event.targetType(), cause);
+            } else {
+                // 取不到原始事件说明失败发生在反序列化阶段，只能记录异常本身。
+                LOG.error("审计事件入库失败且无法解析原始事件，交由 RocketMQ 重试", cause);
+            }
+            throw new IllegalStateException("审计事件入库失败，交由 RocketMQ 重试", cause);
         };
+    }
+
+    /**
+     * 从错误消息中还原原始审计事件。
+     *
+     * <p>反序列化失败时原始载荷不是 {@link AuditEvent}，此处返回 null，由调用方退化为
+     * 只记录异常，避免因强制类型转换再抛一个无关异常。</p>
+     *
+     * @param error 错误消息
+     * @return 原始审计事件；无法还原时为 null
+     */
+    private static AuditEvent originalEvent(ErrorMessage error) {
+        Message<?> original = error.getOriginalMessage();
+        if (original != null && original.getPayload() instanceof AuditEvent event) {
+            return event;
+        }
+        return null;
     }
 }

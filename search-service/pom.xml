@@ -90,6 +90,17 @@
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
         </dependency>
+
+        <!--
+            测试依赖：SearchIndexBootstrapTest 用到 JUnit 5 与 Mockito，
+            两者都由 spring-boot-starter-test 提供，版本由根 pom 的 BOM 管理。
+            只影响 test 范围，不会进入运行期依赖。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
     <build>
         <plugins>

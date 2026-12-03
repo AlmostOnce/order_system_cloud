@@ -1,4 +1,5 @@
 package com.hbue.ordering.user.controller;
+import com.hbue.ordering.common.web.audit.AuditCoverageExempt;
 
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.user.dto.request.UserStatusUpdateRequest;
@@ -57,6 +58,7 @@ public class UserStatusAdministrationController {
      * @return 无数据的成功响应
      * @throws com.hbue.ordering.common.core.exception.BusinessException 状态不合法、解封携带截止时间、截止时间在过去、目标用户不存在或封禁最后一个启用的系统管理员时由统一异常处理转换为响应
      */
+    @AuditCoverageExempt("UserServiceImpl 已记 USER_STATUS_UPDATE")
     @PatchMapping("/{userUuid}/status")
     public ApiResponse<Void> updateUserStatus(
             @AuthenticationPrincipal Jwt jwt,

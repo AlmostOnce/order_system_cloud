@@ -74,6 +74,25 @@ public class PaymentServiceImpl
         this.paymentGate = gate;
     }
 
+    /**
+     * 管理操作审计记录器。
+     *
+     * <p>支付回调没有 JWT 认证上下文，不能依赖 {@code @Audited} 切面自动采集，
+     * 只能手动记录并显式传入支付单上的用户 ID。setter 注入与 paymentGate 保持一致，
+     * 单元测试直接 new 本类时字段为 null，审计入口全部做了空值保护。</p>
+     */
+    private com.hbue.ordering.common.web.audit.ManagementAuditLogger auditLogger;
+
+    /**
+     * 注入审计记录器。
+     *
+     * @param auditLogger 审计记录器
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setAuditLogger(com.hbue.ordering.common.web.audit.ManagementAuditLogger auditLogger) {
+        this.auditLogger = auditLogger;
+    }
+
     private static final Logger log = LoggerFactory.getLogger(
             PaymentServiceImpl.class
     );
@@ -118,6 +137,21 @@ public class PaymentServiceImpl
      * 余额扣款流水的业务类型。
      */
     private static final String BALANCE_BIZ_TYPE = "PAYMENT";
+
+    /**
+     * 支付成功的审计动作码。
+     */
+    private static final String AUDIT_PAYMENT_SUCCESS = "PAYMENT_SUCCESS";
+
+    /**
+     * 渠道通知被拒绝的审计动作码。
+     */
+    private static final String AUDIT_PAYMENT_REJECT = "PAYMENT_NOTIFY_REJECT";
+
+    /**
+     * 资金类审计的目标类型。
+     */
+    private static final String AUDIT_TARGET_PAYMENT = "PAYMENT";
 
     /**
      * 订单服务内部客户端。
@@ -378,6 +412,9 @@ public class PaymentServiceImpl
         );
         if (paymentDO == null) {
             log.warn("渠道通知找不到支付单，paymentNo={}", request.getPaymentNo());
+            // 找不到支付单通常是伪造回调或渠道串单，留痕后仍按原逻辑返回失败。
+            auditPayment(null, AUDIT_PAYMENT_REJECT, request.getPaymentNo(), false,
+                    CommonErrorCode.NOT_FOUND.code(), null);
             return ApiResponse.failure(
                     CommonErrorCode.NOT_FOUND,
                     "支付单不存在"
@@ -391,6 +428,9 @@ public class PaymentServiceImpl
             log.warn("渠道通知验签失败，paymentNo={}，channelCode={}",
                     request.getPaymentNo(),
                     paymentDO.getChannelCode());
+            // 验签失败是资金安全事件，必须能按支付单号回溯尝试次数与来源。
+            auditPayment(null, AUDIT_PAYMENT_REJECT, request.getPaymentNo(), false,
+                    CommonErrorCode.UNAUTHORIZED.code(), null);
             return ApiResponse.failure(
                     CommonErrorCode.UNAUTHORIZED,
                     "回调验签失败"
@@ -429,6 +469,9 @@ public class PaymentServiceImpl
                     paymentDO.getPaymentNo(),
                     paymentDO.getAmount(),
                     request.getPaidAmount());
+            // 金额不一致可能是渠道改价、串单或篡改，记录应付与实际金额便于对账。
+            auditPayment(paymentDO.getUserId(), AUDIT_PAYMENT_REJECT, paymentDO.getPaymentNo(), false,
+                    CommonErrorCode.CONFLICT.code(), request.getPaidAmount());
             return ApiResponse.failure(
                     CommonErrorCode.CONFLICT,
                     "回调金额与应付金额不一致"
@@ -440,6 +483,8 @@ public class PaymentServiceImpl
             OrderInternalDTO order = queryOrderInternal(paymentDO.getOrderId(), paymentDO.getUserId());
             if (order.getPaymentExpiresAt() == null || System.currentTimeMillis() >= order.getPaymentExpiresAt()) {
                 // 无真实外部扣款的演示渠道可直接拒绝迟到成功，真实渠道必须实现关单/退款协议。
+                auditPayment(paymentDO.getUserId(), AUDIT_PAYMENT_REJECT, paymentDO.getPaymentNo(), false,
+                        CommonErrorCode.CONFLICT.code(), null);
                 return ApiResponse.failure(CommonErrorCode.CONFLICT, "支付通知已超过订单支付期限");
             }
         }
@@ -460,6 +505,8 @@ public class PaymentServiceImpl
 
         // 本线程是唯一赢家，负责推进订单状态。
         advanceOrderPaid(paymentDO);
+        // 只有条件更新赢家才记成功：并发回调的失败者会在上面走幂等分支，不重复记账。
+        auditPayment(paymentDO.getUserId(), AUDIT_PAYMENT_SUCCESS, paymentDO.getPaymentNo(), true, null, paidAmount);
         log.info("支付成功，paymentNo={}，orderId={}，实收={}",
                 paymentDO.getPaymentNo(),
                 paymentDO.getOrderId(),
@@ -779,5 +826,32 @@ public class PaymentServiceImpl
         if (paid && paidAt == null)
             throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "成功支付记录缺少成功时间");
         return new PaymentCloseResult(paid ? "PAID" : "CLOSED", paidAt);
+    }
+
+    /**
+     * 记录一次资金类审计。
+     *
+     * <p>支付回调线程没有认证上下文，操作者 ID 必须由调用方显式传入；找不到支付单或
+     * 验签失败时传 null，按匿名记录。审计失败只打 WARN，不能因为审计组件异常让回调失败——
+     * 回调失败会触发渠道重试，反而放大资金风险。</p>
+     *
+     * @param actorUserId 支付单所属用户 ID，无法确定时为 null
+     * @param action      动作码
+     * @param paymentNo   支付单号
+     * @param success     是否成功
+     * @param errorCode   失败时的业务错误码
+     * @param after       结果快照（金额等），失败场景可为 null
+     */
+    private void auditPayment(Long actorUserId, String action, String paymentNo,
+                              boolean success, String errorCode, Object after) {
+        if (auditLogger == null) {
+            return;
+        }
+        try {
+            auditLogger.record(actorUserId, action, AUDIT_TARGET_PAYMENT, paymentNo,
+                    null, after, success, errorCode);
+        } catch (RuntimeException ex) {
+            log.warn("支付审计记录失败 action={} paymentNo={}", action, paymentNo, ex);
+        }
     }
 }

@@ -1,26 +1,32 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  审计日志的公共配置，随 common-web 分发。
+  审计与业务日志的公共配置，随 common-web 分发。
 
-  各服务的 logback-spring.xml 只需 <include resource="audit-logback.xml"/>，
-  不再各自复制一份 appender 配置——改保留期或滚动策略只改这里。
+  各服务的 logback-spring.xml 只需 <include resource="audit-logback.xml"/>，并在 root 上
+  引用 CONSOLE / SERVICE_FILE，不再各自复制一份 appender 配置——改保留期或滚动策略
+  只改这里。
 
-  两个通道：
+  三个通道：
   - AUDIT：审计事实，单独落文件并进控制台，供归档与人工回溯；
-  - AUDIT_TRANSPORT：投递失败等运维告警，只进控制台，不写审计事实文件。
+  - AUDIT_TRANSPORT：投递失败等运维告警，只进控制台，不写审计事实文件；
+  - SERVICE_FILE：业务日志落盘，供容器或本机控制台被清空后仍能回溯。
 
   审计事实与数据库是「互不替代」的关系：库供页面检索，文件是进程崩溃时仍然存在的
   最后一道痕迹。
+
+  日志格式统一带 [requestId]：网关生成、Feign 透传、RequestIdFilter 写入 MDC，
+  跨服务排障靠这一个值把同一次请求的日志串起来。
 -->
 <configuration>
 
     <springProperty scope="context" name="APP_NAME" source="spring.application.name" defaultValue="app"/>
 
     <property name="AUDIT_LOG_PATH" value="${AUDIT_LOG_PATH:-logs/audit/${APP_NAME}-audit.log}"/>
+    <property name="SERVICE_LOG_PATH" value="${SERVICE_LOG_PATH:-logs/service/${APP_NAME}.log}"/>
 
     <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
         <encoder>
-            <pattern>%d{HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n</pattern>
+            <pattern>%d{HH:mm:ss.SSS} %-5level [%thread] [%X{requestId:-}] %logger{36} - %msg%n</pattern>
             <charset>UTF-8</charset>
         </encoder>
     </appender>
@@ -35,7 +41,7 @@
             <totalSizeCap>5GB</totalSizeCap>
         </rollingPolicy>
         <encoder>
-            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %msg%n</pattern>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [%X{requestId:-}] %msg%n</pattern>
             <charset>UTF-8</charset>
         </encoder>
     </appender>
@@ -50,6 +56,28 @@
         <neverBlock>true</neverBlock>
         <includeCallerData>false</includeCallerData>
         <appender-ref ref="AUDIT_FILE"/>
+    </appender>
+
+    <!--
+      业务日志落盘：控制台会被容器重启清空，本地 IDE 控制台也会被下一次运行覆盖，
+      排障时经常只剩「刚才好像报了个错」。保留 30 天、单文件 50MB、总量 5GB，
+      足够覆盖一次问题定位周期，又不会把磁盘写满。
+
+      刻意用同步 appender：业务日志丢一条可能正好丢掉根因，不能像审计那样在队列满时
+      丢弃最旧事件；同步写文件的耗时由操作系统页缓存吸收，量级远小于一次数据库访问。
+    -->
+    <appender name="SERVICE_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${SERVICE_LOG_PATH}</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${SERVICE_LOG_PATH}.%d{yyyy-MM-dd}.%i.gz</fileNamePattern>
+            <maxFileSize>50MB</maxFileSize>
+            <maxHistory>30</maxHistory>
+            <totalSizeCap>5GB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [%X{requestId:-}] %logger{36} - %msg%n</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
     </appender>
 
     <!-- additivity=false：审计行不再冒泡到 root，避免在业务日志里重复一遍。 -->

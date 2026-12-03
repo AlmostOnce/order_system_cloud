@@ -114,7 +114,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
 security:
   jwt:
     issuer: http://localhost:9094

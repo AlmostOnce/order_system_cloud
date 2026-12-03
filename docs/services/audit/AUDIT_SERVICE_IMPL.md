@@ -1037,6 +1037,52 @@ REVOKE ALL PRIVILEGES ON audit_db.* FROM 'statistics_service'@'%';
    若是灰度环境需回退该提交或把 `function.definition` 只留销量两个函数）→ 启用 audit-service 消费。**两套消费不允许同时开**。
 4. 回收历史环境里可能授给 `statistics_service` 的 `audit_db` 权限。
 
+### 16.5 2026-12-03 日志与埋点改造补充
+
+- **投递改为异步**：`AuditPublisher` 使用单线程 + 2048 有界队列，业务线程只入队。原因是
+  `send-msg-timeout: 3000` 且 `send-type: Sync`，Broker 不可用时同步发送会让登录、下单多等 3 秒。
+  队列满时丢弃入库路径并写 `AUDIT_TRANSPORT`，本地审计文件仍保留。
+- **失败可判断**：投递失败写 `AUDIT_TRANSPORT`（含 `eventId/action/targetType`）并在审计文件写
+  `audit-undelivered`；消费失败在 `audit-service` 打 ERROR 后抛回 Binder，重试耗尽进 `%DLQ%audit-v1`。
+- **运行期语义**：MQ 不可用时，本地审计文件有完整行、`audit_db` 缺行。排障时先看审计文件是否出现
+  `audit-undelivered`，再看 `mqadmin consumerProgress -g audit-v1` 与死信主题，不要直接判定为「审计没记」。
+- **串联标识**：网关生成 `X-Request-Id` 并经 Feign 透传，审计行 `request_id` 与业务日志 `[requestId]` 同值；
+  `@Audited` 注解路径默认只记结果快照，需要变更前值时显式配置 `before`。
+
+### 16.6 2026-12-03 指标、导出与归档补充
+
+- **导出接口**：`GET /audit/admin/logs/export`，`SYSTEM_ADMIN` 专属，与列表查询共用同一套筛选条件
+  （`conditionWrapper` 抽取后两处复用，避免导出和页面看到的结果不一致）。上限 5000 条，超出返回 409
+  并提示缩小时间范围——不静默截断，否则用户会以为导全了。CSV 带 UTF-8 BOM 与 CRLF，Excel 直接打开不乱码。
+- **导出同样脱敏**：`AuditLogServiceImpl#toVO` 对 `before_state`/`after_state` 调用
+  `AuditMasker.maskJson` 再输出。写入侧脱敏只覆盖改造之后的行，历史行仍是明文；若只在页面脱敏，
+  导出就会成为绕过通道。
+- **导出留痕**：接口标注 `@Audited(action = "AUDIT_EXPORT", snapshot = false)`。导出是把审计搬出系统，
+  这个动作本身必须被审计。
+- **投递指标**：`audit.publish.success/failure/rejected/unavailable` 与 `audit.publish.queue.depth`
+  由 `AuditPublisher` 注册，`/actuator/metrics/` 可读。消费侧（本服务）暂未加指标，重试耗尽由
+  `AuditLogMessaging` 的 ERROR 日志与 `%DLQ%audit-v1` 反映。
+- **归档不在本服务内**：`audit_writer` 只有 `INSERT`/`SELECT`，删不了审计，这是 V1 迁移的设计前提。
+  归档由 `tools/archive-audit-logs.py` 用独立高权账号在库外执行，先导出 gzip CSV 并复核 sha256 与行数，
+  再按 5000 行分批删除，并把 `AUDIT_ARCHIVE` 写回本表留痕。180 天为保留期。
+
+### 16.7 写接口全量覆盖（兜底切面）
+
+- **动机**：对账 85 个控制器、151 个写接口后发现，逐个加 `@Audited` 会漏掉敏感平行路径
+  （典型是「支付密码找回确认」能改支付密码却无审计）与钱包充值等资金入口。安全要求不能依赖
+  「开发者记得加注解」。
+- **实现**：`common-web` 新增 `WriteAuditCoverageAspect`，切入所有 `*Controller` 方法，
+  对未被 `@Audited` 或 `@AuditCoverageExempt` 标注的写接口自动记录成功/失败各一条。
+  对账结果：151 = 47 显式 + 12 豁免 + 92 兜底，无遗漏。
+- **动作码推导**：类名去 `Controller` 与 `Administration/Internal/Management/Admin` 噪音词，
+  方法名驼峰拆词，下划线连接转大写。例：`CartController#addItem` → `CART_ADD_ITEM`。
+  新增写接口自动获得审计，不需要同步改动作码表。
+- **豁免**：登录、登出、订单状态推进、支付通知、退款执行、角色/范围/状态/会话治理、头像昵称重置
+  共 12 个接口在 Service 层已有更准确的前后状态记录，控制器方法标注 `@AuditCoverageExempt` 避免重复。
+- **容量风险**：全部写接口纳入后事件量显著上升（购物车、收藏、通知已读、聊天等高频操作）。
+  队列满时 `audit.publish.rejected` 增长、入库路径丢事件，本地审计文件仍完整。压测若确认撑不住，
+  应在切面内按动作码白名单采样，而不是关闭切面。
+
 ## 附录 A：文件清单
 
 ### 新增（`order_system_cloud`）

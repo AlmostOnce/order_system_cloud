@@ -1,4 +1,5 @@
 package com.hbue.ordering.user.controller;
+import com.hbue.ordering.common.web.audit.AuditCoverageExempt;
 
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.user.service.UserService;
@@ -55,6 +56,7 @@ public class UserSessionAdministrationController {
      * @return 无数据的成功响应
      * @throws com.hbue.ordering.common.core.exception.BusinessException 目标标识格式错误、目标账号不存在时由统一异常处理转换为响应
      */
+    @AuditCoverageExempt("UserServiceImpl 已记 USER_SESSION_REVOKE")
     @PostMapping("/{userUuid}/sessions/revoke")
     public ApiResponse<Void> revokeSessions(
             @AuthenticationPrincipal Jwt jwt,

@@ -1,4 +1,5 @@
 package com.hbue.ordering.user.controller;
+import com.hbue.ordering.common.web.audit.AuditCoverageExempt;
 
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.user.dto.request.UserScopeSaveRequest;
@@ -84,6 +85,7 @@ public class UserScopeAdministrationController {
      * @return 写入后的数据范围列表
      * @throws com.hbue.ordering.common.core.exception.BusinessException 范围超出操作者授权边界或引用对象不存在时由统一异常处理转换为响应
      */
+    @AuditCoverageExempt("UserScopeAdministrationServiceImpl 已记 USER_SCOPE_REPLACE")
     @PutMapping("/{userUuid}/scopes")
     public ApiResponse<List<UserScopeAdminVO>> replaceScopes(
             @AuthenticationPrincipal Jwt jwt,
@@ -110,6 +112,7 @@ public class UserScopeAdministrationController {
      * @return 空成功响应
      * @throws com.hbue.ordering.common.core.exception.BusinessException 范围不属于目标用户或超出操作者权限时由统一异常处理转换为响应
      */
+    @AuditCoverageExempt("UserScopeAdministrationServiceImpl 已记 USER_SCOPE_REVOKE")
     @DeleteMapping("/{userUuid}/scopes/{scopeId}")
     public ApiResponse<Void> revokeScope(
             @AuthenticationPrincipal Jwt jwt,

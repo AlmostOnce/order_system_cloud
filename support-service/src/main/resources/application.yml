@@ -85,7 +85,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
 
 springdoc:
   service-title: 帮助与反馈服务接口文档

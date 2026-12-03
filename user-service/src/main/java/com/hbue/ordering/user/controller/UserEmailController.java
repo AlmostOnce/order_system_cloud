@@ -1,6 +1,7 @@
 package com.hbue.ordering.user.controller;
 
 import com.hbue.ordering.common.response.ApiResponse;
+import com.hbue.ordering.common.web.audit.Audited;
 import com.hbue.ordering.user.dto.request.AuthorizeEmailChangeRequest;
 import com.hbue.ordering.user.dto.request.ChangeOwnEmailRequest;
 import com.hbue.ordering.user.dto.request.SendEmailCodeRequest;
@@ -52,6 +53,8 @@ public class UserEmailController {
     }
 
     @PutMapping
+    // 换绑邮箱会改变账号找回入口，属于账号安全事件；新邮箱属于个人信息，不记录快照。
+    @Audited(action = "USER_EMAIL_CHANGE", targetType = "ACCOUNT", snapshot = false)
     public ApiResponse<Void> changeOwnEmail(@AuthenticationPrincipal Jwt jwt,
                                             @Valid @RequestBody ChangeOwnEmailRequest request) {
         users.changeOwnEmail(Long.valueOf(jwt.getSubject()), request);

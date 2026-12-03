@@ -1,6 +1,7 @@
 package com.hbue.ordering.user.controller;
 
 import com.hbue.ordering.common.response.ApiResponse;
+import com.hbue.ordering.common.web.audit.Audited;
 import com.hbue.ordering.user.dto.request.AccountDeletionAuthorizationRequest;
 import com.hbue.ordering.user.dto.request.AccountDeletionCancelRequest;
 import com.hbue.ordering.user.dto.request.AccountDeletionSubmitRequest;
@@ -97,6 +98,8 @@ public class AccountDeletionController {
      */
     @PostMapping
     @PreAuthorize("hasRole('CUSTOMER')")
+    // 注销不可逆：必须留下「谁在什么时候提交、结果如何」，入参含授权令牌不记录快照。
+    @Audited(action = "ACCOUNT_DELETION_SUBMIT", targetType = "USER", snapshot = false)
     public ApiResponse<AccountDeletionSubmitVO> submit(
             @AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody AccountDeletionSubmitRequest request) {
@@ -118,6 +121,8 @@ public class AccountDeletionController {
      * @return 成功响应，无业务数据
      */
     @PostMapping("/cancel")
+    // 撤回是匿名接口（冷静期内没有正常令牌），操作者为空，但时间与来源 IP 仍有溯源价值。
+    @Audited(action = "ACCOUNT_DELETION_CANCEL", targetType = "USER", snapshot = false)
     public ApiResponse<Void> cancel(@Valid @RequestBody AccountDeletionCancelRequest request) {
         accountDeletionService.cancel(request);
         return ApiResponse.success(null);

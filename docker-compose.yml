@@ -232,6 +232,14 @@ services:
       - "9090:9090"
     volumes:
       - ./.local/skywalking-agent/agent:/opt/skywalking-agent:ro
+      # 业务日志落盘目录挂到宿主机：容器重建后日志仍在，便于与审计文件一起回溯。
+      - ./logs/gateway:/app/logs
+    # 限制 json-file 驱动占用：默认不轮转，长期运行会把宿主机磁盘写满。
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
 
   skywalking-banyandb:
     profiles: [ skywalking ]

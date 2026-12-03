@@ -1,6 +1,7 @@
 package com.hbue.ordering.user.controller;
 
 import com.hbue.ordering.common.response.ApiResponse;
+import com.hbue.ordering.common.web.audit.Audited;
 import com.hbue.ordering.user.dto.request.ChangeOwnPasswordRequest;
 import com.hbue.ordering.user.service.PasswordChangeService;
 import jakarta.validation.Valid;
@@ -49,6 +50,8 @@ public class UserPasswordController {
      */
     @PutMapping
     @PreAuthorize("hasRole('CUSTOMER')")
+    // 改密属于账号安全事件：只记录动作与结果，不记录入参，避免新旧密码进入审计库。
+    @Audited(action = "AUTH_PASSWORD_CHANGE", targetType = "ACCOUNT", snapshot = false)
     public ApiResponse<Void> changeOwnPassword(@AuthenticationPrincipal Jwt jwt,
                                                @Valid @RequestBody ChangeOwnPasswordRequest request) {
         passwordChangeService.changeOwnPassword(Long.valueOf(jwt.getSubject()), request);

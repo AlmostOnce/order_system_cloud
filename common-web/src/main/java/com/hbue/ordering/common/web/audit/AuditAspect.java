@@ -1,6 +1,5 @@
 package com.hbue.ordering.common.web.audit;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
@@ -50,12 +49,10 @@ public class AuditAspect {
     private static final Logger AUDIT_LOG = LoggerFactory.getLogger("AUDIT");
 
     /**
-     * 入参快照的字符上限。审计是给排障看的，不是备份业务数据。
-     */
-    private static final int MAX_SNAPSHOT_LENGTH = 4000;
-
-    /**
      * 脱敏后的占位值。
+     *
+     * <p>只处理「参数名本身就叫 password/token」的场景；参数内部字段的脱敏由
+     * {@link AuditMasker} 在记录时统一完成。</p>
      */
     private static final String MASK = "***";
 
@@ -75,12 +72,7 @@ public class AuditAspect {
     private final ManagementAuditLogger logger;
 
     /**
-     * 序列化入参快照。
-     */
-    private final ObjectMapper objectMapper;
-
-    /**
-     * SpEL 解析器，用于求 {@link Audited#targetId()}。
+     * SpEL 解析器，用于求 {@link Audited#targetId()} 与 {@link Audited#before()}。
      */
     private final SpelExpressionParser expressionParser = new SpelExpressionParser();
 
@@ -92,12 +84,13 @@ public class AuditAspect {
     /**
      * 创建切面。
      *
-     * @param logger       审计记录器
-     * @param objectMapper JSON 序列化器
+     * <p>快照的序列化与脱敏下沉到 {@link ManagementAuditLogger}，切面只负责采集原始入参，
+     * 这样手工调用记录器与注解采集走同一套脱敏逻辑，不会出现两条路径口径不一致。</p>
+     *
+     * @param logger 审计记录器
      */
-    public AuditAspect(ManagementAuditLogger logger, ObjectMapper objectMapper) {
+    public AuditAspect(ManagementAuditLogger logger) {
         this.logger = logger;
-        this.objectMapper = objectMapper;
     }
 
     /**
@@ -169,7 +162,7 @@ public class AuditAspect {
                     audited.action(),
                     audited.targetType(),
                     targetId(joinPoint, audited),
-                    null,
+                    evaluate(joinPoint, audited.before()),
                     audited.snapshot() ? snapshot(joinPoint) : null,
                     success,
                     errorCode
@@ -187,7 +180,24 @@ public class AuditAspect {
      * @return 目标标识；未声明或求值失败时为 null
      */
     private String targetId(ProceedingJoinPoint joinPoint, Audited audited) {
-        String expression = audited.targetId();
+        Object value = evaluate(joinPoint, audited.targetId());
+        return value == null ? null : String.valueOf(value);
+    }
+
+    /**
+     * 按 SpEL 求值一个审计表达式。
+     *
+     * <p>不以 {@code #} 开头的表达式视为字面量直接返回，便于在注解里写固定值；
+     * 以 {@code #} 开头时把方法参数按名放入求值上下文。参数名依赖编译期
+     * {@code -parameters}，取不到时表达式解析失败并置空。</p>
+     *
+     * <p>求值失败只打 WARN：表达式写错属于开发期问题，不能让管理操作因此失败。</p>
+     *
+     * @param joinPoint  连接点
+     * @param expression 表达式或字面量
+     * @return 求值结果；表达式为空或求值失败时为 null
+     */
+    private Object evaluate(ProceedingJoinPoint joinPoint, String expression) {
         if (expression == null || expression.isBlank()) {
             return null;
         }
@@ -205,11 +215,9 @@ public class AuditAspect {
                 }
             }
             Expression parsed = expressionParser.parseExpression(expression);
-            Object value = parsed.getValue(context);
-            return value == null ? null : String.valueOf(value);
+            return parsed.getValue(context);
         } catch (RuntimeException ex) {
-            // 表达式写错属于开发期问题，记录时置空即可，不能因此让管理操作失败。
-            AUDIT_LOG.warn("审计目标标识求值失败 expression={}", expression, ex);
+            AUDIT_LOG.warn("审计表达式求值失败 expression={}", expression, ex);
             return null;
         }
     }
@@ -223,30 +231,31 @@ public class AuditAspect {
      * @param joinPoint 连接点
      * @return 截断后的 JSON；无可用参数时为 null
      */
-    private String snapshot(ProceedingJoinPoint joinPoint) {
-        try {
-            MethodSignature signature = (MethodSignature) joinPoint.getSignature();
-            String[] names = parameterNameDiscoverer.getParameterNames(signature.getMethod());
-            Object[] args = joinPoint.getArgs();
-            Map<String, Object> values = new LinkedHashMap<>();
-            for (int i = 0; i < args.length; i++) {
-                Object arg = args[i];
-                if (arg == null || arg instanceof ServletRequest || arg instanceof ServletResponse
-                        || arg instanceof Jwt) {
-                    continue;
-                }
-                String name = names != null && i < names.length ? names[i] : "arg" + i;
-                values.put(name, sensitive(name) ? MASK : arg);
+    /**
+     * 构造入参快照。
+     *
+     * <p>只做「参数名级」的粗过滤：跳过请求、响应与 JWT 这类对象——它们序列化后要么巨大
+     * 要么无意义；参数名命中敏感关键字的直接置为占位值。参数内部的字段级脱敏统一由
+     * {@link AuditMasker} 在记录时递归完成，本方法不做序列化，避免两条路径各写一套规则。</p>
+     *
+     * @param joinPoint 连接点
+     * @return 参数名到参数值的映射；无可用参数时为 null
+     */
+    private Map<String, Object> snapshot(ProceedingJoinPoint joinPoint) {
+        MethodSignature signature = (MethodSignature) joinPoint.getSignature();
+        String[] names = parameterNameDiscoverer.getParameterNames(signature.getMethod());
+        Object[] args = joinPoint.getArgs();
+        Map<String, Object> values = new LinkedHashMap<>();
+        for (int i = 0; i < args.length; i++) {
+            Object arg = args[i];
+            if (arg == null || arg instanceof ServletRequest || arg instanceof ServletResponse
+                    || arg instanceof Jwt) {
+                continue;
             }
-            if (values.isEmpty()) {
-                return null;
-            }
-            String json = objectMapper.writeValueAsString(values);
-            return json.length() <= MAX_SNAPSHOT_LENGTH ? json : json.substring(0, MAX_SNAPSHOT_LENGTH);
-        } catch (RuntimeException | com.fasterxml.jackson.core.JsonProcessingException ex) {
-            AUDIT_LOG.warn("审计入参快照序列化失败", ex);
-            return null;
+            String name = names != null && i < names.length ? names[i] : "arg" + i;
+            values.put(name, sensitive(name) ? MASK : arg);
         }
+        return values.isEmpty() ? null : values;
     }
 
     /**

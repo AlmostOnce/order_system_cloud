@@ -1,6 +1,7 @@
 package com.hbue.ordering.user.controller;
 
 import com.hbue.ordering.common.response.ApiResponse;
+import com.hbue.ordering.common.web.audit.Audited;
 import com.hbue.ordering.user.dto.request.PayPasswordSetRequest;
 import com.hbue.ordering.user.service.PayPasswordService;
 import com.hbue.ordering.user.service.UserBalanceService;
@@ -80,6 +81,8 @@ public class UserBalanceController {
      * @throws com.hbue.ordering.common.core.exception.BusinessException 凭据校验失败、账户不可用或防爆破依赖不可用时由统一异常处理转换为响应
      */
     @PutMapping("/pay-password")
+    // 支付密码是资金操作的凭据，设置/重置必须留痕；入参含密码，不记录快照。
+    @Audited(action = "USER_PAY_PASSWORD_SET", targetType = "ACCOUNT", snapshot = false)
     public ApiResponse<Void> setPayPassword(
             @AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody PayPasswordSetRequest request

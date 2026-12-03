@@ -1,4 +1,5 @@
 package com.hbue.ordering.user.controller;
+import com.hbue.ordering.common.web.audit.AuditCoverageExempt;
 
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.user.dto.request.UserRoleUpdateRequest;
@@ -51,6 +52,7 @@ public class UserRoleAdministrationController {
      * @return 变更后的用户基础信息
      * @throws com.hbue.ordering.common.core.exception.BusinessException 目标角色或用户无效、或操作者试图修改自身角色时由统一异常处理转换为响应
      */
+    @AuditCoverageExempt("UserServiceImpl 已记 USER_ROLE_ASSIGN")
     @PutMapping("/{userUuid}/role")
     public ApiResponse<com.hbue.ordering.user.api.vo.UserPublicVO> assignRole(
             @AuthenticationPrincipal Jwt jwt,

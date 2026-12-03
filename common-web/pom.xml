@@ -91,6 +91,18 @@
         </dependency>
 
         <!--
+            审计投递指标。
+            只需 MeterRegistry 这一个接口，不引入 actuator，避免把端点、健康检查等
+            运维能力强行传递给下游模块；provided 表示运行期由各服务自己的 actuator 提供。
+            各业务服务均已引入 spring-boot-starter-actuator，故该类必然存在。
+        -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-core</artifactId>
+            <scope>provided</scope>
+        </dependency>
+
+        <!--
             服务间调用错误解码契约。
             只需 feign.codec.ErrorDecoder 接口与 feign.Response，不必引入完整 starter。
             provided 表示运行期由各业务服务自己的 openfeign starter 提供，

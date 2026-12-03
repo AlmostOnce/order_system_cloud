@@ -108,9 +108,9 @@ account-deletion:
 management:
   endpoints:
     web:
-      # 暴露健康检查接口。
+      # 暴露健康检查与指标接口；审计投递的 audit.publish.* 计数只能从 metrics 读到。
       exposure:
-        include: health,info
+        include: health,info,metrics
 
 # 用户账号引导：默认关闭。开启时需同时提供系统管理员与初始总经理
 # 两套账号各三个变量，共六个；真实初始密码只通过运行环境变量注入，

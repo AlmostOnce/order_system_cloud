@@ -3,6 +3,7 @@ package com.hbue.ordering.file.controller;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.response.ApiResponse;
+import com.hbue.ordering.common.web.audit.Audited;
 import com.hbue.ordering.file.model.FileContent;
 import com.hbue.ordering.file.service.FileStorageService;
 import com.hbue.ordering.file.vo.FileMetaVO;
@@ -185,6 +186,9 @@ public class FileController {
      * @return 空成功响应
      */
     @DeleteMapping("/{fileKey}")
+    // 系统管理员删除任意文件属于运维兜底能力，必须留痕；学生删除自己上传的文件是常规操作，
+    // 用 roles 过滤掉，避免审计表被日常删除刷满、真正需要追责的操作被淹没。
+    @Audited(action = "FILE_DELETE", targetType = "FILE", targetId = "#fileKey", roles = {"SYSTEM_ADMIN"})
     public ApiResponse<Void> delete(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("fileKey") String fileKey

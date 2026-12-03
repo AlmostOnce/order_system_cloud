@@ -32,6 +32,8 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
+        # 请求串联标识：$request_id 由 nginx 生成，网关与各业务服务的日志据此对齐。
+        proxy_set_header X-Request-Id $request_id;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
         proxy_read_timeout 75s;

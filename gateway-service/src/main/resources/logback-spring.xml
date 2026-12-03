@@ -1,20 +1,24 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  审计日志分流配置（网关专用，独立保留）。
+  日志配置（网关专用，独立保留）。
 
   其余 15 个服务通过 common-web 的 audit-logback.xml 复用同一份 appender 配置；
   网关是 WebFlux 且不依赖 common-web（那会引入 servlet 栈），因此这里保留一份自包含配置。
   网关本身不产生审计事件，AUDIT 通道实际不会被写入。
+
+  与公共配置保持同步的三点：日志格式带 [requestId]、业务日志落盘、传输告警独立通道。
+  网关不引用公共配置，改动公共配置时需手工同步本文件。
 -->
 <configuration>
 
     <springProperty scope="context" name="APP_NAME" source="spring.application.name" defaultValue="app"/>
 
     <property name="AUDIT_LOG_PATH" value="${AUDIT_LOG_PATH:-logs/audit/${APP_NAME}-audit.log}"/>
+    <property name="SERVICE_LOG_PATH" value="${SERVICE_LOG_PATH:-logs/service/${APP_NAME}.log}"/>
 
     <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
         <encoder>
-            <pattern>%d{HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n</pattern>
+            <pattern>%d{HH:mm:ss.SSS} %-5level [%thread] [%X{requestId:-}] %logger{36} - %msg%n</pattern>
             <charset>UTF-8</charset>
         </encoder>
     </appender>
@@ -29,7 +33,7 @@
             <totalSizeCap>5GB</totalSizeCap>
         </rollingPolicy>
         <encoder>
-            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %msg%n</pattern>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [%X{requestId:-}] %msg%n</pattern>
             <charset>UTF-8</charset>
         </encoder>
     </appender>
@@ -46,14 +50,35 @@
         <appender-ref ref="AUDIT_FILE"/>
     </appender>
 
+    <!-- 业务日志落盘：网关的限流拒绝、转发失败是排障起点，控制台清空后仍需可查。 -->
+    <appender name="SERVICE_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${SERVICE_LOG_PATH}</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${SERVICE_LOG_PATH}.%d{yyyy-MM-dd}.%i.gz</fileNamePattern>
+            <maxFileSize>50MB</maxFileSize>
+            <maxHistory>30</maxHistory>
+            <totalSizeCap>5GB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [%X{requestId:-}] %logger{36} - %msg%n</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
     <!-- additivity=false：审计行不再冒泡到 root，避免在业务日志里重复一遍。 -->
     <logger name="AUDIT" level="INFO" additivity="false">
         <appender-ref ref="AUDIT_ASYNC"/>
         <appender-ref ref="CONSOLE"/>
     </logger>
 
+    <!-- 传输告警只进控制台：它不是审计事实，混进审计文件会干扰检索。 -->
+    <logger name="AUDIT_TRANSPORT" level="WARN" additivity="false">
+        <appender-ref ref="CONSOLE"/>
+    </logger>
+
     <root level="INFO">
         <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="SERVICE_FILE"/>
     </root>
 
 </configuration>

@@ -2,7 +2,10 @@ package com.hbue.ordering.audit.service;
 
 import com.hbue.ordering.audit.model.AuditLogQuery;
 import com.hbue.ordering.audit.vo.AuditLogPageVO;
+import com.hbue.ordering.audit.vo.AuditLogVO;
 import com.hbue.ordering.common.web.audit.AuditEvent;
+
+import java.util.List;
 
 /**
  * 审计流水服务。
@@ -29,4 +32,16 @@ public interface AuditLogService {
      * @return 分页结果，按发生时间倒序
      */
     AuditLogPageVO query(AuditLogQuery query);
+
+    /**
+     * 按查询条件导出审计流水。
+     *
+     * <p>导出是审计数据的批量外带通道，必须与页面共用同一套条件与脱敏规则，
+     * 否则它就成了绕过页面的手段。条数上限由实现方收敛，超出时直接拒绝，
+     * 不做「静默截断」——少导出的行没人会发现，比报错更危险。</p>
+     *
+     * @param query 查询条件，分页参数忽略
+     * @return 审计流水，按发生时间倒序
+     */
+    List<AuditLogVO> export(AuditLogQuery query);
 }

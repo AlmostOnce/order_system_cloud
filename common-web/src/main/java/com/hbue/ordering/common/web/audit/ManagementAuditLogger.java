@@ -64,6 +64,14 @@ public class ManagementAuditLogger {
     private final AuditPublisher publisher;
 
     /**
+     * 快照脱敏器。
+     *
+     * <p>本地审计行与入库事件共用同一份脱敏结果：如果只在入库前脱敏，本地文件仍会留下
+     * 明文密码；只在本地下手，数据库又会成为绕过口。两条路径必须同一口径。</p>
+     */
+    private final AuditMasker masker;
+
+    /**
      * 当前服务名，用于在审计行里区分动作来源。
      */
     private final String serviceName;
@@ -72,13 +80,16 @@ public class ManagementAuditLogger {
      * 创建审计记录器。
      *
      * @param publisher   审计事件上报器
+     * @param masker      快照脱敏器
      * @param serviceName 当前服务名
      */
     public ManagementAuditLogger(
             AuditPublisher publisher,
+            AuditMasker masker,
             @Value("${spring.application.name:unknown}") String serviceName
     ) {
         this.publisher = publisher;
+        this.masker = masker;
         this.serviceName = serviceName;
     }
 
@@ -133,6 +144,10 @@ public class ManagementAuditLogger {
         String roleCode = currentRoleCode();
         String requestId = MDC.get(REQUEST_ID_KEY);
 
+        // 先脱敏再使用：后续本地日志与消息事件都只接触脱敏后的值。
+        Object maskedBefore = masker.mask(before);
+        Object maskedAfter = masker.mask(after);
+
         AUDIT_LOG.info(
                 "audit actorUserId={} roleCode={} action={} targetType={} "
                         + "targetId={} before={} after={} result={} errorCode={} requestId={}",
@@ -141,8 +156,8 @@ public class ManagementAuditLogger {
                 action,
                 targetType,
                 targetId,
-                before,
-                after,
+                maskedBefore,
+                maskedAfter,
                 success ? AuditEvent.SUCCESS : AuditEvent.FAILURE,
                 errorCode,
                 requestId
@@ -160,8 +175,8 @@ public class ManagementAuditLogger {
                 targetId == null ? null : String.valueOf(targetId),
                 success ? AuditEvent.SUCCESS : AuditEvent.FAILURE,
                 errorCode,
-                before,
-                after,
+                maskedBefore,
+                maskedAfter,
                 currentClientIp(),
                 currentUserAgent()
         ));

@@ -105,7 +105,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
 springdoc:
   service-title: 评论服务接口文档
   service-description: 已完成订单菜品评价、本人评价与评分查询。

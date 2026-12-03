@@ -10,5 +10,7 @@
 
     <root level="INFO">
         <appender-ref ref="CONSOLE"/>
+        <!-- 业务日志同时落盘：控制台被清空或容器重启后仍可回溯。 -->
+        <appender-ref ref="SERVICE_FILE"/>
     </root>
 </configuration>

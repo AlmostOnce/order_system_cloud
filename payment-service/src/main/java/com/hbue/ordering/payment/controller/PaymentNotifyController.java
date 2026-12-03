@@ -1,4 +1,5 @@
 package com.hbue.ordering.payment.controller;
+import com.hbue.ordering.common.web.audit.AuditCoverageExempt;
 
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.payment.dto.request.ChannelNotifyRequest;
@@ -49,6 +50,7 @@ public class PaymentNotifyController {
      * @param signature 渠道侧签名
      * @return 统一响应；COMMON_000 表示已受理，渠道可停止重试
      */
+    @AuditCoverageExempt("PaymentServiceImpl#auditPayment 已记 PAYMENT_SUCCESS/PAYMENT_NOTIFY_REJECT")
     @PostMapping("/notify")
     public ApiResponse<Void> notify(
             @Valid @RequestBody ChannelNotifyRequest request,

@@ -97,9 +97,51 @@ docker compose --profile skywalking stop skywalking-ui skywalking-oap skywalking
 
 ## 4. 验收与限制
 
-启动后在 Horizon 的 Services 页面查看服务注册，并通过一个实际请求检查 Gateway、Feign 下游服务的 Trace ID 是否一致。错误请求应能在 Trace 中定位对应 Span；需要通过运行观察确认，配置存在不等于链路已验收。
+配置存在不等于链路已验收，以下两段必须通过运行观察确认。
 
-Agent 发行包包含 RocketMQ 5.x 插件，但本项目使用 Spring Cloud Stream RocketMQ Binder。当前尚未运行生产到消费的上下文传播验收，因此不能保证异步消息两端自动关联；若 Trace ID 在消息边界断开，需要针对该 Binder 的上下文传递补充适配后再验收。首期不启用日志采集、持续性能剖析或业务指标。
+### 4.1 同步链路（HTTP + Feign）
+
+启动后在 Horizon 的 Services 页面确认服务已注册，然后用一个真实请求核对：
+
+1. 经网关发起一次会调用下游的请求（例如登录：`gateway → auth-service → user-service`）。
+2. 在 Horizon 的 Trace 页面按耗时或接口路径找到这条 Trace，确认 Gateway 入口 Span 与下游服务的
+   Span 属于同一个 Trace ID，且父子关系正确，而不是三条互不相干的单服务 Trace。
+3. 触发一次业务失败（例如用错误密码登录），确认失败 Span 带 `isError`，且错误码能在 Span 详情里看到。
+
+### 4.2 异步边界（Spring Cloud Stream + RocketMQ）
+
+Agent 发行包包含 RocketMQ 5.x 插件，但本项目走的是 Spring Cloud Stream RocketMQ Binder，
+**两者的上下文传播机制不同**：插件拦截的是原生 `DefaultMQProducer`/`DefaultMQPushConsumer`，
+而 Binder 在中间多了一层消息转换与线程切换，消息属性里的 SkyWalking 上下文不保证被保留。
+
+当前状态：**未做生产到消费的传播验收**。因此不能假设 `audit-service` 的消费 Span 会自动挂在
+产生审计事件的业务 Trace 下。判定方法：
+
+1. 触发一次会产生审计事件的动作（例如修改用户密码）。
+2. 在 Horizon 里分别查生产侧服务（如 `user-service`）与 `audit-service` 的 Trace。
+3. 若两条 Trace 的 Trace ID 不同、`audit-service` 侧是独立根 Span，即确认传播在消息边界断开。
+
+断开不等于链路不可用，只是异步段需要另建关联。若要补齐，需为 Binder 增加上下文透传适配
+（在消息头写入 `sw8` 并在消费端恢复），这属于独立改造项，不在本次范围内。
+
+### 4.3 审计链路的关联不依赖 SkyWalking
+
+审计的跨服务串联由 `request_id` 与 `event_id` 保证，与 APM 是否贯通无关：
+
+- `docker/nginx/default.conf.template` 把 `$request_id` 写进 `X-Request-Id`；
+- `gateway-service` 的 `RequestIdGlobalFilter` 复用或生成该头，并回写响应头；
+- 各服务的 `RequestIdFilter` 把它放进 MDC，日志 pattern 里的 `[%X{requestId:-}]` 因此有值；
+- `RequestIdFeignInterceptor` 在服务间调用时继续透传；
+- 审计事件落库后，`management_audit_log.request_id` 与上述日志里的 `[requestId]` 同值。
+
+核对步骤：从 `audit_db` 取一行的 `request_id`，在各服务日志目录 `logs/<service>/` 里
+`grep` 这个值，应当能在生产侧与消费侧都命中；`event_id` 则用于和本地审计文件里的
+`audit-undelivered` 行对齐。这条路径即使 SkyWalking 完全关闭也成立，排障时应优先使用它。
+
+### 4.4 首期不启用
+
+日志采集、持续性能剖析、业务指标均不启用。审计投递的指标走 Spring Boot Actuator
+（`/actuator/metrics/audit.publish.*`），不经过 SkyWalking。
 
 ## 官方资料
 

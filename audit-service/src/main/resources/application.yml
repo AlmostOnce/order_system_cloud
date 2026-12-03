@@ -96,7 +96,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
 
 springdoc:
   service-title: 审计服务接口文档

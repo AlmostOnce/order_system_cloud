@@ -1,4 +1,5 @@
 package com.hbue.ordering.payment.controller;
+import com.hbue.ordering.common.web.audit.AuditCoverageExempt;
 
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.common.web.security.InternalScopeTokenVerifier;
@@ -32,6 +33,7 @@ public class PaymentRefundInternalController {
     /**
      * paymentNo不由调用方选择，实际原支付号只从支付库读取；请求不接受原支付单号。
      */
+    @AuditCoverageExempt("PaymentRefundServiceImpl#auditRefund 已记 REFUND_EXECUTE")
     @PostMapping("/refund")
     public ApiResponse<String> refund(@PathVariable("orderId") Long orderId,
                                       @RequestHeader(value = "X-Internal-Token", required = false) String token, @Valid @RequestBody PaymentRefundRequest command) {
