@@ -1077,8 +1077,10 @@ REVOKE ALL PRIVILEGES ON audit_db.* FROM 'statistics_service'@'%';
 - **动作码推导**：类名去 `Controller` 与 `Administration/Internal/Management/Admin` 噪音词，
   方法名驼峰拆词，下划线连接转大写。例：`CartController#addItem` → `CART_ADD_ITEM`。
   新增写接口自动获得审计，不需要同步改动作码表。
-- **豁免**：登录、登出、订单状态推进、支付通知、退款执行、角色/范围/状态/会话治理、头像昵称重置
+- **豁免**：登录、登出、订单状态推进、支付通知、退款执行、角色/范围/状态、全量强制下线、头像昵称重置
   共 12 个接口在 Service 层已有更准确的前后状态记录，控制器方法标注 `@AuditCoverageExempt` 避免重复。
+  会话治理中的**单设备下线**不属于豁免：控制器显式标注 `USER_SESSION_REVOKE_DEVICE`，
+  它改变会话状态但没有现成的 Service 层前后值可记。
 - **容量风险**：全部写接口纳入后事件量显著上升（购物车、收藏、通知已读、聊天等高频操作）。
   队列满时 `audit.publish.rejected` 增长、入库路径丢事件，本地审计文件仍完整。压测若确认撑不住，
   应在切面内按动作码白名单采样，而不是关闭切面。

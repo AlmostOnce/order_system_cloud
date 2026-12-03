@@ -57,7 +57,7 @@ P0、P1、P2 的代码改造全部完成。Java 侧改动通过离线 `javac`（
 |---|---|---|
 | 兜底切面 | 新增 `WriteAuditCoverageAspect.java` | 切入所有 `*Controller` 方法，识别四个写映射注解，成功与失败各记一条；动作码由类名+方法名推导 |
 | 豁免标记 | 新增 `AuditCoverageExempt.java` | 已有 Service 层审计的 12 个接口显式标注，避免同一次操作记两条 |
-| 豁免接口 | auth/order/payment/user 共 9 个控制器 | 登录、登出、订单状态推进、支付通知、退款执行、角色/范围/状态/会话治理、头像昵称重置 |
+| 豁免接口 | auth/order/payment/user 共 9 个控制器 | 登录、登出、订单状态推进、支付通知、退款执行、角色/范围/状态、全量强制下线、头像昵称重置；单设备下线走显式审计 `USER_SESSION_REVOKE_DEVICE` |
 
 ### 与计划的偏差
 
@@ -255,8 +255,8 @@ P0、P1、P2 的代码改造全部完成。Java 侧改动通过离线 `javac`（
 | 域 | 动作码 |
 |---|---|
 | 认证 | `AUTH_LOGIN_SUCCESS`、`AUTH_LOGIN_FAILURE`、`AUTH_LOGOUT`、`AUTH_PASSWORD_CHANGE` |
-| 账号安全 | `USER_PAY_PASSWORD_SET`、`USER_EMAIL_CHANGE`、`ACCOUNT_DELETION_SUBMIT`、`ACCOUNT_DELETION_CANCEL` |
-| 内容治理 | `USER_BLACKLIST_ADD`、`USER_BLACKLIST_TOGGLE`、`USER_BLACKLIST_DELETE` |
+| 账号安全 | `USER_PAY_PASSWORD_SET`、`USER_EMAIL_CHANGE`、`ACCOUNT_DELETION_SUBMIT`、`ACCOUNT_DELETION_CANCEL`、`USER_SESSION_REVOKE_DEVICE`（单设备下线） |
+| 内容治理 | `USER_BLACKLIST_ADD`、`USER_BLACKLIST_TOGGLE`、`USER_BLACKLIST_DELETE`、`CONTENT_REPORT_SUBMIT`、`CONTENT_REPORT_RESOLVE` |
 | 文件 | `FILE_DELETE` |
 | 资金 | `PAYMENT_SUCCESS`、`PAYMENT_NOTIFY_REJECT`、`REFUND_EXECUTE` |
 | 审计自身 | `AUDIT_EXPORT`（管理端导出）、`AUDIT_ARCHIVE`（归档脚本写库留痕） |
@@ -296,6 +296,8 @@ P0、P1、P2 的代码改造全部完成。Java 侧改动通过离线 `javac`（
 | 归档删除 | 同上加 `--apply --yes` | 过期行分批删除、近期行保留，并新增一条 `AUDIT_ARCHIVE` 记录导出文件名与哈希 |
 | 兜底覆盖 | 调一次「支付密码找回确认」 | `audit_db` 新增 `PAY_PASSWORD_RECOVERY_CONFIRM`；同一操作不出现第二条重复记录 |
 | 豁免不重复 | 登录一次 | 只有 `AUTH_LOGIN_SUCCESS` 一条，不额外出现 `AUTH_LOGIN` 兜底记录 |
+| 会话治理 | 账号页查看会话后下线一台设备 | 查询不产生审计；下线产生一条 `USER_SESSION_REVOKE_DEVICE`，`target_id` 为目标 userUuid；全量下线仍只有 `USER_SESSION_REVOKE` 一条 |
+| 举报受理 | 学生提交举报 / 管理员更新状态 | 提交产生 `CONTENT_REPORT_SUBMIT`，`target_id` 为对象公开标识且快照脱敏后入库；状态更新产生 `CONTENT_REPORT_RESOLVE`，`before/after` 记录状态变化 |
 
 ## 7. 风险与边界
 
