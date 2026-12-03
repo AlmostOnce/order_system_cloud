@@ -113,9 +113,30 @@ public class UserServiceImpl
     private static final String ACTION_AVATAR_RESET = "USER_AVATAR_RESET";
 
     /**
+     * 昵称重置的审计动作（违规昵称处置方案 §5.2 第 8 步）。
+     */
+    private static final String ACTION_NICKNAME_RESET = "USER_NICKNAME_RESET";
+
+    /**
      * 违规类型：违规头像（升级制当前唯一计数类型，方案 §3.1）。
      */
     private static final String VIOLATION_TYPE_AVATAR = "AVATAR";
+
+    /**
+     * 违规类型：违规昵称（违规昵称处置方案 §4.4）。
+     *
+     * <p>与 AVATAR 分开计数：混在一个账本会导出「因头像违规被封的人改个昵称
+     * 直接升格封 7 天」的错误量刑，两类违规的轻重与整改成本不同。</p>
+     */
+    private static final String VIOLATION_TYPE_NICKNAME = "NICKNAME";
+
+    /**
+     * 昵称处置生成名的最大长度（原名 128 + '#' + 16 位标记）。
+     *
+     * <p>仅用于防御性上限校验；列宽 VARCHAR(128) 理论上放不下超过 81 字的合法
+     * 生成名，这里按列宽兜底，避免未来调大标记长度时静默截断。</p>
+     */
+    private static final int NICKNAME_MAX_CODEPOINTS = 128;
 
     /**
      * 升级制处罚：首违警告（只通知，不封号）。
@@ -158,6 +179,11 @@ public class UserServiceImpl
     private final String internalScopeToken;
 
     /**
+     * 昵称黑名单服务：本人改昵称/注册的匹配判定与处置后的自动收录。
+     */
+    private final NicknameBlacklistService nicknameBlacklistService;
+
+    /**
      * 用户数据范围业务服务，用于为初始总经理写入全平台范围。
      */
     private final UserDataScopeService userDataScopeService;
@@ -189,7 +215,8 @@ public class UserServiceImpl
             com.hbue.ordering.common.web.media.ManagedFileClient managedFileClient,
             UserViolationMapper violationMapper,
             ViolationWarningClient violationWarningClient,
-            @Value("${internal.scope.token:}") String internalScopeToken
+            @Value("${internal.scope.token:}") String internalScopeToken,
+            NicknameBlacklistService nicknameBlacklistService
     ) {
         this.emailOwnership = emailOwnership;
         this.passwordEncoder = passwordEncoder;
@@ -200,6 +227,7 @@ public class UserServiceImpl
         this.violationMapper = violationMapper;
         this.violationWarningClient = violationWarningClient;
         this.internalScopeToken = internalScopeToken;
+        this.nicknameBlacklistService = nicknameBlacklistService;
     }
 
     @Override
@@ -237,9 +265,28 @@ public class UserServiceImpl
     @Override
     @Transactional
     public UserProfileVO updateOwnProfile(Long userId, UpdateProfileRequest request) {
-        String name = request == null || request.username() == null ? "" : request.username().trim();
-        if (name.length() < 2 || name.length() > 64) {
+        // 昵称统一走清洗入口（方案 §3.4）：删除空白与不可见字符。
+        // "输入时去掉"比"校验时拒绝"体验好，也让黑名单少掉「加空格绕过」一类变体；
+        // 清洗后的值才是查重与落库的值，因此「小 明」和「小明」被判为同一昵称。
+        String name = com.hbue.ordering.common.core.nickname.NicknameRules.clean(
+                request == null ? null : request.username());
+        // 长度按码点校验（清洗在长度校验之前：纯空格输入清洗后为空，同样在这里拒绝）。
+        // 不用 String.length()——它数 UTF-16 单元，emoji 算 2，32 个 emoji 会被误拒，
+        // 而 MySQL VARCHAR 按码点存储，两侧口径必须一致（方案 §3.4 顺带修的既存 bug）。
+        int codePoints = name.codePointCount(0, name.length());
+        if (codePoints < com.hbue.ordering.common.core.nickname.NicknameRules.USER_MIN_CODEPOINTS
+                || codePoints > com.hbue.ordering.common.core.nickname.NicknameRules.USER_MAX_CODEPOINTS) {
             throw new BusinessException(CommonErrorCode.BAD_REQUEST, "昵称格式不正确");
+        }
+        // 拒绝形如处置标记的昵称（'#' + 16 位 hex 结尾）：放行会让用户伪造官方处置
+        // 标记、冒充已被处置的账号。64 字以内也能拼出这个形态，必须显式拦（方案 §3.2）。
+        if (com.hbue.ordering.common.core.nickname.NicknameRules.looksLikeTaggedName(name)) {
+            throw new BusinessException(UserErrorCode.NICKNAME_TAG_RESERVED);
+        }
+        // 黑名单拦截（规范化 + 包含匹配）：违规昵称被处置后原名已进词库，
+        // 用户改回原名、改成处置名、改成加标点变体都在这里被拦下（方案 §3.3）。
+        if (nicknameBlacklistService.matchesBlocked(name)) {
+            throw new BusinessException(UserErrorCode.NICKNAME_BLOCKED);
         }
         UserDO current = baseMapper.selectProfileForUpdate(userId);
         if (current == null || !Integer.valueOf(1).equals(current.getStatus()) || current.getDeletedAt() != null) {
@@ -332,11 +379,31 @@ public class UserServiceImpl
     @Override
     @Transactional
     public UserBasicVO register(UserRegisterCommand command) {
-        if (command == null || command.getUsername() == null || command.getUsername().trim().length() < 2 || command.getUsername().trim().length() > 64
-                || command.getPassword() == null || command.getPassword().isBlank() || command.getPassword().length() < 6 || command.getPassword().length() > 64
-                || command.getPassword().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72)
-            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "昵称或密码格式不正确");
-        command.setUsername(command.getUsername().trim());
+        // 密码校验与昵称校验拆开：注册页「昵称」「密码」是两个输入框，合并提示
+        // 会让用户不知道改哪里。昵称先清洗再校验（方案 §3.4），口径与本人改昵称一致。
+        if (command == null || command.getPassword() == null || command.getPassword().isBlank()
+                || command.getPassword().length() < 6 || command.getPassword().length() > 64
+                || command.getPassword().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "密码格式不正确");
+        }
+        // 昵称统一走清洗入口：删除空白与不可见字符，清洗后的值才是查重与落库的值。
+        String nickname = com.hbue.ordering.common.core.nickname.NicknameRules.clean(
+                command == null ? null : command.getUsername());
+        // 长度按码点校验（2-64），与 MySQL VARCHAR 的码点口径一致；纯空白输入清洗
+        // 后为空，同样在这里被拒。
+        int nicknameCodePoints = nickname.codePointCount(0, nickname.length());
+        if (nicknameCodePoints < com.hbue.ordering.common.core.nickname.NicknameRules.USER_MIN_CODEPOINTS
+                || nicknameCodePoints > com.hbue.ordering.common.core.nickname.NicknameRules.USER_MAX_CODEPOINTS) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "昵称格式不正确");
+        }
+        // 拒绝形如处置标记的昵称与黑名单词条，理由同 updateOwnProfile（方案 §3.2/§3.3）。
+        if (com.hbue.ordering.common.core.nickname.NicknameRules.looksLikeTaggedName(nickname)) {
+            throw new BusinessException(UserErrorCode.NICKNAME_TAG_RESERVED);
+        }
+        if (nicknameBlacklistService.matchesBlocked(nickname)) {
+            throw new BusinessException(UserErrorCode.NICKNAME_BLOCKED);
+        }
+        command.setUsername(nickname);
         if (command.getEmail() == null || command.getEmail().isBlank() || command.getEmail().length() > 254) {
             throw new BusinessException(CommonErrorCode.BAD_REQUEST, "邮箱不能为空或超出长度限制");
         }
@@ -925,7 +992,7 @@ public class UserServiceImpl
         final String warnAction = action;
         final Long violationId = violation.getId();
         Runnable warnTask = () -> sendViolationWarningQuietly(
-                targetUserId, operatorId, violationId, oldFileKey, warnAction);
+                targetUserId, operatorId, violationId, VIOLATION_TYPE_AVATAR, oldFileKey, warnAction);
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
@@ -936,6 +1003,161 @@ public class UserServiceImpl
         } else {
             warnTask.run();
         }
+    }
+
+    /**
+     * 一键重置指定账号的违规昵称，并按处罚升级制自动量刑（违规昵称处置方案 §5.2）。
+     *
+     * <p>处理顺序与失败语义见接口注释与方案 §8。三个关键点：</p>
+     * <ul>
+     * <li><b>内部写路径</b>：条件更新 {@code username = :old} 防并发，不走本人改昵称
+     *     的校验——处置名包含被拉黑的原昵称词条、长度可到 81 字，复用必然自相矛盾；</li>
+     * <li><b>令牌作废</b>：昵称随 JWT 下发，不作废旧令牌则最长 30 分钟内仍能以旧昵称
+     *     发言，因此递增凭据版本并写「被踢」标记（认证服务的提示文案依赖该标记）；</li>
+     * <li><b>重复提交幂等</b>：改名成功但通知失败时管理员会再点一次，靠前科 detail
+     *     的 {@code 旧=>新} 识别重复提交，避免 hash 被二次更换、前科多记一条。</li>
+     * </ul>
+     */
+    @Override
+    @Transactional
+    public com.hbue.ordering.user.vo.NicknameResetVO resetNickname(
+            Long operatorId, Long targetUserId, String replacement) {
+        if (operatorId == null) {
+            throw new BusinessException(CommonErrorCode.UNAUTHORIZED, "未登录或登录已过期");
+        }
+        if (targetUserId == null) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "用户 ID 不能为空");
+        }
+        // 防自我操作硬约束：与头像处置、强制下线同一条，页面置灰之外服务端兜底。
+        if (operatorId.equals(targetUserId)) {
+            throw new BusinessException(
+                    CommonErrorCode.FORBIDDEN,
+                    "不能对本人执行昵称处置，请走个人资料自助修改"
+            );
+        }
+
+        // 行锁读取目标账号（不筛 status：已封禁账号的昵称同样挂在线上）。
+        UserDO targetUser = baseMapper.selectAdministrationForUpdate(targetUserId);
+        if (targetUser == null) {
+            throw new BusinessException(CommonErrorCode.NOT_FOUND, "用户不存在");
+        }
+        String oldName = targetUser.getUsername();
+
+        // 第 3 步：计算目标昵称，分「管理员指定」与「系统生成」两路。
+        String newName;
+        if (replacement != null && !replacement.isBlank()) {
+            // 指定名走用户侧同一套清洗与长度口径（2-64 码点），但豁免黑名单——
+            // 指定名可能本身就是违规词条的变体，管理员裁量取代词库（方案 §3.1）。
+            String cleaned = com.hbue.ordering.common.core.nickname.NicknameRules.clean(replacement);
+            int codePoints = cleaned.codePointCount(0, cleaned.length());
+            if (codePoints < com.hbue.ordering.common.core.nickname.NicknameRules.USER_MIN_CODEPOINTS
+                    || codePoints > com.hbue.ordering.common.core.nickname.NicknameRules.USER_MAX_CODEPOINTS) {
+                throw new BusinessException(CommonErrorCode.BAD_REQUEST, "昵称长度为 2 至 64 个字符");
+            }
+            if (cleaned.equals(oldName)) {
+                // 显式 409 而不是静默成功：空操作被当成成功会让管理员以为处置已生效。
+                throw new BusinessException(CommonErrorCode.CONFLICT, "昵称未发生变化");
+            }
+            log.warn("昵称处置使用管理员指定名（豁免黑名单）：operatorId={}, userId={}, newName={}",
+                    operatorId, targetUserId, cleaned);
+            newName = cleaned;
+        } else {
+            // 重复提交幂等（第 3.a 步）：最近一条 NICKNAME 前科的 detail 以
+            // "=>" + 当前昵称 结尾，说明上次处置已生效且昵称未被用户改走，
+            // 直接返回上次结果——不重复记账、不重复计罚、不重复踢人。
+            UserViolationDO latest = violationMapper.selectLatestViolation(targetUserId, VIOLATION_TYPE_NICKNAME);
+            if (latest != null && latest.getDetail() != null
+                    && latest.getDetail().endsWith("=>" + oldName)) {
+                String previousNewName = latest.getDetail()
+                        .substring(0, latest.getDetail().length() - ("=>" + oldName).length());
+                return new com.hbue.ordering.user.vo.NicknameResetVO(
+                        previousNewName, true, latest.getAction());
+            }
+            // 系统生成（第 3.b/4 步）：原名剥旧标记完整保留 + '#' + 16 位随机 hex。
+            // 唯一键冲突时重新生成，最多 5 次；64 bit 随机空间下 5 连撞概率可忽略，
+            // 仍冲突交人工（管理员指定名绕开生成逻辑）。
+            newName = com.hbue.ordering.common.core.nickname.NicknameRules.buildTaggedName(oldName);
+            for (int attempt = 0; attempt < 5; attempt++) {
+                UserDO owner = baseMapper.selectByUsername(newName);
+                if (owner == null) {
+                    break;
+                }
+                newName = com.hbue.ordering.common.core.nickname.NicknameRules.buildTaggedName(oldName);
+            }
+            if (baseMapper.selectByUsername(newName) != null) {
+                throw new BusinessException(CommonErrorCode.CONFLICT, "昵称生成冲突，请指定新昵称");
+            }
+            // 防御性上限：生成名 = 原名 + 1 + 16，任何输入下不得突破列宽。
+            if (newName.codePointCount(0, newName.length()) > NICKNAME_MAX_CODEPOINTS) {
+                throw new BusinessException(CommonErrorCode.CONFLICT, "昵称生成冲突，请指定新昵称");
+            }
+        }
+
+        // 第 5 步：条件更新（带旧值防并发）。行锁读之后、本更新之前若发生并发处置
+        //（另一管理员先改了名），影响 0 行，显式 409 让管理员刷新后确认。
+        int updated = baseMapper.resetNickname(targetUserId, oldName, newName);
+        if (updated != 1) {
+            throw new BusinessException(CommonErrorCode.CONFLICT, "昵称已被并发处置，请刷新后确认");
+        }
+
+        // 第 6 步：作废旧令牌（递增凭据版本 + 写「被踢」标记）。必须与改名同事务——
+        // 只改名不作废令牌，旧访问令牌在剩余有效期内仍能以旧昵称发评论（方案 D4）。
+        baseMapper.revokeSessionsAfterNicknameReset(targetUserId);
+
+        // 第 7 步：原昵称收进黑名单（同事务）。收录失败整体回滚，避免「名字改了但
+        // 原名没进黑名单、用户立刻改回去」的窗口。
+        boolean blacklisted = nicknameBlacklistService.collectAfterReset(oldName, operatorId);
+
+        // 第 8 步：审计 before/after 都记昵称原文，处置链路可追溯。
+        auditLogger.record(
+                operatorId,
+                ACTION_NICKNAME_RESET,
+                TARGET_TYPE_USER,
+                targetUserId,
+                oldName,
+                newName,
+                true
+        );
+
+        // 第 9 步：升级制量刑（NICKNAME 独立账本）。窗口内前科不含本次；
+        // 已封禁或最后一个启用的系统管理员时 applyAutoBan 返回 false，降级为警告。
+        long recentCount = violationMapper.countRecentViolations(targetUserId, VIOLATION_TYPE_NICKNAME);
+        String action = recentCount == 0 ? VIOLATION_ACTION_WARN : VIOLATION_ACTION_AUTO_BAN;
+        if (recentCount > 0) {
+            boolean applied = applyAutoBanAfterRepeatViolation(operatorId, targetUserId, targetUser);
+            if (!applied) {
+                action = VIOLATION_ACTION_WARN;
+            }
+        }
+
+        // 前科 detail 存「旧=>新」：重复提交判定（第 3.a 步）据此还原上次结果，
+        // 不必解析审计日志；64+2+81 字符在 VARCHAR(255) 内。
+        UserViolationDO violation = new UserViolationDO();
+        violation.setUserId(targetUserId);
+        violation.setType(VIOLATION_TYPE_NICKNAME);
+        violation.setDetail(oldName + "=>" + newName);
+        violation.setAction(action);
+        violation.setOperatorId(operatorId);
+        violationMapper.insert(violation);
+
+        // 第 10 步：警告通知放事务提交后（昵称文案带新昵称，用户得知道自己现在叫什么）。
+        final String warnAction = action;
+        final Long violationId = violation.getId();
+        final String finalNewName = newName;
+        Runnable warnTask = () -> sendViolationWarningQuietly(
+                targetUserId, operatorId, violationId, VIOLATION_TYPE_NICKNAME, finalNewName, warnAction);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    warnTask.run();
+                }
+            });
+        } else {
+            warnTask.run();
+        }
+
+        return new com.hbue.ordering.user.vo.NicknameResetVO(newName, blacklisted, action);
     }
 
     /**
@@ -1000,23 +1222,42 @@ public class UserServiceImpl
      * <p>在事务提交后执行；任何异常（通知服务不可用、网络超时等）只记 WARN 日志，
      * 不向上抛——调用方是 afterCommit 回调，抛出也无济于事且会污染日志。</p>
      *
+     * <p>文案按违规类型分支（方案 §6）：头像与昵称共用同一通知通道与处罚账本结构，
+     * 但正文必须说清「重置的是什么、接下来该做什么」；昵称文案额外带新昵称并
+     * 要求 24 小时内改合规——「标记式」处置不改写原文，整改要靠用户自己改名。</p>
+     *
      * @param targetUserId 被警告的违规者
      * @param operatorId   触发处置的管理员
      * @param violationId  前科记录 ID（幂等事件标识）
-     * @param oldFileKey   被封禁的原文件键
+     * @param type         违规类型（AVATAR / NICKNAME，决定文案口径）
+     * @param detail       处置上下文：头像为原文件键；昵称为新昵称（用于站内信展示）
      * @param action       实际执行的处罚（决定通知文案）
      */
     private void sendViolationWarningQuietly(
-            Long targetUserId, Long operatorId, Long violationId, String oldFileKey, String action) {
+            Long targetUserId, Long operatorId, Long violationId, String type, String detail, String action) {
         try {
             String content;
             String title;
-            if (VIOLATION_ACTION_AUTO_BAN.equals(action)) {
-                title = "账号已被封禁";
-                content = "您的头像再次违规已被重置，账号已被自动封禁 7 天。请遵守社区规范，解封后请更换合规头像。";
+            if (VIOLATION_TYPE_NICKNAME.equals(type)) {
+                // 昵称口径：新昵称必须出现在正文里，否则用户不知道自己现在叫什么。
+                if (VIOLATION_ACTION_AUTO_BAN.equals(action)) {
+                    title = "账号已被封禁";
+                    content = "您的昵称再次违规，已被重置为「" + detail + "」，账号已被自动封禁 7 天。"
+                            + "解封后请设置合规昵称。";
+                } else {
+                    title = "昵称违规警告";
+                    content = "您的昵称违反社区规范，已被重置为「" + detail + "」。这是首次违规，仅作警告；"
+                            + "请在 24 小时内设置合规昵称，30 天内再次违规将被自动封禁 7 天。";
+                }
             } else {
-                title = "头像违规警告";
-                content = "您的头像违反社区规范已被重置。这是首次违规，仅作警告；30 天内再次违规将被自动封禁 7 天。";
+                // 头像口径：维持既有文案不变（正文不含文件键，用户无需知道）。
+                if (VIOLATION_ACTION_AUTO_BAN.equals(action)) {
+                    title = "账号已被封禁";
+                    content = "您的头像再次违规已被重置，账号已被自动封禁 7 天。请遵守社区规范，解封后请更换合规头像。";
+                } else {
+                    title = "头像违规警告";
+                    content = "您的头像违反社区规范已被重置。这是首次违规，仅作警告；30 天内再次违规将被自动封禁 7 天。";
+                }
             }
             java.util.Map<String, Object> request = new java.util.HashMap<>();
             request.put("recipientId", targetUserId);
@@ -1026,8 +1267,8 @@ public class UserServiceImpl
             violationWarningClient.sendViolationWarning(internalScopeToken, request);
         } catch (Exception e) {
             // 尽力而为：处罚已生效（重置/自动封禁/前科均已提交），通知失败不追溯。
-            log.warn("违规警告通知发送失败（不阻断处罚）：userId={}, violationId={}, operatorId={}, fileKey={}",
-                    targetUserId, violationId, operatorId, oldFileKey, e);
+            log.warn("违规警告通知发送失败（不阻断处罚）：userId={}, violationId={}, operatorId={}, type={}, detail={}",
+                    targetUserId, violationId, operatorId, type, detail, e);
         }
     }
 

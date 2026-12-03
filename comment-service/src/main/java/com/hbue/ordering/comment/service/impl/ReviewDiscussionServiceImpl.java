@@ -73,9 +73,12 @@ public class ReviewDiscussionServiceImpl implements ReviewDiscussionService {
     private static final int PREVIEW_LIMIT = 3;
 
     /**
-     * 展示名长度上限，与数据库列一致。
+     * 展示名长度上限，与数据库列一致（V8 迁移扩到 128）。
+     *
+     * <p>截断动作已统一收口到 {@code NicknameRules.snapshot}（128 码点），
+     * 本常量保留仅为注释与文档引用，截断逻辑不再直接使用它。</p>
      */
-    private static final int MAX_NAME_LENGTH = 64;
+    private static final int MAX_NAME_LENGTH = 128;
 
     /**
      * 匿名兜底展示名。
@@ -786,6 +789,10 @@ public class ReviewDiscussionServiceImpl implements ReviewDiscussionService {
     /**
      * 生成展示名快照。
      *
+     * <p>统一走 {@code NicknameRules.snapshot}：按 128 码点截断，不劈开 emoji
+     * 代理对。旧实现 substring 数 UTF-16 单元，处置名 81 字会被静默切到 64，
+     * 16 位 hash 只剩前 7 位，看起来像另一个标记（方案 §4.2）。</p>
+     *
      * @param authorName 令牌中的用户名
      * @return 截断后的展示名
      */
@@ -793,7 +800,7 @@ public class ReviewDiscussionServiceImpl implements ReviewDiscussionService {
         if (authorName == null || authorName.isBlank()) {
             return DEFAULT_NAME;
         }
-        return authorName.substring(0, Math.min(MAX_NAME_LENGTH, authorName.length()));
+        return com.hbue.ordering.common.core.nickname.NicknameRules.snapshot(authorName);
     }
 
     /**

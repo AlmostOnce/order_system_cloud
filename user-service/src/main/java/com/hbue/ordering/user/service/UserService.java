@@ -190,4 +190,36 @@ public interface UserService extends IService<UserDO> {
             Long operatorId,
             Long targetUserId
     );
+
+    /**
+     * 一键重置指定账号的违规昵称，并按处罚升级制自动量刑（台账 B5 + 违规昵称处置方案 §5）。
+     *
+     * <p>处置形态是「挂标记」不是「改写」：缺省新昵称 = 原昵称完整保留 + {@code #} +
+     * 16 位随机 hex（如「代刷课加V#a3f9c2e17b4d8065」），管理员与举报人一眼能对上号；
+     * 管理员也可通过 {@code replacement} 直接指定新昵称（豁免黑名单，日志留痕）。
+     * 改名同时把原昵称收进昵称黑名单（规范化 + 包含匹配），用户改不回原名也改不成
+     * 任何包含原名的字符串。</p>
+     *
+     * <p>改名必须配一次令牌作废：昵称随 JWT 的 {@code username} 声明下发，评论/评价
+     * 发布时从令牌取值落快照，不作废旧令牌则最长 30 分钟内仍能以旧昵称发言。因此本
+     * 处置会递增 {@code credential_version} 并写 {@code sessions_revoked_at}，目标账号
+     * 所有端下一次请求即 401、需重新登录。</p>
+     *
+     * <p>量刑与头像方案共用前科表但按类型分开计数（NICKNAME 独立账本）：首违警告
+     * 通知，30 天内再犯自动封 7 天；目标已封禁或为最后一个启用的系统管理员时降级
+     * 为警告。处置成功但通知失败时管理员会重试，最近一条 NICKNAME 前科的 detail
+     * 以 {@code "=>" + 当前昵称} 结尾即判定为重复提交，直接返回上次结果。</p>
+     *
+     * @param operatorId   操作者（管理员）用户 ID
+     * @param targetUserId 目标用户 ID
+     * @param replacement  管理员指定的新昵称；空表示使用「原名#16位标记」
+     * @return 处置结果：新昵称、原名是否已进黑名单、实际处罚
+     * @throws com.hbue.ordering.common.core.exception.BusinessException 对本人执行、目标不存在、
+     *         replacement 长度非法、新昵称生成冲突或并发处置冲突时抛出
+     */
+    com.hbue.ordering.user.vo.NicknameResetVO resetNickname(
+            Long operatorId,
+            Long targetUserId,
+            String replacement
+    );
 }

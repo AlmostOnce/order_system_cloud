@@ -202,6 +202,15 @@ spring:
               filters:
                 - StripPrefix=1
 
+            # 违规处置类接口使用独立前缀 /moderation/**（昵称黑名单等），
+            # 由 user-service 承载；剥离 /api 后与控制器映射一致。
+            - id: user-moderation
+              uri: lb://user-service
+              predicates:
+                - Path=/api/moderation/**
+              filters:
+                - StripPrefix=1
+
             - id: product-service
               uri: lb://product-service
               predicates:

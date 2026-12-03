@@ -37,4 +37,25 @@ public interface UserViolationMapper extends BaseMapper<UserViolationDO> {
               AND created_at > NOW() - INTERVAL 30 DAY
             """)
     long countRecentViolations(@Param("userId") Long userId, @Param("type") String type);
+
+    /**
+     * 查某用户某类违规最近一条前科。
+     *
+     * <p>昵称处置的重复提交幂等判定用（方案 §5.2 第 3.a 步）：处置成功但警告通知
+     * 失败时，管理员会再点一次；若最近一条 NICKNAME 前科的 detail 以
+     * {@code "=>" + 当前昵称} 结尾，说明上次处置已生效且昵称未被改走，本次按
+     * 重复提交处理——直接返回上次结果，不重复记账、不重复计罚、不重复踢人。</p>
+     *
+     * @param userId 用户 ID
+     * @param type   违规类型（NICKNAME）
+     * @return 最近一条前科；无前科返回 null
+     */
+    @Select("""
+            SELECT id, user_id, type, detail, action, operator_id, created_at
+            FROM user_violation
+            WHERE user_id = #{userId} AND type = #{type}
+            ORDER BY id DESC
+            LIMIT 1
+            """)
+    UserViolationDO selectLatestViolation(@Param("userId") Long userId, @Param("type") String type);
 }

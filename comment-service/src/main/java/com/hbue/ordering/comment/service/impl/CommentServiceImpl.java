@@ -152,7 +152,12 @@ public class CommentServiceImpl implements CommentService {
         List<String> fileKeys = body.imageFileKeys().stream()
                 .map(file -> images.requireImageKey(file, userId, "COMMENT_IMAGE", null)).toList();
         String id = UUID.randomUUID().toString();
-        String author = authorName == null || authorName.isBlank() ? "校园用户" : authorName.substring(0, Math.min(64, authorName.length()));
+        // 昵称快照统一走 NicknameRules.snapshot：按 128 码点截断，不劈开 emoji 代理对。
+        // 旧实现 substring(0, min(64, length())) 数 UTF-16 单元——处置名 81 字会被
+        // 静默切到 64（16 位 hash 只剩前 7 位），emoji 还可能被劈成乱码。
+        String author = authorName == null || authorName.isBlank()
+                ? "校园用户"
+                : com.hbue.ordering.common.core.nickname.NicknameRules.snapshot(authorName);
         var row = new CommentRowDO(id, userId, author, body.orderId(), body.productId(), window, body.score(), key, hash, LocalDateTime.now(), !fileKeys.isEmpty(), body.anonymous());
         contents.insert(new CommentContentDO(id, body.content(), fileKeys, body.tags(), Instant.now(), false));
         try {

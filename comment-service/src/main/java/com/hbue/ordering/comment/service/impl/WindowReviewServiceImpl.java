@@ -147,7 +147,10 @@ public class WindowReviewServiceImpl implements WindowReviewService {
         if (existing != null) return replay(existing, hash);
         var order = fetchOrder(body.orderId(), bearer);
         List<String> keys = body.imageFileKeys().stream().map(k -> images.requireImageKey(k, userId, "COMMENT_IMAGE", null)).toList();
-        String name = author == null || author.isBlank() ? "校园用户" : author.substring(0, Math.min(64, author.length()));
+        // 昵称快照统一走 NicknameRules.snapshot（128 码点，不劈代理对），理由同 CommentServiceImpl。
+        String name = author == null || author.isBlank()
+                ? "校园用户"
+                : com.hbue.ordering.common.core.nickname.NicknameRules.snapshot(author);
         try {
             var row = new Row(UUID.randomUUID().toString(), userId, name, body.orderId(), order.windowId(), body.score(),
                     body.content(), json.writeValueAsString(keys), json.writeValueAsString(body.tags()), key, hash, LocalDateTime.now(),

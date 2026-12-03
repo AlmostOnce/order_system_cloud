@@ -66,10 +66,15 @@ public interface UserMapper extends BaseMapper<UserDO> {
     /**
      * 管理端处置动作锁定目标账号行。
      *
-     * <p>头像重置在行锁内读取旧 avatar_file_key 再决定动作。
-     * 不筛 status：已封禁账号的头像同样在线上挂着，处置不应该被封禁挡住。</p>
+     * <p>头像/昵称重置在行锁内读取旧值再决定动作。
+     * 不筛 status：已封禁账号的头像、昵称同样在线上挂着，处置不应该被封禁挡住。</p>
+     *
+     * <p>必须投影 {@code role_code}：升级制自动封禁的「最后一个启用的系统管理员」
+     * 保护依赖它判断。此前漏投影导致真实链路里该保护被静默跳过（单测 mock 了
+     * DO 带角色才通过），2026-12-03 昵称处置改造时修复。</p>
      */
-    @Select("SELECT user_id, user_uuid, username, avatar_file_key, status, deleted_at FROM users WHERE user_id = #{userId} FOR UPDATE")
+    @Select("SELECT user_id, user_uuid, username, avatar_file_key, role_code, status, deleted_at "
+            + "FROM users WHERE user_id = #{userId} FOR UPDATE")
     UserDO selectAdministrationForUpdate(@Param("userId") Long userId);
 
     /**
@@ -495,6 +500,56 @@ public interface UserMapper extends BaseMapper<UserDO> {
     );
 
     /**
+     * 违规昵称处置的条件改名（方案 §5.2 第 5 步）。
+     *
+     * <p>带 {@code username = :old} 的乐观条件：行锁读校验之后、本更新之前，
+     * 若发生并发处置（另一管理员先改了名），影响 0 行，调用方转 409
+     * 「昵称已被并发处置」。只有一方生效，双方结果都可见、可解释。</p>
+     *
+     * <p>刻意不走内部写路径之外的校验：处置名包含被拉黑的原昵称词条、长度可到
+     * 81 字，复用本人改昵称的校验会自相矛盾（方案 §5/D5）。</p>
+     *
+     * @param userId  目标用户 ID
+     * @param oldName 处置前的昵称（乐观条件，必须与行锁读到的值一致）
+     * @param newName 处置后的昵称（原名#16位标记 或 管理员指定名）
+     * @return 受影响行数，1 表示本次处置生效
+     */
+    @Update("""
+            UPDATE users
+            SET username = #{newName},
+                updated_at = NOW()
+            WHERE user_id = #{userId}
+              AND username = #{oldName}
+            """)
+    int resetNickname(@Param("userId") Long userId,
+                      @Param("oldName") String oldName,
+                      @Param("newName") String newName);
+
+    /**
+     * 昵称处置后的令牌作废：递增凭据版本并写入「被踢」标记（方案 §5.2 第 6 步/D4）。
+     *
+     * <p>昵称随 JWT 的 {@code username} 声明下发，评论/评价发布时从令牌取值落快照；
+     * 不作废旧令牌，手上的旧访问令牌在剩余有效期内仍能以旧昵称发言（最长 30 分钟）。
+     * 递增版本让两类令牌一起失效：资源服务按版本比对拒绝存量 Access Token，
+     * 认证服务刷新时版本不一致拒绝续期。</p>
+     *
+     * <p>{@code sessions_revoked_at} 必须一起写：认证服务刷新时凭据版本不一致，
+     * 靠「该标记存在」区分被管理员下线与密码重置，返回准确的客户端提示文案。
+     * 不能复用改角色的那条 UPDATE——那条会清空本标记。</p>
+     *
+     * @param userId 目标用户 ID
+     * @return 受影响行数
+     */
+    @Update("""
+            UPDATE users
+            SET credential_version = credential_version + 1,
+                sessions_revoked_at = NOW(),
+                updated_at = NOW()
+            WHERE user_id = #{userId}
+            """)
+    int revokeSessionsAfterNicknameReset(@Param("userId") Long userId);
+
+    /**
      * 撤回待生效的注销申请。
      *
      * <p>只在申请仍存在且未软删除时清空注销字段；已到期的账号由调用方先拒绝撤回，
@@ -672,6 +727,45 @@ public interface UserMapper extends BaseMapper<UserDO> {
             @Param("beforeId") Long beforeId,
             @Param("limit") int limit
     );
+
+    /**
+     * 按角色与状态统计未软删除账号数量。
+     *
+     * <p>账号概览需要总数、启用、封禁、管理角色与角色分布五个口径，用一次
+     * {@code GROUP BY role_code, status} 取回全部组合再在业务层累加，避免为
+     * 每个指标各发一条 COUNT 查询。口径与账号目录列表一致：已软删除账号
+     * （{@code deleted_at} 非空）不计入，状态只区分 1 启用与 0 封禁。</p>
+     *
+     * @return 角色与状态组合的计数行；没有账号时返回空列表
+     */
+    @Select("""
+            SELECT role_code, status, COUNT(*) AS total
+            FROM users
+            WHERE deleted_at IS NULL
+            GROUP BY role_code, status
+            """)
+    java.util.List<com.hbue.ordering.user.model.UserRoleStatusCountDO>
+            countDirectoryByRoleAndStatus();
+
+    /**
+     * 统计指定起始时间之后的每日新增账号。
+     *
+     * <p>按注册日期分组返回，没有新增的日期不会出现在结果中，由业务层补齐；
+     * 只统计未软删除账号。日期格式化放在数据库端，避免应用服务器与数据库
+     * 时区不一致时把跨日账号算到错误的一天。</p>
+     *
+     * @param from 统计起点（含），通常为 6 天前零点
+     * @return 日期与新增数量，按日期升序；没有新增时返回空列表
+     */
+    @Select("""
+            SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS day, COUNT(*) AS total
+            FROM users
+            WHERE deleted_at IS NULL AND created_at >= #{from}
+            GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d')
+            ORDER BY day
+            """)
+    java.util.List<com.hbue.ordering.user.model.UserDailyNewCountDO>
+            countDailyNewSince(@Param("from") java.time.LocalDateTime from);
 
     /**
      * 持有全平台范围的总经理检索可授予数据范围的候选账号。
