@@ -272,6 +272,6 @@
 
 ## 关联文档
 
-- `docs/COUPON_SERVICE.md`：设计范围、状态机与 Outbox 补偿细节。
+- `docs/services/coupon/COUPON_SERVICE.md`：设计范围、状态机与 Outbox 补偿细节。
 - `docs/database/migrations/coupon_db/V1__create_coupon_tables.sql`：建表脚本。
 - 根 README「跨模块业务链路」：下单锁券与支付核销链路。
