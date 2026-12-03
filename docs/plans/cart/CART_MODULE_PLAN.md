@@ -29,7 +29,7 @@
 2. **Redis 基础操作（2026-10-17 已实现）**：六个业务接口、Service/Impl、DTO/VO 与 Redis DO 已落地；Lua 原子处理容量、数量和
    TTL，ID 字符串保存以避免大主键精度丢失。
 3. **商品集成（2026-10-17 已实现）**：添加时核验窗口和菜品，GET 按窗口批量核价；失效项保留且金额为 null，不计入可结算合计；Feign
-   透传顾客 JWT、配置超时和 Sentinel 降级。详见 [购物车接口](CART_API.md)。
+   透传顾客 JWT、配置超时和 Sentinel 降级。详见 [购物车接口](../../services/cart/CART_API.md)。
 4. **订单衔接（2026-10-17 已实现后端清理接口）**：继续使用 `POST /orders` 与 Idempotency-Key；客户端下单前保存商品 ID、数量和
    revision，成功后显式调用 `POST /cart/orders/{orderId}/cleanup`。购物车通过 order-api 读取当前顾客自己的订单，核对窗口和完整购买明细，再用
    Lua 比较原版本、数量和勾选状态。并发修改条目保留，失败可用同一订单和原快照重试；不自动创建订单、不直接清空整个购物车，前端串联仍需调用方接入。

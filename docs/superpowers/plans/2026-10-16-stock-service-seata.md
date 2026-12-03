@@ -12,7 +12,7 @@
 **Tech Stack:** Java 21、Spring Boot 3.5.6、Spring Cloud 2025.0.0、Spring Cloud Alibaba 2025.0.0.0、Seata 2.x（AT
 模式）、MyBatis-Plus、Redis、Nacos、Maven。
 
-**Spec:** `docs/ARCHITECTURE.md` §9.1/§9.2、`docs/database/SERVICE_DATABASE_INVENTORY.md`。
+**Spec:** `docs/architecture/system/ARCHITECTURE.md` §9.1/§9.2、`docs/database/SERVICE_DATABASE_INVENTORY.md`。
 
 ## Global Constraints
 
@@ -109,15 +109,15 @@
 **Files:**
 
 - Modify `docs/nacos/gateway-service.yaml`（stock-service 业务路由 + `-docs` 路由）
-- Modify `docs/ARCHITECTURE.md`（§3 总表、§8.1 端口、§9.1 阶段、§9.2 防线、§13 变更记录）
+- Modify `docs/architecture/system/ARCHITECTURE.md`（§3 总表、§8.1 端口、§9.1 阶段、§9.2 防线、§13 变更记录）
 - Modify `docs/database/SERVICE_DATABASE_INVENTORY.md`（§1/§2/§3/§5/§7）
-- Modify `docs/PROJECT_PROGRESS.md`
+- Modify `docs/project/progress/PROJECT_PROGRESS.md`
 
 - [x] 新增网关路由并发布到 Nacos（已发布 `stock-service-docs` 并回读校验；因该服务对外仅 `/internal/**`， **不配**
   `/api/stocks/**` 业务路由）。
 - [x] 回填架构文档：服务总表、端口表、阶段状态与变更记录（第 3 / 8.1 / 9.1 / 9.2 / 13 节）。
 - [x] 回填数据库清单：`stock_db` 表、账号、端口、执行状态（第 1 / 2 / 3 / 5 / 6 / 7 节）。
-- [x] 回填 `docs/PROJECT_PROGRESS.md`（2026-10-19 条目）与网关 Swagger 聚合 urls。
+- [x] 回填 `docs/project/progress/PROJECT_PROGRESS.md`（2026-10-19 条目）与网关 Swagger 聚合 urls。
 - [x] 全量 `mvn -B -o test` → **BUILD SUCCESS**，16 个模块全部 SUCCESS，41 个测试类共 236 项全部通过（期间修正
   `ProductMenuServiceImplTest` 与实现脱节的陈旧构造参数）。
 

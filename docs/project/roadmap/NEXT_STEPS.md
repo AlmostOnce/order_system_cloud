@@ -1,11 +1,11 @@
 # 下一步计划
 
-> 跨模块的遗留事项（上线前验证、待拍板项、后置排期）统一记在 [未完成事项台账](PENDING_TASKS.md)，
+> 跨模块的遗留事项（上线前验证、待拍板项、后置排期）统一记在 [未完成事项台账](../tasks/PENDING_TASKS.md)，
 > 本文只保留学生端联调与统计验收这条线。
 
 ## 学生端功能补齐（按重要性排序）
 
-详细任务、依赖与验收见 [学生端功能补齐待执行计划](superpowers/plans/2026-11-02-student-client-next-steps.md)
+详细任务、依赖与验收见 [学生端功能补齐待执行计划](../../superpowers/plans/2026-11-02-student-client-next-steps.md)
 ，任务状态以该计划中的最新记录为准。订单详情实时状态同步已接入共享通知 WebSocket；代码回归检查已完成，真实服务推送和 Android
 真机流转仍待验收。
 
@@ -14,7 +14,7 @@
 ## 销量统计首期：运行验收
 
 `statistics-service`
-、已支付销量读模型、学生端累计榜/窗口月售/菜品月售及开发库迁移已完成。迁移数据核验、备份和口径记录见 [销量读模型计划](superpowers/plans/2026-11-13-statistics-sales-read-model.md)
+、已支付销量读模型、学生端累计榜/窗口月售/菜品月售及开发库迁移已完成。迁移数据核验、备份和口径记录见 [销量读模型计划](../../superpowers/plans/2026-11-13-statistics-sales-read-model.md)
 。下一步在不改写现有统计数据的前提下：
 
 - 发布 Nacos 中 `/api/statistics/**` 路由配置，并确认 Gateway 路由到 `statistics-service`。

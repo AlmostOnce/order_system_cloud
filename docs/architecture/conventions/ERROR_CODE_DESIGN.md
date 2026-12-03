@@ -3,7 +3,7 @@
 > 状态：阶段 0 / 阶段 1 已实施，阶段 2 部分实施（详见 §5、§10）
 > 编写日期：2026-12-01
 > 依据：全仓静态扫描（892 个 Java 文件、38 个 Feign 客户端）+ Sentinel 字节码验证
-> 相关：`oreder_sys_cloud_admin/src/api/http.ts`、`docs/API_DOCS.md`
+> 相关：`oreder_sys_cloud_admin/src/api/http.ts`、`docs/architecture/api/API_DOCS.md`
 
 ---
 
@@ -179,7 +179,7 @@ if (error.message) return error.message      // ← 409 在上一步已 return�
 | # | 问题 | 数据 |
 |---|---|---|
 | 9 | 无集中错误码登记处 | 新加码时无法确认是否撞码 |
-| 10 | `docs/API_DOCS.md` 无错误码清单 | 两个前端都无法查阅可用码 |
+| 10 | `docs/architecture/api/API_DOCS.md` 无错误码清单 | 两个前端都无法查阅可用码 |
 | 11 | `GlobalExceptionHandlerTest` 只覆盖 4 个通用码 | 自定义码映射无测试保护 |
 | 12 | 244 处裸异常无错误码 | `IllegalStateException` 158 处、`IllegalArgumentException` 86 处 |
 | 13 | 600+ 条错误文案硬编码在 Java 中 | 改文案需重新打包 |
@@ -682,7 +682,7 @@ if (error.status === 409) return messages.conflict ?? (error.message || '数据�
 | 管理端单测（`vitest run`） | ✅ 5/5 |
 
 **未做**：店主侧退款/审批域的细化码；其余 12 个服务仍无业务码；
-`docs/API_DOCS.md` 错误码清单仍未补。
+`docs/architecture/api/API_DOCS.md` 错误码清单仍未补。
 
 ### 10.4 阶段 3 第二批：订单域（2026-12-01 追加）
 

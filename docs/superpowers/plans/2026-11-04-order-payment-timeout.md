@@ -17,6 +17,6 @@
 - [ ] Java测试、实际MQ消费/死信及Seata回滚联调。
 - [x] 已发布本轮Nginx产物（HTTP200）；旧用户服务已停止，订单/支付服务未启动，用户启动时须加载新代码。
 
-未运行Maven、未启停服务、未修改原有IDE文件删除。运行步骤见 docs/ORDER_PAYMENT_TIMEOUT.md。
+未运行Maven、未启停服务、未修改原有IDE文件删除。运行步骤见 docs/services/order/ORDER_PAYMENT_TIMEOUT.md。
 
 2026-11-04执行记录：三库已备份并迁移，运行Broker第19级15m及两个Topic路由已核实；默认profile为order-timeout。未运行Maven、未启动业务服务、未执行真实订单验证。

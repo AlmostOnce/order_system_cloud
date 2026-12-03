@@ -9,4 +9,4 @@
 Binder的延迟等级接口，Broker保留原18级、追加第19级十五分钟。晚发按剩余时间选择等级，提前到达时继续投递，不延长订单期限。只定时读取待发送Outbox事件，不扫描订单。死信记录与ERROR日志供人工补偿。
 
 不新增依赖或服务，不运行Maven；迁移和运行启用另行验收。完整实现、数据表、接口、启用顺序、补偿及验证边界见
-docs/ORDER_PAYMENT_TIMEOUT.md；任务进度见 docs/superpowers/plans/2026-11-04-order-payment-timeout.md。
+docs/services/order/ORDER_PAYMENT_TIMEOUT.md；任务进度见 docs/superpowers/plans/2026-11-04-order-payment-timeout.md。

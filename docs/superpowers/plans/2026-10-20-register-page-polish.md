@@ -44,7 +44,7 @@ uni-app x（`.uvue` / `.uts`）。
 - **所有验证码答案只存 Redis**：不落库、不进响应体、不写日志；比对忽略大小写。
 - **邮件凭据只走环境变量**（`.env` → `MAIL_*`），禁止硬编码、禁止入日志。
 - 失败文案不区分「错误」与「过期」，统一为「验证码错误或已过期」，防枚举。
-- 契约变更必须 **前后端同改**，并回填 `docs/PROJECT_PROGRESS.md`。
+- 契约变更必须 **前后端同改**，并回填 `docs/project/progress/PROJECT_PROGRESS.md`。
 - 前端动画只用 `transition` + 状态类切换，禁止 `@keyframes`；弹性出场 `cubic-bezier(0.34, 1.56, 0.64, 1)`，卡片
   `cubic-bezier(0.22, 1.3, 0.36, 1)`。
 - 前端视觉延续登录页：橙色品牌栏 + 白色圆角表单卡 + 米色底，不引入新配色。
@@ -294,11 +294,11 @@ ALTER TABLE users
 
 **文档：**
 
-- [ ] `docs/PROJECT_PROGRESS.md` 追加：两个新接口、Redis 键与 TTL 表、两种消费语义、两处白名单位置、契约字段变更（`phone` →
+- [ ] `docs/project/progress/PROJECT_PROGRESS.md` 追加：两个新接口、Redis 键与 TTL 表、两种消费语义、两处白名单位置、契约字段变更（`phone` →
   `email`，新增 `emailCode` / `captchaId` / `captchaCode`）、`V4` 迁移与备份位置、新增 `MAIL_*` 与 `USER_*_BOOTSTRAP_EMAIL`
   环境变量。
 - [ ] `docs/database/SERVICE_DATABASE_INVENTORY.md` 更新 `users` 表结构说明（`email` 列、`phone` 列已删除）。
-- [ ] `docs/ARCHITECTURE.md` 如需提及用户标识，同步改为邮箱。
+- [ ] `docs/architecture/system/ARCHITECTURE.md` 如需提及用户标识，同步改为邮箱。
 
 ---
 

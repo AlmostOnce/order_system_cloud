@@ -11,7 +11,7 @@
 
 **技术：** Spring Boot 3.5、现有 JWT 与 Redis 黑名单、MySQL/Druid、WebSocket、Redis、uni-app x；网关和商家端对接以现有实际项目为准。
 
-**前置方案：** [通知服务实施方案](../../NOTIFICATION_SERVICE.md)。当前通知服务尚未完成，不能假定其接口、消息或连接机制已经可用。
+**前置方案：** [通知服务实施方案](../../services/notification/NOTIFICATION_SERVICE.md)。当前通知服务尚未完成，不能假定其接口、消息或连接机制已经可用。
 
 ## 全局约束
 

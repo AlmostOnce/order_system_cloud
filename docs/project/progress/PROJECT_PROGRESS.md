@@ -46,7 +46,7 @@
 - 创建 Gateway 的 Java 21 多阶段 `Dockerfile`。
 - 创建 `.env.example` 和本机 `.env`。
 - 创建 `.dockerignore`。
-- 创建 Docker 开发环境说明 `docs/DOCKER_DEV_ENV.md`。
+- 创建 Docker 开发环境说明 `docs/operations/docker/DOCKER_DEV_ENV.md`。
 - 本项目使用独立端口：MySQL `3307`、Nacos 控制台 `8082`、Nacos API `8850`；Gateway 端口以当前 `application.yml` 和启动日志为准，目前为
   `8080`。
 - MySQL 和 Nacos 使用命名卷持久化。
@@ -65,7 +65,7 @@
 - 已在 Nacos 发布 `gateway-service.yaml`，配置 `/api/orders/**` 路由到 `lb://order-service`。
 - 已验证 `Gateway → Nacos → order-service` 链路，`/api/orders/ping` 能返回 `order-service is running`。
 - 已创建订单列表查询接口 `GET /orders/list`，并通过 Gateway 访问 `GET /api/orders/list` 验证返回正常。
-- 已建立项目 Java 编码规范：`docs/JAVA_CODING_STANDARDS.md`；后续 Java 代码按阿里巴巴 Java 开发规范摘要执行。
+- 已建立项目 Java 编码规范：`docs/architecture/conventions/JAVA_CODING_STANDARDS.md`；后续 Java 代码按阿里巴巴 Java 开发规范摘要执行。
 - 已补充强制注释规范：中文 `/** */` 文档注释用于类、接口、枚举和公共方法，方法内部逻辑使用 `//` 注释。
 - 已补充 DO、DTO、VO、BO、PO、AO 的命名和分层约定；数据库实体统一使用 DO，接口禁止直接返回 DO。
 - 已创建 `user-service` 模块，规划端口为 `8083`，包名为 `com.hbue.ordering.user`。
@@ -86,7 +86,7 @@
 - 已配置 Sentinel Dashboard，并为用户服务远程调用配置熔断规则。
 - 已配置 Sentinel Nacos 数据源；启动时发现缺少 `sentinel-datasource-nacos`，已补充该依赖，但修复后的启动结果尚未确认。
 - 已将“业务代码尽量少用 Lambda 和 Stream，优先普通循环和 QueryWrapper/Mapper SQL”的约定写入
-  `docs/JAVA_CODING_STANDARDS.md`。
+  `docs/architecture/conventions/JAVA_CODING_STANDARDS.md`。
 - 已确定认证方案采用 OAuth2 思路下的 JWT Token，不采用原系统的 Redis Token 作为本项目新认证方案。
 - 认证规划为：`auth-service` 负责登录和 JWT 签发，Gateway 与业务服务使用 Spring Security Resource Server 校验 JWT。
 - JWT 签名密钥不得在应用启动时随机生成；正式方案使用外置 RSA 密钥，私钥通过安全配置或密钥管理系统注入，公钥通过 JWK
@@ -480,7 +480,7 @@
   `BUILD SUCCESS`。
 - **导入 Postman**：已生成可直接导入的文件（`docs/postman/`）——合并版 `order-system-cloud.gateway.openapi.json`（33
   条对外接口，baseUrl=`http://localhost:9090`）+ 5 个单服务文件（含 `/internal/**`、`/mock/**`，供直连调试）。也可实时导出
-  `http://localhost:9090/api/{svc}/v3/api-docs`。用法详见 `docs/API_DOCS.md`。
+  `http://localhost:9090/api/{svc}/v3/api-docs`。用法详见 `docs/architecture/api/API_DOCS.md`。
 
 #### 缓存防护（穿透/击穿/雪崩）与 Sentinel 降级
 
@@ -525,7 +525,7 @@
 
 - 已审阅各模块生产源码，为 150 个 Java 文件补充或细化中文类/方法 Javadoc 和关键方法内 `//` 注释；其余文件已有足够准确的注释，因此保持不动。
 - 注释重点说明分层职责、接口参数与结果，以及认证授权、订单幂等与状态竞争、余额扣款、支付回调、缓存/布隆过滤器、远程调用失败等关键业务原因和边界；避免逐行复述代码。
-- `docs/JAVA_CODING_STANDARDS.md` 已补充更明确的注释深度要求，后续代码按此执行。
+- `docs/architecture/conventions/JAVA_CODING_STANDARDS.md` 已补充更明确的注释深度要求，后续代码按此执行。
 - 验证：全项目 `mvn test` 通过，13 个 Reactor 项目均为 `SUCCESS`；`git diff --check` 通过。确认 Java 可执行语句无差异。本次不包含
   Docker 端口文件中原有的未提交改动，也未创建提交。
 
@@ -550,7 +550,7 @@
   ，安全过滤链统一返回 401/403 JSON。新增 `GET /cart/ping` 与 Swagger 文档，更新仓库 Nacos 路由模板与网关 Swagger 分组。
 - **核心业务**：新增七个业务接口——查询、添加累加、设置数量、勾选、删除单项、清空窗口，以及订单成功后的
   `POST /cart/orders/{orderId}/cleanup`（经网关为 `/api/cart/orders/{orderId}/cleanup`）；身份仅取 JWT `sub`
-  ，数量与路径参数均有校验，接口示例见 `docs/CART_API.md`。分层为 Controller → `CartService` → `CartServiceImpl` →
+  ，数量与路径参数均有校验，接口示例见 `docs/services/cart/CART_API.md`。分层为 Controller → `CartService` → `CartServiceImpl` →
   `CartRedisRepository`，请求 DTO、展示 VO 与 Redis `CartItemDO` 分包管理。
 - **存储口径（2026-10-17 用户确认）**： **Redis 为唯一业务存储**，`cart:user:<userId>` Hash，Field 为 `windowId:productId`
   ；每用户最多 100 类菜品、每项最多 99 份、最后修改后保留 30 天（读取不续期）；开启 AOF + 数据卷； **取消 MySQL 备份库（
@@ -675,7 +675,7 @@
   16 项集成测试按条件跳过，不把它们计为本轮已运行。
 - 验证后仅停止本轮创建并核实 PID 的临时 Java 实例，释放 9091/9104 给 IDEA；Seata、MySQL、Redis、Nacos
   容器继续运行，未操作其他项目进程。库存仍为空，本轮未进行真实下单/扣库存或分布式回滚验收。
-- 新增 `docs/ORDER_STOCK_STARTUP.md`，记录新设备基础环境、迁移、IDEA/Maven 启动及健康检查顺序；后续先启动完整 Compose
+- 新增 `docs/operations/startup/ORDER_STOCK_STARTUP.md`，记录新设备基础环境、迁移、IDEA/Maven 启动及健康检查顺序；后续先启动完整 Compose
   环境再启动应用。
 
 ### 2026-10-23 本机数据库连接与商品表结构修复
@@ -773,12 +773,12 @@
 ### 本次优先级调整（2026-10-22）
 
 1. **当前进行：验收库存变更消息链路**。源码已加入 stock_db outbox、Seata undo-log 发布门控、RocketMQ 发布/消费配置及 Redis
-   快照失效。[库存 outbox V2 迁移](database/migrations/stock_db/V2__stock_event_outbox.sql)
-   已执行，备份及核验见 [库存接入](STOCK_INTEGRATION.md)。库存服务尚未更新启动，需后续验证下单、取消、Seata 回滚、重复/乱序消费、Broker
+   快照失效。[库存 outbox V2 迁移](../../database/migrations/stock_db/V2__stock_event_outbox.sql)
+   已执行，备份及核验见 [库存接入](../../services/stock/STOCK_INTEGRATION.md)。库存服务尚未更新启动，需后续验证下单、取消、Seata 回滚、重复/乱序消费、Broker
    重试和死信。
 2. **仍待办：完成销量榜消息链路核验**。订单服务代码与本机 RocketMQ、outbox 表已有配置；曾观察到 `salesRankingPaid` /
    `salesRankingRetryError` 函数发现告警，需用真实或明确授权的订单确认 Producer、Consumer、Redis
-   投影及重试/死信。详见 [销量榜](SALES_RANKING.md)。
+   投影及重试/死信。详见 [销量榜](../../services/statistics/SALES_RANKING.md)。
 
 
 0. ~~购物车服务（cart-service）~~ **已完成（2026-10-17）**：Redis
@@ -788,7 +788,7 @@
    数据范围权限体系已落地，详见"2026-10-13 本次完成"。 ~~账号启用/禁用接口与"最后一个启用的 `SYSTEM_ADMIN` 不可禁用"~~
    **已完成（2026-10-14）**。 ~~登录失败计数与账号临时锁定~~ **已实现（2026-10-14），待运行期 Postman 验收**。Nginx 接入仍按后续阶段规划。
 2. ~~余额支付（余额渠道接入 payment-service）~~ **已完成（2026-10-14）**； **模拟充值和账户中心接入代码已补齐（2026-10-22）**
-   ：支付密码校验后直接到账、同库记账、请求幂等、本人流水分页及资料接口；用户端增加余额、充值、充值/消费记录和支付密码页面。详见 [账户中心与模拟充值](WALLET_API.md)
+   ：支付密码校验后直接到账、同库记账、请求幂等、本人流水分页及资料接口；用户端增加余额、充值、充值/消费记录和支付密码页面。详见 [账户中心与模拟充值](../../services/wallet/WALLET_API.md)
    。本次只做源码静态检查，未运行 Maven、单元测试或重启联调；退款与余额渠道定时对账仍留后。
 3. ~~缓存防护（穿透/击穿/雪崩 + 布隆过滤器）~~ **已完成（2026-10-14）**，覆盖商品菜单热点读路径并接入 Sentinel
    降级，详见"2026-10-14 本次完成"；后续可把同一套防护推广到 user-service 等其它热点读路径。
@@ -796,7 +796,7 @@
 5. ~~引导账号判重收紧与验收临时数据清理~~ **已完成（2026-10-13）**：判重改为用户名/手机号分开精确查询、手机号被占显式报错；临时数据已清理，
    `general_manager` 引导创建成功并验证可登录。
 6. ~~库存服务（stock-service + Seata AT）~~ **接入代码已补充（2026-10-22）**
-   ：取消待支付订单已接回补和全局事务；商品服务聚合实时库存，用户端显示剩余数量并限制加购；初始化脚本已提供，真实数量由用户填写。本次仅源码静态检查，未执行数据库脚本、测试或服务启动。仍待真实库存初始化及端到端验证（不足全局回滚、并发下单、取消回补），详见 [库存接入](STOCK_INTEGRATION.md)。
+   ：取消待支付订单已接回补和全局事务；商品服务聚合实时库存，用户端显示剩余数量并限制加购；初始化脚本已提供，真实数量由用户填写。本次仅源码静态检查，未执行数据库脚本、测试或服务启动。仍待真实库存初始化及端到端验证（不足全局回滚、并发下单、取消回补），详见 [库存接入](../../services/stock/STOCK_INTEGRATION.md)。
 
 ### 缓存防护规划
 
@@ -877,7 +877,7 @@ order-service ── OpenFeign ──> user-service ──> user_db
 
 ### 2026-10-28 评论服务首期
 
-新增comment-service/comment-api源码与必要依赖声明，按已完成本人订单评价菜品，提供文字图片评分、幂等发布、分页及评分查询。MongoDB内容先写，MySQL元数据/评分/outbox同事务，MQ同步商品评分投影并定期重投最新快照。已提供MongoDB配置、中文SQL迁移及网关路由样例。未启动基础设施、未执行迁移、未重启服务、未运行Maven；Java测试源码不代表运行通过。待部署联调及完整缓存防护，商家回复、点赞和前端页面不在本期。详见 [评论服务](COMMENT_SERVICE.md)。
+新增comment-service/comment-api源码与必要依赖声明，按已完成本人订单评价菜品，提供文字图片评分、幂等发布、分页及评分查询。MongoDB内容先写，MySQL元数据/评分/outbox同事务，MQ同步商品评分投影并定期重投最新快照。已提供MongoDB配置、中文SQL迁移及网关路由样例。未启动基础设施、未执行迁移、未重启服务、未运行Maven；Java测试源码不代表运行通过。待部署联调及完整缓存防护，商家回复、点赞和前端页面不在本期。详见 [评论服务](../../services/comment/COMMENT_SERVICE.md)。
 
 2026-10-28 后续部署：用户授权创建MongoDB容器，已启动order-system-cloud-mongo-1（127.0.0.1:
 27017），完成评论库应用账号、集合、索引及认证读写验证。MySQL迁移、MQ新主题、路由发布和Java服务联调仍未执行；未运行Maven。
@@ -890,7 +890,7 @@ order-service ── OpenFeign ──> user-service ──> user_db
   发布器同步发送窗口刷新触发事件，失败退避重试，已发布记录保留 30 天。
 - 搜索服务按窗口通过带 `X-Internal-Token` 的商品内部接口读取 MySQL 当前快照，并加 Redis 分布式锁整体替换该窗口文档；提供带
   CUSTOMER JWT 的分页搜索和内部全量重建入口。
-- 新增 V9 outbox 迁移、RocketMQ Topic、Gateway Nacos 路由样例和 `docs/SEARCH_SERVICE.md`。源码静态审查完成；迁移执行情况见下条，服务/容器启动、接口联调与
+- 新增 V9 outbox 迁移、RocketMQ Topic、Gateway Nacos 路由样例和 `docs/services/search/SEARCH_SERVICE.md`。源码静态审查完成；迁移执行情况见下条，服务/容器启动、接口联调与
   Maven 构建/测试未执行。
 - **数据库迁移已执行**：已备份 `product_db` 后执行 V9，`product_search_outbox` 的 7 个字段、InnoDB 引擎核对通过，当前 0
   条记录。备份：
@@ -903,7 +903,7 @@ order-service ── OpenFeign ──> user-service ──> user_db
   RocketMQ 同步发送确认；失败按退避重试。
 - 新增库存变更主题 `stock-changed-v1`、消费组 `stock-cache-invalidator-v1`。消费者按事件键幂等删除 Redis 库存快照，保持数据库为事实来源。
 - 已新增 stock_db V2 迁移和静态契约脚本，并扩展 RocketMQ Topic 初始化列表。迁移已执行：stock 77 行、stock_flow 13 行未变，新
-  outbox/消费幂等表均为空；执行前备份及 SHA-256 见 `docs/STOCK_INTEGRATION.md`。未运行 Maven、Java 测试/构建或服务启动；需后续启动库存服务做
+  outbox/消费幂等表均为空；执行前备份及 SHA-256 见 `docs/services/stock/STOCK_INTEGRATION.md`。未运行 Maven、Java 测试/构建或服务启动；需后续启动库存服务做
   Seata 回滚与 RocketMQ 端到端验证。
 
 ### 2026-10-28 评论库初始化及图片引用改造
@@ -945,7 +945,7 @@ Maven、依赖解析、编译、测试或重启；尚不能据此断言实际启
   12、订单明细 14、销量 28，月份为 2026-10 共 25、2026-11 共 3；投影版本 12。统计账号只获 `statistics_db` 读写权限，登录读取成功。
 - 静态源码、配置、SQL 及调用点复核完成，差异空白检查通过。未运行 Maven、构建、测试、应用启动或服务重启；RocketMQ、Redis
   缓存重建、Gateway/Nacos 生效、Android
-  真机与新支付订单端到端仍待运行验收，详见 [销量读模型计划](superpowers/plans/2026-11-13-statistics-sales-read-model.md)。
+  真机与新支付订单端到端仍待运行验收，详见 [销量读模型计划](../../superpowers/plans/2026-11-13-statistics-sales-read-model.md)。
 
 ### 2026-11-17 菜品规格首期
 

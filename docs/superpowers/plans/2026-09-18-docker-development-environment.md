@@ -26,12 +26,12 @@ Gateway 同时支持 IDEA 本地启动和 Compose 内启动。
 
 **Files:**
 
-- Create: `docs/PROJECT_PROGRESS.md`
-- Create: `docs/DOCKER_DEV_ENV.md`
+- Create: `docs/project/progress/PROJECT_PROGRESS.md`
+- Create: `docs/operations/docker/DOCKER_DEV_ENV.md`
 - Modify: `.gitignore`
 
-- [x] **Step 1: Record completed learning milestones and the next milestone in `docs/PROJECT_PROGRESS.md`.**
-- [x] **Step 2: Document copy, start, inspect, stop, and data-preserving commands in `docs/DOCKER_DEV_ENV.md`.**
+- [x] **Step 1: Record completed learning milestones and the next milestone in `docs/project/progress/PROJECT_PROGRESS.md`.**
+- [x] **Step 2: Document copy, start, inspect, stop, and data-preserving commands in `docs/operations/docker/DOCKER_DEV_ENV.md`.**
 - [x] **Step 3: Ignore `.env`, Compose overrides, Docker logs, and generated build output.**
 
 ### Task 2: Add Compose infrastructure
@@ -69,4 +69,4 @@ Gateway 同时支持 IDEA 本地启动和 Compose 内启动。
 - [x] **Step 1: Run `docker compose config` with a generated local `.env` file.**
 - [x] **Step 2: Run Maven package for `gateway-service` with tests skipped.**
 - [x] **Step 3: Build the Gateway image and start only the infrastructure services.**
-- [x] **Step 4: Confirm container status and record the actual result in `docs/PROJECT_PROGRESS.md`.**
+- [x] **Step 4: Confirm container status and record the actual result in `docs/project/progress/PROJECT_PROGRESS.md`.**

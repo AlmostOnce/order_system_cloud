@@ -2,7 +2,7 @@
 
 > 文档性质： **现状清单**。回答两个问题：①我们现在一共有哪些服务；②每个服务对应哪个库、哪些表、哪个账号。
 > 事实来源：根 `docker-compose.yml`、各服务 `application.yml`、`docs/database/migrations/**`、`backup/db-accounts-fix.sh`。
-> 分工： **规划中**（阶段 B/C 未落地的服务与库）见 [ARCHITECTURE.md](../ARCHITECTURE.md) 第 3、8 节；本文只记"已经建好"的部分。
+> 分工： **规划中**（阶段 B/C 未落地的服务与库）见 [ARCHITECTURE.md](../architecture/system/ARCHITECTURE.md) 第 3、8 节；本文只记"已经建好"的部分。
 > 最后核对：2026-11-13（统计服务读模型迁移后核对；本次执行结果见销量读模型计划，历史快照不能替代当前结构）。
 
 ## 1. 服务总表
@@ -43,7 +43,7 @@
 | `order-api`       | 当前用户订单读取、支付时间命令、已支付菜品快照及内部 Feign 契约                            | cart / payment / statistics                                                          |
 | `stock-api`       | `StockDeductRequest` / `StockRestoreRequest` / `StockVO` + `StockServiceClient` + 降级工厂 | order                                                                                |
 
-> 端口为 **当前设备工作区**实际值（`9090` 段）。另一台设备使用的旧端口段见 [ARCHITECTURE.md](../ARCHITECTURE.md) 第 3、8.1
+> 端口为 **当前设备工作区**实际值（`9090` 段）。另一台设备使用的旧端口段见 [ARCHITECTURE.md](../architecture/system/ARCHITECTURE.md) 第 3、8.1
 > 节；两套端口不要互相合并。
 
 ## 2. 数据库、表与迁移脚本
@@ -111,7 +111,7 @@
 > 4.2 节）。
 
 
-> 历史增量：订单销量事件 outbox 与 RocketMQ 初始链路见 [销量统计读模型](../SALES_RANKING.md)；本次统计读模型迁移与核对见对应实施计划。
+> 历史增量：订单销量事件 outbox 与 RocketMQ 初始链路见 [销量统计读模型](../services/statistics/SALES_RANKING.md)；本次统计读模型迁移与核对见对应实施计划。
 
 ## 4. 新建环境（新建数据库）清单
 
@@ -218,7 +218,7 @@ FLUSH PRIVILEGES;
 | `dining_windows` 补窗口简介 `description` / 排序 `sort_order`                                              | [product_db/V6](migrations/product_db/V6__add_window_description_and_sort_order.sql)    | ✅ 2026-10-22 已在本机 MySQL 执行，字段及非负约束已核对，原报错窗口查询已验证成功 |
 
 > 说明：支付密码校验失败的计数与锁定 **不落库**，用 Redis 带 TTL 的计数器实现。余额支付已实现；2026-10-22 补充模拟充值和本人流水查询代码，复用
-> `users`、`balance_records`，无需额外迁移，接口与验证范围见 [账户中心与模拟充值](../WALLET_API.md)。
+> `users`、`balance_records`，无需额外迁移，接口与验证范围见 [账户中心与模拟充值](../services/wallet/WALLET_API.md)。
 
 ### 7.2 无 MySQL Schema 或外部存储的服务
 
@@ -253,7 +253,7 @@ FLUSH PRIVILEGES;
 
 ## 8. 新增服务时的标准动作
 
-新增服务时按 [ARCHITECTURE.md](../ARCHITECTURE.md) 第 10 节执行；就数据库而言固定是四件事： **独立 Schema + 独立最小授权账号（凭据进
+新增服务时按 [ARCHITECTURE.md](../architecture/system/ARCHITECTURE.md) 第 10 节执行；就数据库而言固定是四件事： **独立 Schema + 独立最小授权账号（凭据进
 `.env`）→ 幂等迁移脚本放入 `docs/database/migrations/<db>/` → 需要跨服务一致性时同步补 `undo_log` 或对账方案 → 回填本清单第
 1、2 节与架构文档总表。**
 

@@ -158,7 +158,7 @@
 
 **Files:**
 
-- Modify: README.md, docs/ARCHITECTURE.md, docs/API_DOCS.md, .env.example,
+- Modify: README.md, docs/architecture/system/ARCHITECTURE.md, docs/architecture/api/API_DOCS.md, .env.example,
   gateway-service/src/main/resources/application.yml, docs/nacos/gateway-service.yaml
 - Create/Modify: docs/database/migrations/coupon_db/V1__create_coupon_tables.sql and
   docs/database/migrations/order_db/V10__add_coupon_amount_snapshots.sql

@@ -36,7 +36,7 @@
 - Create: product-service 的规格组/选项 DO、Mapper、请求/视图对象、Service 接口与实现、管理 Controller。
 - Modify: `product-service` 商品菜单组装、后台管理权限/数据范围校验、菜单缓存版本、商品搜索来源 Outbox 更新。
 - Modify: `product-api` 核价请求/响应契约，使一行商品可携带 `selectedOptionIds`，返回规范化 `selectionKey`、核算价格与规格文字。
-- Modify: `docs/database/PRODUCT_CATALOG.md`、`docs/API_DOCS.md`，补充字段、权限、选择规则和 Postman 样例。
+- Modify: `docs/database/PRODUCT_CATALOG.md`、`docs/architecture/api/API_DOCS.md`，补充字段、权限、选择规则和 Postman 样例。
 
 **Interfaces:** 菜单菜品的 `specificationGroups` 始终为数组；核价行以 `(productId, selectionKey)` 区分；无规格选择键固定为
 `base`。管理 PUT 使用完整替换语义。
@@ -53,7 +53,7 @@
 
 - Modify: `cart-service` 的 CartItem 请求/持久化对象、Controller、Service/Impl、Repository、VO、`cart-mutate.lua`、
   `cart-cleanup.lua`。
-- Modify: `docs/CART_API.md` 与购物车服务内部注释。
+- Modify: `docs/services/cart/CART_API.md` 与购物车服务内部注释。
 
 **Interfaces:** 变体增减/勾选/删除路径使用 `/items/{productId}/selections/{selectionKey}`；旧无规格路径继续作为 `base`
 别名。清理快照包含 productId、selectionKey、quantity、revision。
@@ -70,7 +70,7 @@
 
 - Create: `docs/database/migrations/order_db/V9__add_order_item_specification_snapshot.sql`
 - Modify: `order-api` 的已购商品投影；`order-service` 创建请求、订单明细 DO/VO、订单创建/取消与购物车核对服务、库存构造和详情投影。
-- Modify: `docs/ORDER_PAGINATION.md` 或相关订单 API 文档及 `docs/database/PRODUCT_CATALOG.md` 的订单快照说明。
+- Modify: `docs/services/order/ORDER_PAGINATION.md` 或相关订单 API 文档及 `docs/database/PRODUCT_CATALOG.md` 的订单快照说明。
 
 **Interfaces:** 订单行接受 `selectedOptionIds`，保存 quote 返回的 `selectionKey` 和 `specificationTextSnapshot`；订单清理投影返回
 selectionKey。
@@ -104,7 +104,7 @@ selectionKey。
 **Files:**
 
 - Create: `docs/database/seeds/product_specifications_dev.sql`，只为在售 DEV-/DEMO- 演示菜品初始化属性规格。
-- Modify: `docs/superpowers/plans/2026-11-17-product-specifications.md` 与 `docs/PROJECT_PROGRESS.md`，记录迁移/剩余管理端页面验收状态。
+- Modify: `docs/superpowers/plans/2026-11-17-product-specifications.md` 与 `docs/project/progress/PROJECT_PROGRESS.md`，记录迁移/剩余管理端页面验收状态。
 
 - [x] 检查开发库目标、已有表/列与重复执行风险，完成临时逻辑备份后执行 product_db V12、order_db V9。
 - [x] 执行演示规格初始化并验证可重复执行；69 个菜品、94 个规格组、260 个选项。

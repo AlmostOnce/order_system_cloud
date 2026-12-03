@@ -39,7 +39,7 @@ RocketMQ，持久化订单销量事实与 ALL/MONTH 汇总，再以 Redis ZSet �
 - Modify: 根 `pom.xml`
 - Create: `docs/database/migrations/order_db/V8__order_paid_at.sql`
 - Create: `docs/database/migrations/statistics_db/V1__create_sales_read_model.sql`
-- Modify: 数据库服务清单及 `docs/ARCHITECTURE.md`
+- Modify: 数据库服务清单及 `docs/architecture/system/ARCHITECTURE.md`
 
 - [x] 注册 9111 统计服务与 `statistics_db`，沿用既有 Druid、JWT、Redis、Nacos、RocketMQ 依赖。
 - [x] 给订单增加 nullable `paid_at`，用 `payment_db` 成功支付时间回填；只覆盖空值。
@@ -87,7 +87,7 @@ RocketMQ，持久化订单销量事实与 ALL/MONTH 汇总，再以 Redis ZSet �
 
 - [x] 在本地开发 MySQL 迁移前备份 `order_db` 与 `payment_db`，校验备份可读。
 - [x] 执行两个迁移并核对 paid_at 与 payment success_time 一致、未支付订单仍为空、汇总与成功支付订单明细一致。
-- [x] 更新 `docs/PROJECT_PROGRESS.md`、`docs/ARCHITECTURE.md`、`docs/SALES_RANKING.md`、此计划状态。
+- [x] 更新 `docs/project/progress/PROJECT_PROGRESS.md`、`docs/architecture/system/ARCHITECTURE.md`、`docs/services/statistics/SALES_RANKING.md`、此计划状态。
 - [x] 运行允许的静态检查（差异空白、SQL/配置/代码调用链人工核对）；不运行 Maven、构建、测试或重启。
 
 ## 执行记录

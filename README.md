@@ -172,12 +172,12 @@ docker compose --profile edge up -d        # Nginx
 - 金额一律 `BigDecimal` 并用 `compareTo` 比较，禁用 `float/double`；分页必须限制 pageSize；批量操作控制批次大小；状态流转用条件更新或版本号防并发覆盖。
 - 事务注解放在 Service 层且范围最小；统一构造器注入；日志参数化且禁止输出密码、Token 等敏感信息。
 - 注释统一中文；业务代码少用 Lambda/Stream 链式调用。
-- 详见 `docs/JAVA_CODING_STANDARDS.md`。
+- 详见 `docs/architecture/conventions/JAVA_CODING_STANDARDS.md`。
 
 ## 系统边界
 
 - 当前共 17 个可运行服务（2 个入口 + 15 个业务服务）：新增服务必须先回答「能学到什么新技术」，否则并入现有服务。
-- `audit-service` 是这条规则之外的例外：它不是按技术点拆的，而是按「数据生命周期 / 访问主体 / 演进节奏」三条判据拆出的独立审计域——只追加、留存 6 个月以上、只给系统管理员、账号只授 `INSERT`/`SELECT`。理由与代价见 `docs/AUDIT_SERVICE_IMPL.md`。
+- `audit-service` 是这条规则之外的例外：它不是按技术点拆的，而是按「数据生命周期 / 访问主体 / 演进节奏」三条判据拆出的独立审计域——只追加、留存 6 个月以上、只给系统管理员、账号只授 `INSERT`/`SELECT`。理由与代价见 `docs/services/audit/AUDIT_SERVICE_IMPL.md`。
 - 已评估可合并项：statistics 与 recommendation 同为 MQ 投影读模型，可合并为一个投影服务；stock 仅服务下单扣减，可并入 product。当前保留独立主要用于覆盖不同技术点，全量启动约需 4–6GB 内存，按链路按需启动即可。
 - Postman 集合导出在 `docs/postman/`（网关合并版 + 各服务直连版）。
 
@@ -193,7 +193,7 @@ docker compose --profile edge up -d        # Nginx
 
 - 各模块详细设计见「模块目录」中的链接（模块定位、技术栈、数据模型、业务流程、接口清单、配置项、失败行为、已知限制）。
 - 迁移执行记录：`docs/database/`。
-- 各服务专项设计与 API 说明：`docs/*.md`（订单、支付超时、退款、销量榜、库存集成、购物车、评价、通知、推荐、优惠券、登录、钱包、邮箱归属、密码找回等）。
+- 服务与功能文档：`docs/services/{服务名}/`、`docs/features/{功能}/`、`docs/plans/{功能}/`；运维记录见 `docs/operations/`；进度、待办与路线图见 `docs/project/`。
 - 学生端开发计划与设计稿：`docs/superpowers/plans/`、`docs/superpowers/specs/`。
 - Nacos 配置发布源：`docs/nacos/`；Postman 集合：`docs/postman/`。
 

@@ -39,7 +39,7 @@ Feign 扫描和现有库存客户端降级工厂。
 
 ## 初始化
 
-脚本：[stock_initialization.sql](database/seeds/stock_initialization.sql)。本次未执行。
+脚本：[stock_initialization.sql](../../database/seeds/stock_initialization.sql)。本次未执行。
 
 1. 根据真实菜品数据，在脚本输入区填写窗口 ID、菜品 ID 和用户确认的初始数量，并取消对应 INSERT 的注释。可先用
    `SELECT window_id, product_id, product_name FROM product_db.products ORDER BY window_id, product_id` 核对 ID。
@@ -80,7 +80,7 @@ undo log。无 XID 的本地库存事务在本地提交后即可发送。
 Redis，后续下单仍以数据库条件更新为准。
 
 库存服务默认使用 `stock-mq` profile；Nameserver 默认 `127.0.0.1:9876`，可用 `ROCKETMQ_NAMESERVER`
-覆盖。数据库迁移 [V2__stock_event_outbox.sql](database/migrations/stock_db/V2__stock_event_outbox.sql) 已于 2026-10-28
+覆盖。数据库迁移 [V2__stock_event_outbox.sql](../../database/migrations/stock_db/V2__stock_event_outbox.sql) 已于 2026-10-28
 执行。执行前逻辑备份位于 `C:\Users\DELL\.codex\backups\order_system_cloud\stock_mq_20261028_111528\stock_db-before.sql`
 ，SHA-256 为 `6166d646e55f24ae7a660c17fb0020b7c07617d39bc436a7403f8cf8a5bbaba0`。验证得到 outbox 14 列、消费幂等表 2
 列，库存服务账号拥有 `stock_db.*` 全部权限；原有 stock 77 行、stock_flow 13 行保持不变，新表均为空。发布成功的 outbox

@@ -15,7 +15,7 @@
 
 ## SkyWalking 本地链路追踪
 
-SkyWalking 使用独立的 `skywalking` profile，不会随默认基础设施自动启动。Agent 文件保存在仓库忽略的 `.local/skywalking-agent/`；完整下载校验、插件选择、Horizon 本机登录和 15 个 IDEA 配置见[全服务链路追踪指南](SKYWALKING_TRACING.md)。
+SkyWalking 使用独立的 `skywalking` profile，不会随默认基础设施自动启动。Agent 文件保存在仓库忽略的 `.local/skywalking-agent/`；完整下载校验、插件选择、Horizon 本机登录和 15 个 IDEA 配置见[全服务链路追踪指南](../tracing/SKYWALKING_TRACING.md)。
 
 先准备 Agent 与根目录 `.env` 中的本机 Horizon 用户，再启动观测后端：
 
@@ -25,7 +25,7 @@ docker compose --profile skywalking up -d skywalking-banyandb skywalking-oap sky
 
 现有 Compose Gateway 已加载本机 Agent，因此运行其 `app` profile 前必须先按指南准备 Agent；Gateway 使用 `skywalking-oap:11800`，本机 IDEA 服务使用 `127.0.0.1:11800`。
 
-本机 IDEA 各服务默认端口见 README 的[可部署服务表](../README.md#可部署服务)。Gateway 的 IDEA 与 Compose 默认端口都是 `9090`，不要同时启动这两个进程。
+本机 IDEA 各服务默认端口见 README 的[可部署服务表](../../../README.md#可部署服务)。Gateway 的 IDEA 与 Compose 默认端口都是 `9090`，不要同时启动这两个进程。
 
 ## 第一次启动
 

@@ -921,7 +921,7 @@ REVOKE ALL PRIVILEGES ON audit_db.* FROM 'statistics_service'@'%';
 ### 阶段五：收尾
 
 1. 更新 `docs/database/SERVICE_DATABASE_INVENTORY.md`：`audit_db` 的归属方由 `statistics_service` 改为 `audit-service`。
-2. 更新 `docs/API_DOCS.md`：接口路径改为 `/audit/admin/logs`。
+2. 更新 `docs/architecture/api/API_DOCS.md`：接口路径改为 `/audit/admin/logs`。
 3. 更新 `oreder_sys_cloud_admin/docs/ADMIN_AUDIT_PLAN.md`：把「不新建服务」的结论改为「已拆为 audit-service」，并记录理由。
 4. 更新根 `README.md` 的服务清单与端口表（若有）。
 
@@ -1083,7 +1083,7 @@ audit-service/
 | `.env.example` | 补 `AUDIT_SERVER_PORT` / `AUDIT_DB_USERNAME` / `AUDIT_DB_PASSWORD` |
 | `oreder_sys_cloud_admin/src/api/audit.ts` | 路径改为 `/audit/admin/logs` |
 | `docs/database/SERVICE_DATABASE_INVENTORY.md` | audit_db 归属方改为 audit-service |
-| `docs/API_DOCS.md` | 接口路径更新 |
+| `docs/architecture/api/API_DOCS.md` | 接口路径更新 |
 | `oreder_sys_cloud_admin/docs/ADMIN_AUDIT_PLAN.md` | 结论由「不新建服务」改为「已拆分」 |
 | `README.md` | 服务清单 16→17，补 audit-service 行 |
 

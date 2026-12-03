@@ -2,7 +2,7 @@
 
 ## 背景
 
-`docs/PROJECT_PROGRESS.md` "当前下一步"第 1 项：设计支付接入及回调幂等方案，支付成功事件将订单从待支付推进为已支付，客户端/管理员不得直接设置支付成功。用户已确认两个决策：
+`docs/project/progress/PROJECT_PROGRESS.md` "当前下一步"第 1 项：设计支付接入及回调幂等方案，支付成功事件将订单从待支付推进为已支付，客户端/管理员不得直接设置支付成功。用户已确认两个决策：
 **模拟支付渠道**（无商户号，预留策略接口便于未来接真实渠道）+ **独立 payment-service 微服务**（符合"每服务独立库"铁律）。
 
 环境事实：端口 9090-9100 已占用， **payment-service 用 9101**；MySQL/Redis/Nacos 均在 WSL docker.io（Windows 侧无 docker
@@ -148,7 +148,7 @@ payment-service 内。
 
 * `docs/nacos/gateway-service.yaml`：追加 payment 路由段（Path=/api/payments/\*\* → lb://payment-service）
 
-* `docs/PROJECT_PROGRESS.md`：追加完成记录
+* `docs/project/progress/PROJECT_PROGRESS.md`：追加完成记录
 
 ## 5. 测试计划（纯 Mockito，风格=ProductQuoteServiceImplTest，不连真库）
 

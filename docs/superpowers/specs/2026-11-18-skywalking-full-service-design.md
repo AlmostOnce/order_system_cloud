@@ -128,9 +128,9 @@ BanyanDB 只在 Compose 内部网络提供给 OAP，不发布宿主机端口。�
 1. `docker-compose.yml`：增加 SkyWalking 三个观测组件、独立 profile、健康依赖、回环端口映射和数据卷；为可选 Gateway 容器挂载 Agent 并传递 `JAVA_OPTS` 与环境变量。
 2. `.gitignore`：忽略本地 Agent 发行目录。
 3. `.run/`：增加 15 份可共享的 IDEA 服务启动配置，覆盖全部服务且不触碰现有本机私有配置。
-4. `docs/SKYWALKING_TRACING.md`：记录版本、Agent 安装、可选插件、IDEA 配置、Gateway 容器配置、查询入口、故障排查和验收方式。
+4. `docs/operations/tracing/SKYWALKING_TRACING.md`：记录版本、Agent 安装、可选插件、IDEA 配置、Gateway 容器配置、查询入口、故障排查和验收方式。
 5. `README.md` 与相关服务说明：列出 SkyWalking 技术选型、增加推荐服务 `9112`、更正优惠券服务为 `9113`，避免再次混淆两个服务端口。
-6. `docs/PROJECT_PROGRESS.md`：只记录已完成的配置事实，并注明尚未运行验收的内容，不把源码配置等同于运行成功。
+6. `docs/project/progress/PROJECT_PROGRESS.md`：只记录已完成的配置事实，并注明尚未运行验收的内容，不把源码配置等同于运行成功。
 
 不会修改任何业务 Java 源码、POM、数据库迁移、服务 API 或现有用户私有 IDEA 配置。
 

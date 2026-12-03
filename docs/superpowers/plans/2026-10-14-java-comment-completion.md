@@ -10,7 +10,7 @@ Javadoc；公共及非平凡方法说明用途、参数、返回值和异常；�
 
 **Tech Stack:** Java 21、Spring Boot、Spring Cloud Alibaba、Maven。
 
-**Spec:** `docs/JAVA_CODING_STANDARDS.md`。
+**Spec:** `docs/architecture/conventions/JAVA_CODING_STANDARDS.md`。
 
 ## Global Constraints
 
@@ -37,7 +37,7 @@ Javadoc；公共及非平凡方法说明用途、参数、返回值和异常；�
 
 - Modify all Java files under `common-core/src/main/java`, `common-response/src/main/java`, `common-web/src/main/java`,
   `common-redis/src/main/java`, `user-api/src/main/java`, and `product-api/src/main/java`.
-- Modify `docs/JAVA_CODING_STANDARDS.md` to make the requested comment-depth expectations explicit.
+- Modify `docs/architecture/conventions/JAVA_CODING_STANDARDS.md` to make the requested comment-depth expectations explicit.
 
 - [x] 补齐类型、公共方法和关键方法体的中文注释；保留既有行为。
 - [x] 检查差异，确认业务代码无变化。
@@ -68,7 +68,7 @@ Javadoc；公共及非平凡方法说明用途、参数、返回值和异常；�
 **Files:**
 
 - Modify all Java files under `product-service/src/main/java` and `payment-service/src/main/java`。
-- Modify `docs/PROJECT_PROGRESS.md` to record completed comment work.
+- Modify `docs/project/progress/PROJECT_PROGRESS.md` to record completed comment work.
 
 - [x] 补齐中文类、方法及关键步骤注释，重点解释缓存、布隆过滤器、支付回调验签、状态条件更新与跨服务推进。
 - [x] 检查全量差异，只包含注释与约定文档修改。

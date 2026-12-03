@@ -16,4 +16,4 @@
 - [ ] Java测试执行、真实SMTP与历史账号补验、并发争抢及多设备旧会话拒绝联调。
 
 已完成前端交互与模板检查、Web构建、Redis脚本和隔离SQL检查。后端只语法解析，未运行Maven、未启停服务；实际用户表V9迁移已完成。完整接口及发布顺序见
-docs/EMAIL_OWNERSHIP.md。
+docs/services/user/EMAIL_OWNERSHIP.md。

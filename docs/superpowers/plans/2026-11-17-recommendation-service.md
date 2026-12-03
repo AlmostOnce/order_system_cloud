@@ -2,7 +2,7 @@
 
 ## 目标与约束
 
-按 [推荐服务设计](../../RECOMMENDATION_SERVICE.md) 建立 Java
+按 [推荐服务设计](../../services/recommendation/RECOMMENDATION_SERVICE.md) 建立 Java
 实现的菜品级个性化推荐，并接入学生首页。首期使用已支付购买、成功退款后的净购买、当前收藏、主动搜索和热门销量；规格选择作为辅助偏好，只有用户实际选择且能映射到明确口味维度的选项参与跨菜品相似度。库存、价格和当前可售性仍由商品域确认，推荐不自动预选规格或下单。
 
 所有请求身份从已验证的 CUSTOMER 会话解析；内部服务调用验证项目现有内部凭据。行为只属于本人。新增及修改的 Java
@@ -17,7 +17,7 @@
 | `product-api`、`product-service`、`statistics-service`、`user-service`、`search-service` | 有界内部商品/热度/收藏/搜索能力；所有用户信号必须使用服务端身份                     |
 | `gateway-service`、`docs/nacos`                                                          | CUSTOMER 首页接口路由和服务配置样例，不写入运行中的 Nacos                           |
 | `E:/order_system_cloud_user/pages/home`、`api`                                           | 首页推荐卡片、加载/空/降级状态、窗口筛选和既有菜单定位导航                          |
-| `docs/RECOMMENDATION_SERVICE.md`                                                         | 用真实实现和已核实的验证状态替换未实现描述                                          |
+| `docs/services/recommendation/RECOMMENDATION_SERVICE.md`                                                         | 用真实实现和已核实的验证状态替换未实现描述                                          |
 
 ## 实施顺序
 

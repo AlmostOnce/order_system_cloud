@@ -66,7 +66,7 @@ Gateway → CUSTOMER 学生端
 - 首次运行时发现 CLI 字符集未固定，DDL 成功但中文状态回填未命中；检查确认没有写入错误销量。脚本补上 `SET NAMES utf8mb4`
   后重跑，并完成以上核验。
 -
-备份文件、SHA-256、服务端口和当前未验证项见 [统计读模型实施计划](superpowers/plans/2026-11-13-statistics-sales-read-model.md)。
+备份文件、SHA-256、服务端口和当前未验证项见 [统计读模型实施计划](../../superpowers/plans/2026-11-13-statistics-sales-read-model.md)。
 
 ## 验收边界
 

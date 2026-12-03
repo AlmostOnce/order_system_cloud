@@ -43,7 +43,7 @@
 - 新建 `user-service/src/main/java/com/hbue/ordering/user/dto/request/FavoriteStatusRequest.java`、
   `vo/UserFavoriteItemVO.java`、`vo/UserFavoritePageVO.java`、`vo/FavoriteStatusVO.java`：明确接口输入输出。
 - 新建 `docs/database/migrations/user_db/V11__create_user_favorites.sql`：新增收藏表、唯一键和用户分页索引。
-- 修改 `docs/ARCHITECTURE.md`、`docs/PROJECT_PROGRESS.md`、
+- 修改 `docs/architecture/system/ARCHITECTURE.md`、`docs/project/progress/PROJECT_PROGRESS.md`、
   `docs/superpowers/plans/2026-11-02-student-client-next-steps.md`：记录归属、迁移与计划状态。
 
 ### 学生端 `E:/order_system_cloud_user`

@@ -41,4 +41,4 @@ JSON 不暴露用户内部编号。
 
 ## 下一步：订单沟通
 
-订单通知首期完成后，计划在通知服务内增加顾客与商家的订单会话。具体边界、持久化、权限、WebSocket、多实例与待确认业务规则见 [商家与顾客订单沟通实施计划](superpowers/plans/2026-10-28-merchant-customer-chat.md)。
+订单通知首期完成后，计划在通知服务内增加顾客与商家的订单会话。具体边界、持久化、权限、WebSocket、多实例与待确认业务规则见 [商家与顾客订单沟通实施计划](../../superpowers/plans/2026-10-28-merchant-customer-chat.md)。

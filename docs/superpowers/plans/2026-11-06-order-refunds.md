@@ -34,7 +34,7 @@
 
 ### 2026-11-06执行结果
 
-- 后端与学生端源码、中文注释、接口快照及独立实现说明docs/ORDER_REFUNDS.md已补齐。管理端只提供审批API，不接入uni-app。
+- 后端与学生端源码、中文注释、接口快照及独立实现说明docs/services/order/ORDER_REFUNDS.md已补齐。管理端只提供审批API，不接入uni-app。
 - 开发库已备份并执行user V10、stock V3、order V7；备份目录C:
   /Users/DELL/.codex/backups/order-system-cloud/20261106-105952-refunds。10条余额流水、21条库存流水、17笔订单、18条明细的原字段逐字节一致；退款计数为0、两张新表为空、历史完成时间回填核验通过。
 - 20项真实Mapper临时表SQL断言通过：上限/唯一退款号、部分履约及全量获批阻断核销、完成时间保留、超时队列、租约恢复和资金/库存原单隔离。

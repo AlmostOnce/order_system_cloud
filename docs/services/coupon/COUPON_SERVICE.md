@@ -139,9 +139,9 @@ stateDiagram-v2
 
 迁移文件：
 
-- [`coupon_db/V1__create_coupon_tables.sql`](database/migrations/coupon_db/V1__create_coupon_tables.sql)
+- [`coupon_db/V1__create_coupon_tables.sql`](../../database/migrations/coupon_db/V1__create_coupon_tables.sql)
   ：创建独立数据库、账号、表和索引；表使用 `IF NOT EXISTS`，执行前仍需核对账号权限及已有 schema。
-- [`order_db/V10__add_coupon_amount_snapshots.sql`](database/migrations/order_db/V10__add_coupon_amount_snapshots.sql)
+- [`order_db/V10__add_coupon_amount_snapshots.sql`](../../database/migrations/order_db/V10__add_coupon_amount_snapshots.sql)
   ：为订单与订单行增加金额快照、回填旧订单，并创建 Outbox。`ALTER TABLE` 是一次性迁移，不能不检查就重复执行。
 
 执行顺序应为：核对目标确为开发库、对照现有表列和索引、准备可恢复备份，然后执行迁移并查询字段、约束、索引及 `undo_log`
@@ -157,7 +157,7 @@ stateDiagram-v2
   `coupon_db.undo_log` 存在。
 - `coupon-mq` profile 配置 RocketMQ topic `order-coupon-paid-v1`。订单服务在其活动 profile 下也必须加载该 profile，持续发布订单
   Outbox；显式环境 profile 已用 `spring.profiles.include` 保持券消费/发布配置启用。
-- [`docs/nacos/gateway-service.yaml`](nacos/gateway-service.yaml) 增加了 `/api/coupons/**` 业务路由和
+- [`docs/nacos/gateway-service.yaml`](../../nacos/gateway-service.yaml) 增加了 `/api/coupons/**` 业务路由和
   `/api/coupons/v3/api-docs` 文档路由；这只是仓库配置样例，活动 Nacos 配置仍需部署时发布。
 - `docker-compose.yml` 只编排共享基础设施，没有逐个启动 Java 服务；优惠券服务复用现有 MySQL、Nacos、Seata、Redis 和
   RocketMQ，不增加一个独立数据库容器。
@@ -193,7 +193,7 @@ Wrapper、Java 测试、前端构建或服务启动。
 
 此前实施时开发 MySQL 不可连接，因此当时未执行迁移。2026-11-18 已通过 WSL Docker 连接本机 `127.0.0.1:9095`，确认目标库和账号不存在后成功执行
 coupon_db V1，核验 6 张表及服务账号登录；同批完成推荐库
-V1/V2。实际结果见[开发库迁移记录](database/2026-11-18-coupon-recommendation-migration.md)。order_db V10
+V1/V2。实际结果见[开发库迁移记录](../../database/2026-11-18-coupon-recommendation-migration.md)。order_db V10
 本次仍未执行，服务运行及全链路验证仍待完成。
 
 静态 Nacos 配置尚未发布到运行环境。还需在目标环境验证：订单全局事务 XID 能否跨 Feign 回滚锁券、窗口范围读取和平台范围授权、Outbox
