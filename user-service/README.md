@@ -1,6 +1,6 @@
 # user-service 用户服务
 
-> 用户域服务：注册登录辅助、角色与数据范围授权、余额与流水、支付密码、邮箱验证与换绑、收藏（含事件 Outbox）、资料头像、账号注销全流程、管理端角色/状态/范围管理。默认端口 `9092`，数据库 `user_db`。余额账务（扣款/退款/流水）是全系统唯一权威：支付服务只通过内部接口调用，不直接访问 `user_db`。
+> 用户域服务：注册登录辅助、角色与数据范围授权、余额与流水、支付密码、邮箱验证与换绑、收藏（含事件 Outbox）、资料头像、内容举报队列、账号注销全流程、管理端角色/状态/范围管理。默认端口 `9092`，数据库 `user_db`。余额账务（扣款/退款/流水）是全系统唯一权威：支付服务只通过内部接口调用，不直接访问 `user_db`。
 
 ## 模块定位与职责边界
 
@@ -33,7 +33,8 @@
 | `UserEmailController` | 邮箱换绑授权与验证码 |
 | `UserFavoriteController` / `UserProfileController` / `UserAvatarController` | 收藏、资料、头像 |
 | `AccountDeletionController` | 学生注销：资格、验证码、授权、提交、撤回 |
-| `UserRoleAdministrationController` 等五个管理端控制器 | 角色、状态、数据范围、强制下线、内容处置（重置头像 / 内容限制开关）管理 |
+| `UserRoleAdministrationController` 等五个管理端控制器 | 角色、状态、数据范围、强制下线、内容处置（重置头像 / 封禁昵称）管理 |
+| `ContentReportController` / `ContentReportAdministrationController` | 学生举报评论 / 头像 / 昵称；管理员按累计次数受理举报并更新状态 |
 | `UserBalanceInternalController` / `BalanceRefundInternalController` | 支付扣款/关单、退款入账 |
 | `UserScopeInternalController` / `UserIdentityInternalController` / `EmailOwnershipInternalController` / `PasswordRecoveryInternalController` / `FavoriteRecommendationInternalController` / `AccountDeletionInternalController` | 数据范围、身份、邮箱所有权、密码找回、收藏增量、撤回令牌签发 |
 | `UserServiceImpl` | 注册/认证/角色/状态/资料/换邮箱/引导账号 |
@@ -42,12 +43,13 @@
 | `EmailVerificationService` / `EmailChangeAuthorizationService` / `EmailOwnershipServiceImpl` / `SmtpEmailCodeSender` | 邮箱验证码与通知邮件 |
 | `UserFavoriteServiceImpl` / `FavoriteEventOutboxPublisher` | 收藏与事件发布 |
 | `UserDataScopeServiceImpl` / `UserScopeAdministrationServiceImpl` | 范围快照缓存与授予（经商品服务校验真实存在） |
+| `ContentReportServiceImpl` | 举报去重、内容快照、累计次数聚合、通知系统管理员；通知失败回滚举报 |
 | `AccountDeletionServiceImpl` / `AccountDeletionVerificationService` / `AccountDeletionBlockerService` / `AccountDeletionScanTask` | 注销业务、验证与令牌、阻断聚合、到期扫描 |
 | `OrderDeletionBlockerClient` / `SupportDeletionBlockerClient` | 订单/工单阻断 Feign |
 
 ## 领域模型与数据表
 
-迁移脚本：`docs/database/migrations/user_db/`（V1–V14）。
+迁移脚本：`docs/database/migrations/user_db/`（V1–V19）。`V19__create_content_report.sql` 新建举报队列表，字段 `target_id` 存对象公开标识，`target_content` 存举报时内容快照；同一举报人对同一对象只记一次，累计次数由 `COUNT(*)` 聚合。
 
 ### users（用户账号表）
 
@@ -186,7 +188,8 @@
 ### 管理端
 
 角色变更与状态停用均提升凭据版本使旧令牌失效；强制下线只递增 `credential_version`（不动状态与角色，禁止对本人执行），
-目标账号全端下一次请求 401、刷新被拒，重新登录即恢复；范围授予前经商品服务校验窗口/食堂真实存在；范围快照短缓存（TTL 300 秒）。
+目标账号全端下一次请求 401、刷新被拒，重新登录即恢复；会话列表与单设备下线通过内部令牌调用 auth-service，
+按设备踢人只删指定 Refresh Token，不影响该账号其它会话。范围授予前经商品服务校验窗口/食堂真实存在；范围快照短缓存（TTL 300 秒）。
 内容处置（仅 `SYSTEM_ADMIN`，禁止对本人执行）：重置头像按**内容**封禁——先调 file-service 内部接口把
 `object_key`（SHA-256 派生）落 `file_blacklist` 黑名单并逻辑删除原文件（直链立即 404），再条件清空
 `avatar_file_key`，评论/评价读实时头像故全端立即回落默认头像；审计 `USER_AVATAR_RESET` 记录原键。
@@ -224,8 +227,16 @@
 | GET/POST | `/users/me/deletion/eligibility|verification-code|authorization|（提交）` | 注销资格/验证码/授权/提交 |
 | POST | `/users/me/deletion/cancel` | 撤回注销（匿名，一次性令牌） |
 
-管理端：角色与状态、强制下线（SYSTEM_ADMIN）、数据范围读写删（RESTAURANT_MANAGER / GENERAL_MANAGER）。
-强制下线：`POST /users/{userUuid}/sessions/revoke`。
+管理端：角色与状态、会话治理（SYSTEM_ADMIN）、数据范围读写删（RESTAURANT_MANAGER / GENERAL_MANAGER）。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/users/{userUuid}/sessions` | 活动会话列表：设备标签/IP/签发与活动时间，不含 Refresh Token，不写审计 |
+| DELETE | `/users/{userUuid}/sessions/{sessionId}` | 下线单台设备，审计 `USER_SESSION_REVOKE_DEVICE`；未命中返回 false，不视为失败 |
+| POST | `/users/{userUuid}/sessions/revoke` | 全量强制下线：只递增 `credential_version`，审计 `USER_SESSION_REVOKE` |
+
+会话治理的写操作禁止对本人执行；单设备下线经内部接口删除 auth-service 的指定 Refresh Token，
+其它设备不受影响。全量下线继续复用既有凭据版本，不另建失效逻辑。
 
 内部接口（`/internal/**`，共享令牌）：余额扣款/关闭、退款入账、数据范围、身份、头像、注册与绑定验证、密码找回、收藏增量、撤回令牌签发。
 

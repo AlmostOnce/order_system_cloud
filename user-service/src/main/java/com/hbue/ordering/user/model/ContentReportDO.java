@@ -1,0 +1,68 @@
+package com.hbue.ordering.user.model;
+
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import lombok.Data;
+
+import java.time.LocalDateTime;
+
+/**
+ * 内容举报持久化对象（表 content_report）。
+ *
+ * <p>每次有效举报写一行，累计次数由聚合查询得到，不单独维护计数器——
+ * 计数器与明细分表会出现不一致，且无法回答「谁在什么时候举报的」。
+ * 唯一键 {@code (reporter_id, target_type, target_id)} 让同一人不能重复刷高次数。</p>
+ *
+ * @author order-system
+ * @date 2026-12-03
+ */
+@Data
+@TableName("content_report")
+public class ContentReportDO {
+
+    /** 举报记录 ID，同时作为通知事件标识的一部分。 */
+    @TableId(value = "id", type = IdType.AUTO)
+    private Long id;
+
+    /** 举报人内部用户 ID。 */
+    @TableField("reporter_id")
+    private Long reporterId;
+
+    /** 举报对象类型：COMMENT 评论 / AVATAR 头像 / NICKNAME 昵称。 */
+    @TableField("target_type")
+    private String targetType;
+
+    /** 对象公开标识，不存内部敏感主键。 */
+    @TableField("target_id")
+    private String targetId;
+
+    /** 举报时的内容快照；评论正文、头像 URL 或昵称文本，对象变化后仍可追溯。 */
+    @TableField("target_content")
+    private String targetContent;
+
+    /** 举报类型，取 {@link ReportType} 名称。 */
+    @TableField("report_type")
+    private String reportType;
+
+    /** 举报人补充说明。 */
+    @TableField("reason")
+    private String reason;
+
+    /** 队列状态，取 {@link ReportStatus} 名称。 */
+    @TableField("status")
+    private String status;
+
+    /** 最后受理的管理员 ID。 */
+    @TableField("operator_id")
+    private Long operatorId;
+
+    /** 举报时间。 */
+    @TableField("created_at")
+    private LocalDateTime createdAt;
+
+    /** 状态变更时间。 */
+    @TableField("updated_at")
+    private LocalDateTime updatedAt;
+}
