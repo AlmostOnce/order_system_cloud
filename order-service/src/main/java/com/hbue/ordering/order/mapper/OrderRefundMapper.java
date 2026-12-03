@@ -2,6 +2,7 @@ package com.hbue.ordering.order.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.hbue.ordering.order.model.OrderRefundDO;
+import com.hbue.ordering.order.model.StatusCountDO;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -44,6 +45,40 @@ public interface OrderRefundMapper extends BaseMapper<OrderRefundDO> {
 
     @Update("UPDATE order_refunds SET status='PROCESSING',attempts=attempts+1,next_attempt_at=DATE_ADD(CURRENT_TIMESTAMP,INTERVAL 60 SECOND),updated_at=CURRENT_TIMESTAMP WHERE refund_id=#{id} AND status IN ('APPROVED','PROCESSING') AND next_attempt_at<=CURRENT_TIMESTAMP")
     int claim(@Param("id") Long id);
+
+    /**
+     * 统计授权档口内指定状态的退款数量。
+     *
+     * <p>退款表本身没有档口列，必须关联订单表按 {@code window_id} 收敛范围。
+     * {@code windowIds} 为 null 表示全平台统计（总经理持有全平台范围时），
+     * 非空时只统计集合内档口。状态条件由业务层按角色固定，不接收客户端输入。</p>
+     *
+     * @param windowIds 授权档口集合；null 表示不限档口
+     * @param statuses  需要统计的退款状态，调用方保证非空
+     * @return 按状态分组的计数
+     */
+    @Select("""
+            <script>
+            SELECT r.status AS status, COUNT(*) AS total
+            FROM order_refunds r
+            JOIN orders o ON o.order_id = r.order_id
+            WHERE r.status IN
+            <foreach collection="statuses" item="status" open="(" separator="," close=")">
+                #{status}
+            </foreach>
+            <if test="windowIds != null">
+                AND o.window_id IN
+                <foreach collection="windowIds" item="windowId" open="(" separator="," close=")">
+                    #{windowId}
+                </foreach>
+            </if>
+            GROUP BY r.status
+            </script>
+            """)
+    List<StatusCountDO> countByStatusesAndWindows(
+            @Param("windowIds") List<Long> windowIds,
+            @Param("statuses") List<String> statuses
+    );
 
     /**
      * 统计账号注销前仍未结案的退款数量。

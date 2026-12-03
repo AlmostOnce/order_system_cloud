@@ -5,7 +5,9 @@ import com.hbue.ordering.common.web.audit.Audited;
 import com.hbue.ordering.order.dto.request.RefundApplyRequest;
 import com.hbue.ordering.order.dto.request.RefundDecisionRequest;
 import com.hbue.ordering.order.service.OrderRefundService;
+import com.hbue.ordering.order.service.OrderTodoSummaryService;
 import com.hbue.ordering.order.vo.RefundPageVO;
+import com.hbue.ordering.order.vo.RefundQueueSummaryVO;
 import com.hbue.ordering.order.vo.RefundVO;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
@@ -24,8 +26,21 @@ import org.springframework.web.bind.annotation.*;
 public class OrderRefundController {
     private final OrderRefundService refunds;
 
-    public OrderRefundController(OrderRefundService refunds) {
+    /**
+     * 工作台待办计数服务。
+     */
+    private final OrderTodoSummaryService todoSummary;
+
+    /**
+     * 创建退款控制器。
+     *
+     * @param refunds     退款业务服务
+     * @param todoSummary 工作台待办计数服务
+     */
+    public OrderRefundController(OrderRefundService refunds,
+                                 OrderTodoSummaryService todoSummary) {
         this.refunds = refunds;
+        this.todoSummary = todoSummary;
     }
 
     /**
@@ -66,6 +81,28 @@ public class OrderRefundController {
     public ApiResponse<RefundVO> withdraw(@AuthenticationPrincipal Jwt jwt, @PathVariable("orderId") @Positive Long orderId,
                                           @PathVariable("refundId") @Positive Long refundId) {
         return ApiResponse.success(refunds.withdraw(user(jwt), orderId, refundId));
+    }
+
+    /**
+     * 管理端退款待办计数。
+     *
+     * <p>角色口径与退款队列一致：档口负责人统计本人授权档口的待审批退款，
+     * 餐厅经理与总经理统计争议退款；总经理持有全平台范围时统计全平台。
+     * 只返回计数，不返回退款明细，客户端不能借此探测具体订单。</p>
+     *
+     * @param jwt 已验签身份
+     * @return 待审批与争议退款计数
+     */
+    @GetMapping("/refunds/manage/summary")
+    @PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER')")
+    public ApiResponse<RefundQueueSummaryVO> queueSummary(@AuthenticationPrincipal Jwt jwt) {
+        return ApiResponse.success(
+                todoSummary.refundQueueSummary(
+                        user(jwt),
+                        role(jwt, "RESTAURANT_MANAGER") || role(jwt, "GENERAL_MANAGER"),
+                        role(jwt, "GENERAL_MANAGER")
+                )
+        );
     }
 
     /**

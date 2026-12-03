@@ -8,16 +8,25 @@ import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.product.api.client.WindowInternalClient;
 import com.hbue.ordering.user.mapper.UserMapper;
 import com.hbue.ordering.user.model.UserDO;
+import com.hbue.ordering.user.model.UserDailyNewCountDO;
+import com.hbue.ordering.user.model.UserRoleStatusCountDO;
 import com.hbue.ordering.user.service.UserDataScopeService;
 import com.hbue.ordering.user.service.UserDirectoryService;
+import com.hbue.ordering.user.vo.AdminUserDailyCountVO;
+import com.hbue.ordering.user.vo.AdminUserDirectorySummaryVO;
 import com.hbue.ordering.user.vo.AdminUserPageVO;
+import com.hbue.ordering.user.vo.AdminUserRoleCountVO;
 import com.hbue.ordering.user.vo.AdminUserSummaryVO;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -71,6 +80,25 @@ public class UserDirectoryServiceImpl implements UserDirectoryService {
             RoleCode.RESTAURANT_MANAGER.getCode(),
             RoleCode.GENERAL_MANAGER.getCode()
     );
+
+    /**
+     * 账号汇总的角色展示顺序：管理角色在前，顾客在后。
+     *
+     * <p>与前端账号页筛选顺序保持一致；未知或历史角色追加在末尾，既不隐藏
+     * 账号，也不打乱固定角色在环图中的颜色顺序。</p>
+     */
+    private static final List<String> SUMMARY_ROLE_ORDER = List.of(
+            RoleCode.SYSTEM_ADMIN.getCode(),
+            RoleCode.GENERAL_MANAGER.getCode(),
+            RoleCode.RESTAURANT_MANAGER.getCode(),
+            RoleCode.STALL_MANAGER.getCode(),
+            RoleCode.CUSTOMER.getCode()
+    );
+
+    /**
+     * 每日新增统计覆盖的天数，含当天。
+     */
+    private static final int SUMMARY_DAYS = 7;
 
     /**
      * 账号数据访问接口。
@@ -219,6 +247,105 @@ public class UserDirectoryServiceImpl implements UserDirectoryService {
                 limit + 1
         );
         return toPage(rows, limit);
+    }
+
+    /**
+     * 汇总系统管理员可见的全部账号。
+     *
+     * <p>实现只做两件事：读取按角色与状态分组的计数、读取近 7 日按天分组的新增
+     * 计数，其余口径在内存中累加。这样账号量增长时只增加数据库扫描量，不增加
+     * 响应体大小，也不会像前端逐页拉取那样在账号超过上限后失真。</p>
+     *
+     * <p>统计口径为未软删除账号；已注销并完成匿名化的账号不会计入。近 7 日新增
+     * 使用数据库日期分组，与账号创建时间同源，避免应用服务器时区不同导致跨日
+     * 归属错误。没有新增的日期补 0 返回，前端不需要自行补点。</p>
+     *
+     * @param operatorId 操作者用户 ID
+     * @return 账号目录汇总
+     */
+    @Override
+    public AdminUserDirectorySummaryVO summarizeDirectory(Long operatorId) {
+        requireOperator(operatorId);
+
+        // 一次分组查询拿到所有角色与状态的组合，再在内存中累加五个口径。
+        List<UserRoleStatusCountDO> rows = userMapper.countDirectoryByRoleAndStatus();
+        long total = 0;
+        long active = 0;
+        long banned = 0;
+        long customer = 0;
+        // 未知或空角色统一归入 UNKNOWN，保证响应里的 roleCode 始终是可映射的字符串。
+        Map<String, Long> countsByRole = new LinkedHashMap<>();
+        for (UserRoleStatusCountDO row : rows) {
+            long count = row.getTotal() == null ? 0 : row.getTotal();
+            total += count;
+            if (STATUS_ENABLED.equals(row.getStatus())) {
+                active += count;
+            } else if (STATUS_DISABLED.equals(row.getStatus())) {
+                banned += count;
+            }
+            String roleCode = row.getRoleCode() == null
+                    ? "UNKNOWN"
+                    : row.getRoleCode();
+            if (RoleCode.CUSTOMER.getCode().equals(roleCode)) {
+                customer += count;
+            }
+            countsByRole.merge(roleCode, count, Long::sum);
+        }
+
+        // 固定角色按管理端展示顺序输出，未知角色追加在末尾，计数为 0 的角色不占位。
+        List<AdminUserRoleCountVO> byRole = new ArrayList<>();
+        for (String roleCode : SUMMARY_ROLE_ORDER) {
+            Long count = countsByRole.remove(roleCode);
+            if (count != null && count > 0) {
+                byRole.add(new AdminUserRoleCountVO(roleCode, count));
+            }
+        }
+        for (Map.Entry<String, Long> entry : countsByRole.entrySet()) {
+            if (entry.getValue() != null && entry.getValue() > 0) {
+                byRole.add(new AdminUserRoleCountVO(entry.getKey(), entry.getValue()));
+            }
+        }
+
+        LocalDate today = LocalDate.now();
+        LocalDate start = today.minusDays(SUMMARY_DAYS - 1L);
+        Map<String, Long> dailyCounts = new HashMap<>();
+        for (UserDailyNewCountDO row : userMapper.countDailyNewSince(start.atStartOfDay())) {
+            if (row.getDay() != null) {
+                dailyCounts.put(row.getDay(), row.getTotal() == null ? 0 : row.getTotal());
+            }
+        }
+
+        long[] newCounts = new long[SUMMARY_DAYS];
+        List<AdminUserDailyCountVO> dailyNew = new ArrayList<>(SUMMARY_DAYS);
+        for (int index = 0; index < SUMMARY_DAYS; index += 1) {
+            String date = start.plusDays(index).toString();
+            long count = dailyCounts.getOrDefault(date, 0L);
+            newCounts[index] = count;
+            dailyNew.add(new AdminUserDailyCountVO(date, count));
+        }
+
+        // 每天结束时的累计账号数 = 当前总数 - 之后几天的新增数。
+        // 未软删除账号的 createdAt 必然存在，因此该等式在统计口径内是精确的。
+        long[] cumulative = new long[SUMMARY_DAYS];
+        cumulative[SUMMARY_DAYS - 1] = total;
+        for (int index = SUMMARY_DAYS - 2; index >= 0; index -= 1) {
+            cumulative[index] = cumulative[index + 1] - newCounts[index + 1];
+        }
+        List<Long> dailyTotal = new ArrayList<>(SUMMARY_DAYS);
+        for (long count : cumulative) {
+            // 历史数据缺少创建时间等异常情况下也不返回负数，避免折线图失真。
+            dailyTotal.add(Math.max(count, 0L));
+        }
+
+        return new AdminUserDirectorySummaryVO(
+                total,
+                active,
+                banned,
+                total - customer,
+                List.copyOf(byRole),
+                List.copyOf(dailyNew),
+                List.copyOf(dailyTotal)
+        );
     }
 
     /**

@@ -9,6 +9,7 @@ import com.hbue.ordering.support.service.SupportActor;
 import com.hbue.ordering.support.service.SupportManagementService;
 import com.hbue.ordering.support.support.SupportRole;
 import com.hbue.ordering.support.vo.SupportManagementPageVO;
+import com.hbue.ordering.support.vo.SupportManagementSummaryVO;
 import com.hbue.ordering.support.vo.SupportManagementTicketVO;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -81,6 +82,24 @@ public class SupportManagementController {
             @RequestParam(name = "limit", defaultValue = "20") int limit) {
         return ApiResponse.success(managementService.page(
                 actor(jwt, auth), status, type, windowId, cursor, limit));
+    }
+
+    /**
+     * 统计管理端工单待办数量。
+     *
+     * <p>与队列列表共用角色与数据范围规则，只返回聚合计数，不返回工单内容。
+     * 系统管理员只统计软件工单，餐厅经理只统计授权餐厅的用餐工单，总经理
+     * 持有全平台范围时统计两类工单。</p>
+     *
+     * @param jwt  已认证员工身份
+     * @param auth 当前认证信息，用于提取角色
+     * @return 待受理、处理中、已关闭计数
+     */
+    @GetMapping("/summary")
+    public ApiResponse<SupportManagementSummaryVO> summary(
+            @AuthenticationPrincipal Jwt jwt,
+            Authentication auth) {
+        return ApiResponse.success(managementService.summary(actor(jwt, auth)));
     }
 
     /**

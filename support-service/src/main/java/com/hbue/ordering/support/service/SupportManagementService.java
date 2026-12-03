@@ -4,6 +4,7 @@ import com.hbue.ordering.support.dto.SupportCloseRequest;
 import com.hbue.ordering.support.dto.SupportInternalNoteRequest;
 import com.hbue.ordering.support.dto.SupportReplyRequest;
 import com.hbue.ordering.support.vo.SupportManagementPageVO;
+import com.hbue.ordering.support.vo.SupportManagementSummaryVO;
 import com.hbue.ordering.support.vo.SupportManagementTicketVO;
 
 /**
@@ -35,6 +36,19 @@ public interface SupportManagementService {
      */
     SupportManagementPageVO page(SupportActor actor, String status, String type,
                                  Long windowId, String cursor, int limit);
+
+    /**
+     * 统计当前操作者可见范围内的工单状态数量。
+     *
+     * <p>与队列列表使用同一套角色与范围规则：系统管理员只统计软件工单，
+     * 餐厅经理只统计授权餐厅的用餐工单，总经理持有全平台范围时统计两类工单。
+     * 范围查询失败必须抛出 503，不能返回全零计数冒充"没有待办"。只返回
+     * 聚合计数，不读取工单明细。</p>
+     *
+     * @param actor 管理端操作者身份快照
+     * @return 待受理、处理中、已关闭计数
+     */
+    SupportManagementSummaryVO summary(SupportActor actor);
 
     /**
      * 查询管理端工单详情，包含内部备注与提交人编号。

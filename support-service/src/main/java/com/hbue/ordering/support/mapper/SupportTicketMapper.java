@@ -1,6 +1,7 @@
 package com.hbue.ordering.support.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.hbue.ordering.support.model.SupportStatusCountDO;
 import com.hbue.ordering.support.model.SupportTicketDO;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -242,4 +243,50 @@ public interface SupportTicketMapper extends BaseMapper<SupportTicketDO> {
             WHERE customer_id = #{customerId} AND status IN ('PENDING','PROCESSING')
             """)
     long countOpenForAccountDeletion(@Param("customerId") Long customerId);
+
+    /**
+     * 统计全平台可见范围内的工单状态数量。
+     *
+     * <p>供系统管理员与持有全平台范围的总经理使用。系统管理员传
+     * {@code type=SOFTWARE}，只统计软件工单；总经理传 null 时统计两类工单。
+     * 类型通过参数绑定，不拼接客户端输入，调用方在 Service 层按角色固定取值。</p>
+     *
+     * @param type 工单类型编码；null 表示不限类型
+     * @return 按状态分组的计数
+     */
+    @Select("""
+            <script>
+            SELECT status, COUNT(*) AS total
+            FROM support_ticket
+            WHERE status IN ('PENDING','PROCESSING','CLOSED')
+            <if test="type != null">AND type = #{type}</if>
+            GROUP BY status
+            </script>
+            """)
+    List<SupportStatusCountDO> countByStatusForPlatform(@Param("type") String type);
+
+    /**
+     * 统计授权餐厅范围内的用餐工单状态数量。
+     *
+     * <p>餐厅经理和未持有全平台范围的总经理使用。工单类型固定为用餐，
+     * 餐厅集合由 Service 保证非空并通过参数绑定进入 IN 条件，不扫描全表后再
+     * 在内存中过滤，避免越权数据离开数据库。</p>
+     *
+     * @param restaurantIds 授权餐厅编号集合，必须非空
+     * @return 按状态分组的计数
+     */
+    @Select("""
+            <script>
+            SELECT status, COUNT(*) AS total
+            FROM support_ticket
+            WHERE type = 'DINING'
+              AND status IN ('PENDING','PROCESSING','CLOSED')
+              AND restaurant_id IN
+              <foreach collection="restaurantIds" item="restaurantId" open="(" separator="," close=")">
+                  #{restaurantId}
+              </foreach>
+            GROUP BY status
+            </script>
+            """)
+    List<SupportStatusCountDO> countByStatusForRestaurants(@Param("restaurantIds") List<Long> restaurantIds);
 }

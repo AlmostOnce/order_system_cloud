@@ -2,6 +2,7 @@ package com.hbue.ordering.user.controller;
 
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.user.service.UserDirectoryService;
+import com.hbue.ordering.user.vo.AdminUserDirectorySummaryVO;
 import com.hbue.ordering.user.vo.AdminUserPageVO;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -74,6 +75,26 @@ public class UserDirectoryAdministrationController {
                 cursor,
                 size
         ));
+    }
+
+    /**
+     * 系统管理员读取账号目录汇总。
+     *
+     * <p>与目录列表使用同一角色门禁，只返回聚合计数，不返回账号明细。账号页与
+     * 系统管理员工作台依靠该接口展示总数、启用/封禁、管理角色、角色分布和
+     * 近 7 日新增，避免前端逐页拉取目录后本地统计。</p>
+     *
+     * @param jwt 当前登录操作者 JWT
+     * @return 账号目录汇总
+     */
+    @GetMapping("/directory/summary")
+    @PreAuthorize("hasRole('SYSTEM_ADMIN')")
+    public ApiResponse<AdminUserDirectorySummaryVO> directorySummary(
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        return ApiResponse.success(
+                userDirectoryService.summarizeDirectory(operatorId(jwt))
+        );
     }
 
     /**

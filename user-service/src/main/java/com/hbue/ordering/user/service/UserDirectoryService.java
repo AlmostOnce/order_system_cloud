@@ -1,5 +1,6 @@
 package com.hbue.ordering.user.service;
 
+import com.hbue.ordering.user.vo.AdminUserDirectorySummaryVO;
 import com.hbue.ordering.user.vo.AdminUserPageVO;
 
 /**
@@ -58,4 +59,18 @@ public interface UserDirectoryService {
             String cursor,
             int size
     );
+
+    /**
+     * 汇总系统管理员可见的全部账号。
+     *
+     * <p>用于账号治理页与系统管理员工作台的概览卡：一次聚合返回总数、启用、
+     * 封禁、管理角色、角色分布和近 7 日新增，不再让前端逐页拉取游标目录后
+     * 本地统计。统计口径固定为未软删除账号；计算在数据库完成，账号量增长时
+     * 响应大小保持常量级。</p>
+     *
+     * @param operatorId 操作者用户 ID，来自已验签 JWT
+     * @return 账号目录汇总
+     * @throws com.hbue.ordering.common.core.exception.BusinessException 操作者无效时抛出
+     */
+    AdminUserDirectorySummaryVO summarizeDirectory(Long operatorId);
 }

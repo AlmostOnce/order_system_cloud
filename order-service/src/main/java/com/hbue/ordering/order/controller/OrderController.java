@@ -1,12 +1,15 @@
 package com.hbue.ordering.order.controller;
+import com.hbue.ordering.common.web.audit.AuditCoverageExempt;
 
 
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.order.dto.request.OrderCreateRequest;
 import com.hbue.ordering.order.dto.request.OrderStatusUpdateRequest;
 import com.hbue.ordering.order.service.OrderService;
+import com.hbue.ordering.order.service.OrderTodoSummaryService;
 import com.hbue.ordering.order.vo.OrderDetailVO;
 import com.hbue.ordering.order.vo.OrderPageVO;
+import com.hbue.ordering.order.vo.OrderQueueSummaryVO;
 import com.hbue.ordering.order.vo.OrderStatusVO;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -36,15 +39,23 @@ public class OrderController {
     private final com.hbue.ordering.order.service.OrderWindowNameService windowNames;
 
     /**
+     * 工作台待办计数服务。
+     */
+    private final OrderTodoSummaryService todoSummary;
+
+    /**
      * 创建订单 HTTP 接口控制器。
      *
      * @param orderService 订单业务服务
      * @param windowNames  店铺名称补全服务
+     * @param todoSummary  工作台待办计数服务
      */
     public OrderController(OrderService orderService,
-                           com.hbue.ordering.order.service.OrderWindowNameService windowNames) {
+                           com.hbue.ordering.order.service.OrderWindowNameService windowNames,
+                           OrderTodoSummaryService todoSummary) {
         this.orderService = orderService;
         this.windowNames = windowNames;
+        this.todoSummary = todoSummary;
     }
 
     /**
@@ -173,6 +184,7 @@ public class OrderController {
      * @return 变更后的订单状态
      */
     @PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER')")
+    @AuditCoverageExempt("OrderServiceImpl 已记 ORDER_STATUS_ADVANCE 成功与拒绝")
     @PatchMapping("/{orderId}/status")
     public ApiResponse<OrderStatusVO> advanceOrderStatus(
             @AuthenticationPrincipal Jwt jwt,
@@ -191,6 +203,31 @@ public class OrderController {
 
         // 返回状态更新结果。
         return ApiResponse.success(statusVO);
+    }
+
+    /**
+     * 商家读取档口订单待办计数。
+     *
+     * <p>权限与订单队列一致，只允许档口负责人与餐厅经理访问。传入
+     * {@code windowId} 时校验档口在操作者范围内；不传时汇总操作者全部
+     * 授权档口。只返回已支付、制作中、待取货的数量，不含订单明细。</p>
+     *
+     * @param jwt      当前登录操作者 JWT
+     * @param windowId 目标档口；不传表示汇总全部授权档口
+     * @return 按状态拆分的待办计数
+     */
+    @PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER')")
+    @GetMapping("/admin/queue/summary")
+    public ApiResponse<OrderQueueSummaryVO> windowQueueSummary(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(name = "windowId", required = false) Long windowId
+    ) {
+        return ApiResponse.success(
+                todoSummary.orderQueueSummary(
+                        Long.valueOf(jwt.getSubject()),
+                        windowId
+                )
+        );
     }
 
     /**

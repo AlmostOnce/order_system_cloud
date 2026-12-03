@@ -3,6 +3,7 @@ package com.hbue.ordering.order.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.hbue.ordering.order.model.OrderDO;
+import com.hbue.ordering.order.model.StatusCountDO;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -246,6 +247,39 @@ public interface OrderMapper extends BaseMapper<OrderDO> {
               AND NOT EXISTS(SELECT 1 FROM order_items i WHERE i.order_id=orders.order_id AND i.quantity>i.refunded_quantity)
             """)
     int finishRefundedOrder(@Param("id") Long id);
+
+    /**
+     * 统计授权档口内指定状态的订单数量。
+     *
+     * <p>供工作台待办卡使用：{@code statuses} 由业务层固定为已支付、制作中、
+     * 待取货三种履约状态；{@code windowIds} 为 null 表示全平台统计，非空时
+     * 只统计集合内档口。两个条件都通过参数绑定，不拼接客户端输入。</p>
+     *
+     * @param windowIds 授权档口集合；null 表示不限档口
+     * @param statuses  需要统计的状态值，调用方保证非空
+     * @return 按状态分组的计数
+     */
+    @Select("""
+            <script>
+            SELECT status, COUNT(*) AS total
+            FROM orders
+            WHERE status IN
+            <foreach collection="statuses" item="status" open="(" separator="," close=")">
+                #{status}
+            </foreach>
+            <if test="windowIds != null">
+                AND window_id IN
+                <foreach collection="windowIds" item="windowId" open="(" separator="," close=")">
+                    #{windowId}
+                </foreach>
+            </if>
+            GROUP BY status
+            </script>
+            """)
+    List<StatusCountDO> countByStatusesAndWindows(
+            @Param("windowIds") List<Long> windowIds,
+            @Param("statuses") List<String> statuses
+    );
 
     /**
      * 统计账号注销前仍未结束的订单数量。

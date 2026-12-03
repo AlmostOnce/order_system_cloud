@@ -12,6 +12,7 @@ import com.hbue.ordering.support.dto.SupportInternalNoteRequest;
 import com.hbue.ordering.support.dto.SupportReplyRequest;
 import com.hbue.ordering.support.mapper.SupportTicketMapper;
 import com.hbue.ordering.support.mapper.SupportTicketMessageMapper;
+import com.hbue.ordering.support.model.SupportStatusCountDO;
 import com.hbue.ordering.support.model.SupportTicketDO;
 import com.hbue.ordering.support.model.SupportTicketMessageDO;
 import com.hbue.ordering.support.service.SupportActor;
@@ -24,6 +25,7 @@ import com.hbue.ordering.support.support.SupportSenderType;
 import com.hbue.ordering.support.support.SupportStatus;
 import com.hbue.ordering.support.support.SupportType;
 import com.hbue.ordering.support.vo.SupportManagementPageVO;
+import com.hbue.ordering.support.vo.SupportManagementSummaryVO;
 import com.hbue.ordering.support.vo.SupportManagementTicketVO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -187,6 +189,51 @@ public class SupportManagementServiceImpl implements SupportManagementService {
             items.add(viewAssembler.toManagement(row, List.of()));
         }
         return new SupportManagementPageVO(List.copyOf(items), nextCursor, hasMore);
+    }
+
+    /**
+     * 统计当前操作者可见范围内的工单状态数量。
+     *
+     * <p>范围与类型收敛方式与 {@link #page} 完全一致：系统管理员固定只统计
+     * 软件工单；总经理持有全平台范围时统计两类工单；其余情况只统计授权餐厅
+     * 的用餐工单。非全平台且没有任何餐厅时直接返回全零，不执行 `IN ()`。
+     * 范围查询失败由 {@link SupportScopeService#resolve} 抛出 503，不在此处
+     * 降级为全零，避免把"无法确认权限"伪装成"没有待办"。</p>
+     *
+     * @param actor 管理端操作者身份快照
+     * @return 待受理、处理中、已关闭计数
+     */
+    @Override
+    public SupportManagementSummaryVO summary(SupportActor actor) {
+        SupportScope scope = scopeService.resolve(actor.userId());
+        List<SupportStatusCountDO> rows;
+        if (scopeService.usesPlatformQueue(actor, scope)) {
+            // 系统管理员不会接触用餐业务数据，即使没有显式类型筛选也强制限定软件工单。
+            String queryType = actor.hasRole(SupportRole.SYSTEM_ADMIN)
+                    ? SupportType.SOFTWARE.getCode()
+                    : null;
+            rows = ticketMapper.countByStatusForPlatform(queryType);
+        } else {
+            if (scope.restaurantIds().isEmpty()) {
+                return new SupportManagementSummaryVO(0, 0, 0);
+            }
+            rows = ticketMapper.countByStatusForRestaurants(scope.restaurantIds());
+        }
+        long pending = 0;
+        long processing = 0;
+        long closed = 0;
+        for (SupportStatusCountDO row : rows) {
+            // 空计数按 0 处理，未知状态编码不进入任何统计项，避免脏数据扩大待办数。
+            long total = row.getTotal() == null ? 0 : row.getTotal();
+            if (SupportStatus.PENDING.getCode().equals(row.getStatus())) {
+                pending = total;
+            } else if (SupportStatus.PROCESSING.getCode().equals(row.getStatus())) {
+                processing = total;
+            } else if (SupportStatus.CLOSED.getCode().equals(row.getStatus())) {
+                closed = total;
+            }
+        }
+        return new SupportManagementSummaryVO(pending, processing, closed);
     }
 
     /**
