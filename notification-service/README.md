@@ -6,7 +6,7 @@
 
 - 通知与聊天事实都在本库；实时推送只是「有变化」的信号，正文一律由客户端 HTTP 补拉。
 - 聊天授权不缓存：订单沟通上下文、用户角色与数据范围每次向订单/用户服务现查，依赖失败一律拒绝，不降级放行。
-- 工单通知经内部接口由客服服务同步调用；订单通知经 MQ 消费；两者共用同一通知表与幂等键。
+- 工单通知与举报受理通知经内部接口由客服服务、用户服务同步调用；订单通知经 MQ 消费；三者共用同一通知表与幂等键。举报通知固定为 SYSTEM 分类，不受偏好关闭影响。
 
 ## 技术栈与运行参数
 
@@ -27,7 +27,8 @@
 |---|---|
 | `NotificationController` | 本人通知查询/已读/偏好读写，用户编号一律取自 JWT |
 | `ChatController` | 聊天会话/消息/已读/撤回/未读 HTTP 接口（受开关控制） |
-| `NotificationInternalController` | 客服服务内部通知入口（`X-Internal-Token` + 幂等） |
+| `NotificationInternalController` | 客服服务工单通知、用户服务举报受理通知的内部入口（`X-Internal-Token` + 幂等） |
+| `AdminReportNotificationService` | 按举报类型与内容摘要写系统管理员站内信；`eventId=content-report:{reportId}` 防重复投递 |
 | `NotificationSocketTicketController` | WebSocket 一次性票据签发 |
 | `OrderNotificationServiceImpl` | 订单事件幂等落库 + 事务提交后推送信号 |
 | `SupportNotificationService` | 工单通知落库（按通知偏好决定是否实时提示） |

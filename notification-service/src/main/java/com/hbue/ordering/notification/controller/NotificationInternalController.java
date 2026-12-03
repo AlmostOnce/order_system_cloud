@@ -2,11 +2,13 @@ package com.hbue.ordering.notification.controller;
 
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.common.web.security.InternalScopeTokenVerifier;
+import com.hbue.ordering.notification.dto.AdminReportNotificationRequest;
 import com.hbue.ordering.notification.dto.CouponExpiryNotificationRequest;
 import com.hbue.ordering.notification.dto.ReviewDiscussionNotificationRequest;
 import com.hbue.ordering.notification.dto.SupportReplyNotificationRequest;
 import com.hbue.ordering.notification.dto.SupportStatusNotificationRequest;
 import com.hbue.ordering.notification.dto.ViolationWarningNotificationRequest;
+import com.hbue.ordering.notification.service.impl.AdminReportNotificationService;
 import com.hbue.ordering.notification.service.impl.CouponExpiryNotificationService;
 import com.hbue.ordering.notification.service.impl.ReviewDiscussionNotificationService;
 import com.hbue.ordering.notification.service.impl.SupportNotificationService;
@@ -57,6 +59,11 @@ public class NotificationInternalController {
     private final ViolationNotificationService violationNotificationService;
 
     /**
+     * 举报受理通知业务服务。
+     */
+    private final AdminReportNotificationService adminReportNotificationService;
+
+    /**
      * 创建通知内部接口控制器。
      *
      * @param supportNotificationService           支持回复通知业务服务
@@ -64,17 +71,20 @@ public class NotificationInternalController {
      * @param couponExpiryNotificationService      优惠券到期提醒业务服务
      * @param reviewDiscussionNotificationService  评价评论提醒业务服务
      * @param violationNotificationService         平台治理警告通知业务服务
+     * @param adminReportNotificationService       举报受理通知业务服务
      */
     public NotificationInternalController(SupportNotificationService supportNotificationService,
                                           InternalScopeTokenVerifier internalScopeTokenVerifier,
                                           CouponExpiryNotificationService couponExpiryNotificationService,
                                           ReviewDiscussionNotificationService reviewDiscussionNotificationService,
-                                          ViolationNotificationService violationNotificationService) {
+                                          ViolationNotificationService violationNotificationService,
+                                          AdminReportNotificationService adminReportNotificationService) {
         this.supportNotificationService = supportNotificationService;
         this.internalScopeTokenVerifier = internalScopeTokenVerifier;
         this.couponExpiryNotificationService = couponExpiryNotificationService;
         this.reviewDiscussionNotificationService = reviewDiscussionNotificationService;
         this.violationNotificationService = violationNotificationService;
+        this.adminReportNotificationService = adminReportNotificationService;
     }
 
     /**
@@ -167,6 +177,25 @@ public class NotificationInternalController {
             @RequestBody ViolationWarningNotificationRequest request) {
         internalScopeTokenVerifier.verify(internalToken);
         violationNotificationService.sendViolationWarning(request);
+        return ApiResponse.success(null);
+    }
+
+    /**
+     * 写入并推送举报受理站内信。
+     *
+     * <p>由用户服务在每次有效举报后为每个启用系统管理员调用。事件标识取举报记录 ID，
+     * 同一条举报的重试只落一条消息；分类为 SYSTEM，管理员不能关闭。</p>
+     *
+     * @param internalToken 服务间共享密钥
+     * @param request       接收人、事件标识与举报事实
+     * @return 处理成功响应
+     */
+    @PostMapping("/admin-report")
+    public ApiResponse<Void> adminReport(
+            @RequestHeader(value = "X-Internal-Token", required = false) String internalToken,
+            @RequestBody AdminReportNotificationRequest request) {
+        internalScopeTokenVerifier.verify(internalToken);
+        adminReportNotificationService.send(request);
         return ApiResponse.success(null);
     }
 }
