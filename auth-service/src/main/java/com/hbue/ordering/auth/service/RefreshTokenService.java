@@ -1,6 +1,10 @@
 package com.hbue.ordering.auth.service;
 
+import com.hbue.ordering.auth.model.DeviceInfo;
 import com.hbue.ordering.auth.model.RefreshTokenInfo;
+import com.hbue.ordering.auth.vo.ActiveSessionVO;
+
+import java.util.List;
 
 /**
  * Refresh Token 服务。
@@ -57,6 +61,65 @@ public interface RefreshTokenService {
      * @throws RuntimeException Redis 查询失败时抛出
      */
     RefreshTokenInfo getRefreshTokenInfo(String refreshToken);
+
+    /**
+     * 用会话设备信息创建 Refresh Token。登录入口使用；刷新入口沿用旧令牌的设备信息。
+     *
+     * @param userId           用户 ID
+     * @param username         用户名
+     * @param roleCode         角色编码
+     * @param credentialVersion 凭据版本
+     * @param deviceInfo       登录设备信息
+     * @return Refresh Token
+     */
+    String createRefreshToken(
+            Long userId,
+            String username,
+            String roleCode,
+            long credentialVersion,
+            DeviceInfo deviceInfo
+    );
+
+    /**
+     * 创建并保存 Refresh Token，继承旧会话的设备信息与首次签发时间。
+     *
+     * @param userId           用户 ID
+     * @param username         用户名
+     * @param roleCode         角色编码
+     * @param credentialVersion 凭据版本
+     * @param issuedAtMillis   会话链首次签发时间
+     * @param sessionId        会话 ID；为空时新生成
+     * @param deviceInfo       设备信息
+     * @return Refresh Token
+     */
+    String createRefreshToken(
+            Long userId,
+            String username,
+            String roleCode,
+            long credentialVersion,
+            long issuedAtMillis,
+            String sessionId,
+            DeviceInfo deviceInfo
+    );
+
+    /**
+     * 列出指定用户当前仍可用的会话。
+     *
+     * <p>只返回展示信息，不返回 Refresh Token。已过期但索引尚未清理的令牌会被跳过。</p>
+     *
+     * @param userId 用户 ID
+     * @return 会话列表，按最近活动倒序
+     */
+    List<ActiveSessionVO> listSessions(Long userId);
+
+    /**
+     * 下线指定用户的一台设备。
+     *
+     * @param userId    用户 ID，必须与令牌归属一致，防止越权踢他人会话
+     * @param sessionId 会话 ID
+     * @return 找到并下线时为 true；会话不存在或不属于该用户时为 false
+     */
+    boolean revokeSession(Long userId, String sessionId);
 
     /**
      * 删除 Refresh Token。

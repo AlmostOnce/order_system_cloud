@@ -1,7 +1,9 @@
 package com.hbue.ordering.auth.service.impl;
 
+import com.hbue.ordering.auth.model.DeviceInfo;
 import com.hbue.ordering.auth.model.RefreshTokenInfo;
 import com.hbue.ordering.auth.service.RefreshTokenService;
+import com.hbue.ordering.auth.vo.ActiveSessionVO;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.redis.RedisOperationsService;
@@ -11,6 +13,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -51,9 +56,36 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
     private static final String SESSION_INDEX_PREFIX = "auth:refresh-sessions:";
 
     /**
+     * 会话 ID 到 Refresh Token 的映射前缀：auth:session-lookup:{sessionId}。
+     *
+     * <p>管理端只拿得到 sessionId，靠这层映射反查真实令牌；令牌本身绝不出现在响应里。</p>
+     */
+    private static final String SESSION_LOOKUP_PREFIX = "auth:session-lookup:";
+
+    /**
      * 会话首次签发时间字段名，用于计算绝对会话期限。
      */
     private static final String FIELD_ISSUED_AT = "issued_at";
+
+    /**
+     * 会话 ID 字段名。
+     */
+    private static final String FIELD_SESSION_ID = "session_id";
+
+    /**
+     * 设备标签字段名。
+     */
+    private static final String FIELD_DEVICE_LABEL = "device_label";
+
+    /**
+     * 来源 IP 字段名。
+     */
+    private static final String FIELD_CLIENT_IP = "client_ip";
+
+    /**
+     * 最近活动时间字段名。
+     */
+    private static final String FIELD_LAST_ACTIVE_AT = "last_active_at";
 
     /**
      * 用户 ID 字段名。
@@ -147,10 +179,29 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
     @Override
     public String createRefreshToken(Long userId, String username, String roleCode, long credentialVersion,
                                      long issuedAtMillis) {
+        // 老调用方（含单测）不带设备信息，生成为空；管理端会把这类会话标成「未知设备」。
+        return createRefreshToken(userId, username, roleCode, credentialVersion,
+                issuedAtMillis, null, DeviceInfo.UNKNOWN);
+    }
+
+    @Override
+    public String createRefreshToken(Long userId, String username, String roleCode, long credentialVersion,
+                                     DeviceInfo deviceInfo) {
+        return createRefreshToken(userId, username, roleCode, credentialVersion,
+                0L, null, deviceInfo == null ? DeviceInfo.UNKNOWN : deviceInfo);
+    }
+
+    @Override
+    public String createRefreshToken(Long userId, String username, String roleCode, long credentialVersion,
+                                     long issuedAtMillis, String sessionId, DeviceInfo deviceInfo) {
         if (credentialVersion < 0) throw new IllegalArgumentException("凭据版本无效");
         long now = System.currentTimeMillis();
         // 旧版本令牌没有首次签发时间，按当前时间起算，避免升级瞬间让存量会话立即失效。
         long sessionStart = issuedAtMillis > 0 ? issuedAtMillis : now;
+        // 会话 ID 只在全新登录时生成；刷新时继承旧值，保证同一设备在多枚令牌间仍是一个会话。
+        String effectiveSessionId = sessionId != null && !sessionId.isBlank()
+                ? sessionId : UUID.randomUUID().toString().replace("-", "");
+        DeviceInfo effectiveDevice = deviceInfo == null ? DeviceInfo.UNKNOWN : deviceInfo;
         // 绝对到期时间只由首次签发起算，轮换不会延长；溢出直接抛错而不是产生负数期限。
         long absoluteDeadline = Math.addExact(sessionStart,
                 Math.multiplyExact(refreshTokenAbsoluteSeconds, 1000L));
@@ -177,6 +228,12 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         values.put(FIELD_USERNAME, username);
         values.put(FIELD_ROLE_CODE, roleCode);
         values.put(FIELD_ISSUED_AT, String.valueOf(sessionStart));
+        values.put(FIELD_SESSION_ID, effectiveSessionId);
+        values.put(FIELD_DEVICE_LABEL, effectiveDevice.label());
+        if (effectiveDevice.clientIp() != null) {
+            values.put(FIELD_CLIENT_IP, effectiveDevice.clientIp());
+        }
+        values.put(FIELD_LAST_ACTIVE_AT, String.valueOf(now));
 
         // 通过公共组件将用户信息写入 Redis Hash。
         redisOperationsService.putHashValues(redisKey, values);
@@ -197,9 +254,13 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         try {
             // 登记会话索引并按上限淘汰最早会话；失败时整体拒绝签发，保持 fail-closed。
             registerSessionIndex(userId, refreshToken, now);
+            // sessionId → Token 映射让管理端能按设备下线而无需拿到令牌本身。
+            redisOperationsService.setValue(buildSessionLookupKey(effectiveSessionId), refreshToken,
+                    Duration.ofSeconds(ttlSeconds));
         } catch (RuntimeException exception) {
-            // 无法统计的令牌不能返回给客户端，否则会绕过并发会话上限且无法按用户清理。
+            // 无法统计或无法下线的令牌不能返回给客户端，否则会形成管不到的会话。
             redisOperationsService.delete(redisKey);
+            redisOperationsService.delete(buildSessionLookupKey(effectiveSessionId));
             throw exception;
         }
 
@@ -291,7 +352,10 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
                 String.valueOf(values.get(FIELD_USERNAME)),
                 String.valueOf(values.get(FIELD_ROLE_CODE)),
                 values.get("credential_version") == null ? 0 : Long.parseLong(String.valueOf(values.get("credential_version"))),
-                parseIssuedAt(values.get(FIELD_ISSUED_AT))
+                parseIssuedAt(values.get(FIELD_ISSUED_AT)),
+                text(values.get(FIELD_SESSION_ID)),
+                text(values.get(FIELD_DEVICE_LABEL)),
+                text(values.get(FIELD_CLIENT_IP))
         );
     }
 
@@ -444,5 +508,97 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
      */
     private String buildSessionIndexKey(Long userId) {
         return SESSION_INDEX_PREFIX + userId;
+    }
+
+    /**
+     * 生成 sessionId 到 Refresh Token 的映射 Key。
+     *
+     * @param sessionId 会话 ID
+     * @return Redis Key
+     */
+    private String buildSessionLookupKey(String sessionId) {
+        return SESSION_LOOKUP_PREFIX + sessionId;
+    }
+
+    /**
+     * 把 Redis 里的 Object 值安全地转成字符串。
+     *
+     * @param value 原始值，可为 null
+     * @return 字符串或 null
+     */
+    private String text(Object value) {
+        return value == null ? null : String.valueOf(value);
+    }
+
+    @Override
+    public List<ActiveSessionVO> listSessions(Long userId) {
+        if (userId == null) {
+            return List.of();
+        }
+        List<String> tokens = redisOperationsService.sortedSetRange(buildSessionIndexKey(userId), 0, -1);
+        if (tokens == null || tokens.isEmpty()) {
+            return List.of();
+        }
+        List<ActiveSessionVO> sessions = new ArrayList<>();
+        for (String token : tokens) {
+            if (token == null || token.isBlank()) {
+                continue;
+            }
+            Map<Object, Object> values = redisOperationsService.getHashValues(buildRedisKey(token));
+            // 索引里残留的过期令牌：令牌 Key 已随 TTL 消失，这里直接跳过而不是展示空壳会话。
+            if (values == null || values.isEmpty()) {
+                continue;
+            }
+            Object indexUserId = values.get(FIELD_USER_ID);
+            if (indexUserId == null || !userId.equals(Long.valueOf(String.valueOf(indexUserId)))) {
+                continue;
+            }
+            String sessionId = text(values.get(FIELD_SESSION_ID));
+            if (sessionId == null) {
+                // 升级前签发的令牌没有 sessionId，无法按设备下线，不展示以免按钮点了没反应。
+                continue;
+            }
+            long lastActive = parseIssuedAt(values.get(FIELD_LAST_ACTIVE_AT));
+            long issuedAt = parseIssuedAt(values.get(FIELD_ISSUED_AT));
+            sessions.add(new ActiveSessionVO(
+                    sessionId,
+                    text(values.get(FIELD_DEVICE_LABEL)),
+                    text(values.get(FIELD_CLIENT_IP)),
+                    issuedAt > 0 ? Instant.ofEpochMilli(issuedAt) : null,
+                    lastActive > 0 ? Instant.ofEpochMilli(lastActive) : null,
+                    Instant.ofEpochMilli(lastActive + refreshTokenTtlSeconds * 1000L)
+            ));
+        }
+        // 索引本身按活动时间升序，这里翻转成管理端习惯的「最近在前」。
+        sessions.sort(Comparator.comparing(
+                ActiveSessionVO::lastActiveAt,
+                Comparator.nullsLast(Comparator.reverseOrder())
+        ));
+        return sessions;
+    }
+
+    @Override
+    public boolean revokeSession(Long userId, String sessionId) {
+        if (userId == null || sessionId == null || sessionId.isBlank()) {
+            return false;
+        }
+        String token = redisOperationsService.getValue(buildSessionLookupKey(sessionId));
+        if (token == null || token.isBlank()) {
+            return false;
+        }
+        Map<Object, Object> values = redisOperationsService.getHashValues(buildRedisKey(token));
+        if (values == null || values.isEmpty()) {
+            redisOperationsService.delete(buildSessionLookupKey(sessionId));
+            return false;
+        }
+        // 归属校验不能省：只凭 sessionId 就删，等于给任何持有 sessionId 的人一个踢人接口。
+        Object owner = values.get(FIELD_USER_ID);
+        if (owner == null || !userId.equals(Long.valueOf(String.valueOf(owner)))) {
+            return false;
+        }
+        redisOperationsService.delete(buildRedisKey(token));
+        redisOperationsService.removeFromSortedSet(buildSessionIndexKey(userId), token);
+        redisOperationsService.delete(buildSessionLookupKey(sessionId));
+        return true;
     }
 }

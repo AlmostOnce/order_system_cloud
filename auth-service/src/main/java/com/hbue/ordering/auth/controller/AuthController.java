@@ -1,8 +1,10 @@
 package com.hbue.ordering.auth.controller;
+import com.hbue.ordering.common.web.audit.AuditCoverageExempt;
 
 import com.hbue.ordering.auth.dto.request.LoginRequest;
 import com.hbue.ordering.auth.dto.request.RefreshTokenRequest;
 import com.hbue.ordering.auth.dto.request.RegisterRequest;
+import com.hbue.ordering.auth.model.DeviceInfo;
 import com.hbue.ordering.auth.service.AuthService;
 import com.hbue.ordering.auth.service.CaptchaService;
 import com.hbue.ordering.auth.vo.CaptchaVO;
@@ -82,12 +84,14 @@ public class AuthController {
      * @return JWT 登录 Token
      * @throws com.hbue.ordering.common.core.exception.BusinessException 账号密码错误或用户服务不可用时由统一异常处理转换为响应
      */
+    @AuditCoverageExempt("AuthServiceImpl#auditLogin 已记 AUTH_LOGIN_SUCCESS/FAILURE")
     @PostMapping("/login")
     public ApiResponse<LoginVO> login(
-            @Valid @RequestBody LoginRequest request
+            @Valid @RequestBody LoginRequest request,
+            HttpServletRequest httpRequest
     ) {
-        // 由 Service 完成密码校验和 JWT 签发。
-        LoginVO loginVO = authService.login(request);
+        // 由 Service 完成密码校验和 JWT 签发；设备信息只用于管理端展示，不参与鉴权。
+        LoginVO loginVO = authService.login(request, DeviceInfo.from(httpRequest));
 
         // 返回登录 Token。
         return ApiResponse.success(loginVO);
@@ -119,6 +123,7 @@ public class AuthController {
      * @return 注销结果
      * @throws com.hbue.ordering.common.core.exception.BusinessException Token 无效、Token 归属不匹配或撤销失败时由统一异常处理转换为响应
      */
+    @AuditCoverageExempt("AuthServiceImpl#auditLogout 已记 AUTH_LOGOUT")
     @PostMapping("/logout")
     public ApiResponse<Void> logout(
             @Valid @RequestBody RefreshTokenRequest request,

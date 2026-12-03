@@ -3,6 +3,7 @@ package com.hbue.ordering.auth.service.impl;
 import com.hbue.ordering.auth.dto.request.LoginRequest;
 import com.hbue.ordering.auth.dto.request.RefreshTokenRequest;
 import com.hbue.ordering.auth.dto.request.RegisterRequest;
+import com.hbue.ordering.auth.model.DeviceInfo;
 import com.hbue.ordering.auth.model.RefreshTokenInfo;
 import com.hbue.ordering.auth.service.*;
 import com.hbue.ordering.auth.vo.LoginVO;
@@ -10,6 +11,7 @@ import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.error.RemoteErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.response.ApiResponse;
+import com.hbue.ordering.common.web.audit.ManagementAuditLogger;
 import com.hbue.ordering.user.api.client.UserServiceClient;
 import com.hbue.ordering.user.api.dto.UserPasswordVerifyCommand;
 import com.hbue.ordering.user.api.dto.UserRegisterCommand;
@@ -17,6 +19,7 @@ import com.hbue.ordering.user.api.vo.AccountDeletionCancelTokenVO;
 import com.hbue.ordering.user.api.vo.UserBasicVO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 
@@ -40,6 +43,45 @@ public class AuthServiceImpl implements AuthService {
      */
     private static final Logger log =
             LoggerFactory.getLogger(AuthServiceImpl.class);
+
+    /**
+     * 登录成功的审计动作码。
+     */
+    private static final String AUDIT_LOGIN_SUCCESS = "AUTH_LOGIN_SUCCESS";
+
+    /**
+     * 登录失败的审计动作码。
+     */
+    private static final String AUDIT_LOGIN_FAILURE = "AUTH_LOGIN_FAILURE";
+
+    /**
+     * 注销的审计动作码。
+     */
+    private static final String AUDIT_LOGOUT = "AUTH_LOGOUT";
+
+    /**
+     * 认证类审计的目标类型。
+     */
+    private static final String AUDIT_TARGET_ACCOUNT = "ACCOUNT";
+
+    /**
+     * 管理操作审计记录器。
+     *
+     * <p>用 setter 注入而不是构造参数：单元测试直接 new 本类时不需要额外准备审计依赖，
+     * 生产环境由 Spring 注入。字段可能为 null，所有审计入口都做了空值保护——审计是旁路，
+     * 不能因为审计组件缺失就让用户登录失败。</p>
+     */
+    private ManagementAuditLogger auditLogger;
+
+    /**
+     * 注入审计记录器。
+     *
+     * @param auditLogger 审计记录器
+     */
+    @Autowired
+    void setAuditLogger(ManagementAuditLogger auditLogger) {
+        this.auditLogger = auditLogger;
+    }
 
     /**
      * 用户服务远程调用客户端。
@@ -116,6 +158,11 @@ public class AuthServiceImpl implements AuthService {
      */
     @Override
     public LoginVO login(LoginRequest request) {
+        return login(request, DeviceInfo.UNKNOWN);
+    }
+
+    @Override
+    public LoginVO login(LoginRequest request, DeviceInfo deviceInfo) {
         // 先校验图片验证码：验证失败时立即返回，不触发任何账号级状态变更。
         // 验证码失败不能计入登录失败次数，否则攻击者可用他人用户名刷错验证码把账号锁死。
         if (!captchaService.verify(
@@ -130,6 +177,8 @@ public class AuthServiceImpl implements AuthService {
 
         // 在调用用户服务前检查账号锁定状态，锁定期间不再执行密码校验。
         if (loginAttemptService.isLocked(request.getAccount().trim().toLowerCase(java.util.Locale.ROOT))) {
+            // 锁定期间的尝试同样要留痕：这是判断「是否有人在持续撞库」的直接证据。
+            auditLogin(null, request.getAccount(), false, CommonErrorCode.TOO_MANY_REQUESTS.code());
             throw new BusinessException(
                     CommonErrorCode.TOO_MANY_REQUESTS,
                     "登录失败次数过多，请稍后重试"
@@ -167,6 +216,7 @@ public class AuthServiceImpl implements AuthService {
                 || response.getData() == null) {
             // 达到配置阈值后返回 HTTP 429，后续请求会在调用用户服务前被锁定检查拦截。
             if (loginAttemptService.recordFailure(request.getAccount().trim().toLowerCase(java.util.Locale.ROOT))) {
+                auditLogin(null, request.getAccount(), false, CommonErrorCode.TOO_MANY_REQUESTS.code());
                 throw new BusinessException(
                         CommonErrorCode.TOO_MANY_REQUESTS,
                         "登录失败次数过多，请稍后重试"
@@ -174,6 +224,7 @@ public class AuthServiceImpl implements AuthService {
             }
 
             // 未达到锁定阈值时仍使用普通认证失败响应，不泄露账号是否存在。
+            auditLogin(null, request.getAccount(), false, CommonErrorCode.UNAUTHORIZED.code());
             throw new BusinessException(
                     CommonErrorCode.UNAUTHORIZED,
                     "账号或密码错误"
@@ -212,8 +263,13 @@ public class AuthServiceImpl implements AuthService {
                 userBasicVO.getUserId(),
                 userBasicVO.getUsername(),
                 userBasicVO.getRoleCode(),
-                userBasicVO.getCredentialVersion()
+                userBasicVO.getCredentialVersion(),
+                deviceInfo == null ? DeviceInfo.UNKNOWN : deviceInfo
         );
+
+        // 只有真正签发令牌才算登录成功：邮箱未验证、注销冷静期只返回状态，不签发令牌，
+        // 因此这两条分支不计入成功，避免「登录成功数」虚高。
+        auditLogin(userBasicVO.getUserId(), request.getAccount(), true, null);
 
         // 返回登录 Token。
         return LoginVO.builder()
@@ -361,7 +417,9 @@ public class AuthServiceImpl implements AuthService {
                 currentIdentity.getUsername(),
                 currentIdentity.getRoleCode(),
                 currentIdentity.getCredentialVersion(),
-                sessionStartMillis
+                sessionStartMillis,
+                refreshTokenInfo.getSessionId(),
+                new DeviceInfo(refreshTokenInfo.getDeviceLabel(), refreshTokenInfo.getClientIp())
         );
 
         try {
@@ -476,6 +534,9 @@ public class AuthServiceImpl implements AuthService {
         refreshTokenService.deleteRefreshToken(
                 request.getRefreshToken()
         );
+
+        // 注销是账号安全事件，需要能回答「谁在什么时候退出了哪个会话」。
+        auditLogout(accessToken);
     }
 
     /**
@@ -542,5 +603,114 @@ public class AuthServiceImpl implements AuthService {
 
         // 返回注册成功的用户基础信息。
         return response.getData();
+    }
+
+    /**
+     * 记录一次登录审计。
+     *
+     * <p>登录失败时账号尚未通过认证，SecurityContext 里没有身份，因此操作者 ID 由调用方
+     * 显式传入，失败场景传 null 按匿名处理；登录成功时传入用户主键。</p>
+     *
+     * <p>账号不落明文：审计库会长期保留，明文账号等于沉淀一份可枚举的账号清单。
+     * 只保留前 1–2 个字符与邮箱域名，既能人工核对，又不构成泄露。</p>
+     *
+     * <p>审计失败只打 WARN：审计是旁路，不能反过来让用户登不上。</p>
+     *
+     * @param actorUserId 操作者用户 ID，失败场景为 null
+     * @param account     用户输入的账号，写库前掩码
+     * @param success     是否成功
+     * @param errorCode   失败时的业务错误码
+     */
+    private void auditLogin(Long actorUserId, String account, boolean success, String errorCode) {
+        if (auditLogger == null) {
+            return;
+        }
+        String maskedAccount = maskAccount(account);
+        try {
+            auditLogger.record(
+                    actorUserId,
+                    success ? AUDIT_LOGIN_SUCCESS : AUDIT_LOGIN_FAILURE,
+                    AUDIT_TARGET_ACCOUNT,
+                    maskedAccount,
+                    null,
+                    null,
+                    success,
+                    errorCode
+            );
+        } catch (RuntimeException ex) {
+            log.warn("登录审计记录失败 success={} account={}", success, maskedAccount, ex);
+        }
+    }
+
+    /**
+     * 记录一次注销审计。
+     *
+     * <p>目标标识用访问令牌的 subject（用户主键），不记录令牌本身：审计库不是凭据仓库，
+     * 写入 jti 或 token 只会扩大泄露面。</p>
+     *
+     * @param accessToken 已通过认证的访问令牌
+     */
+    private void auditLogout(Jwt accessToken) {
+        if (auditLogger == null) {
+            return;
+        }
+        String subject = accessToken.getSubject();
+        try {
+            auditLogger.record(
+                    parseUserId(subject),
+                    AUDIT_LOGOUT,
+                    AUDIT_TARGET_ACCOUNT,
+                    subject,
+                    null,
+                    null,
+                    true,
+                    null
+            );
+        } catch (RuntimeException ex) {
+            log.warn("注销审计记录失败 subject={}", subject, ex);
+        }
+    }
+
+    /**
+     * 把 JWT subject 解析为用户主键。
+     *
+     * <p>subject 理论上一定是数字用户 ID；解析失败返回 null 而不是抛异常，
+     * 避免一条异常的令牌让注销流程整体失败。</p>
+     *
+     * @param subject JWT subject
+     * @return 用户主键；非数字时为 null
+     */
+    private static Long parseUserId(String subject) {
+        if (subject == null || subject.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.valueOf(subject);
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    /**
+     * 对账号做掩码，保留可人工核对的少量信息。
+     *
+     * <p>邮箱保留首字符与域名（如 {@code a***@example.com}），用户名保留前两个字符
+     * （如 {@code te***}）；过短的账号整体替换为 {@code ***}，避免掩码后仍等于原文。</p>
+     *
+     * @param account 原始账号
+     * @return 掩码后的账号；入参为空时返回 null
+     */
+    private static String maskAccount(String account) {
+        if (account == null || account.isBlank()) {
+            return null;
+        }
+        String trimmed = account.trim();
+        int at = trimmed.indexOf('@');
+        if (at > 0) {
+            String name = trimmed.substring(0, at);
+            String prefix = name.length() <= 1 ? name : name.substring(0, 1);
+            return prefix + "***" + trimmed.substring(at);
+        }
+        return trimmed.length() <= 2 ? "***" : trimmed.substring(0, 2) + "***";
     }
 }

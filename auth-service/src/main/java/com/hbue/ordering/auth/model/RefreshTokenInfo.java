@@ -19,6 +19,24 @@ public class RefreshTokenInfo {
     private final long credentialVersion;
 
     /**
+     * 会话 ID。同一会话链轮换令牌时保持不变，用于管理端按设备下线与列表展示。
+     *
+     * <p>与 Refresh Token 本身分离：Token 是凭据，不能出现在管理端响应里；
+     * sessionId 只是操作句柄。</p>
+     */
+    private final String sessionId;
+
+    /**
+     * 设备标签，由登录时的 User-Agent 推导。
+     */
+    private final String deviceLabel;
+
+    /**
+     * 登录来源 IP。
+     */
+    private final String clientIp;
+
+    /**
      * 会话链首次签发时间（epoch 毫秒），用于计算绝对会话上限。
      *
      * <p>轮换时从旧令牌继承，因此刷新不会延长会话总寿命。旧版本写入的令牌没有该字段，
@@ -79,11 +97,31 @@ public class RefreshTokenInfo {
      */
     public RefreshTokenInfo(Long userId, String username, String roleCode, long credentialVersion,
                             long issuedAtMillis) {
+        this(userId, username, roleCode, credentialVersion, issuedAtMillis, null, null, null);
+    }
+
+    /**
+     * 创建包含会话设备信息的信息快照。
+     *
+     * @param userId           用户 ID
+     * @param username         用户名
+     * @param roleCode         角色编码
+     * @param credentialVersion 凭据版本
+     * @param issuedAtMillis   会话首次签发时间
+     * @param sessionId        会话 ID
+     * @param deviceLabel      设备标签
+     * @param clientIp         来源 IP
+     */
+    public RefreshTokenInfo(Long userId, String username, String roleCode, long credentialVersion,
+                            long issuedAtMillis, String sessionId, String deviceLabel, String clientIp) {
         this.credentialVersion = credentialVersion;
         this.userId = userId;
         this.username = username;
         this.roleCode = roleCode;
         this.issuedAtMillis = Math.max(0L, issuedAtMillis);
+        this.sessionId = sessionId;
+        this.deviceLabel = deviceLabel;
+        this.clientIp = clientIp;
     }
 
     /**
@@ -93,6 +131,27 @@ public class RefreshTokenInfo {
      */
     public Long getUserId() {
         return userId;
+    }
+
+    /**
+     * @return 会话 ID；旧版本令牌为 null
+     */
+    public String getSessionId() {
+        return sessionId;
+    }
+
+    /**
+     * @return 设备标签；旧版本令牌为 null
+     */
+    public String getDeviceLabel() {
+        return deviceLabel;
+    }
+
+    /**
+     * @return 来源 IP；旧版本令牌为 null
+     */
+    public String getClientIp() {
+        return clientIp;
     }
 
     /**

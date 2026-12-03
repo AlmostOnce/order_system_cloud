@@ -3,6 +3,7 @@ package com.hbue.ordering.auth.service;
 import com.hbue.ordering.auth.dto.request.LoginRequest;
 import com.hbue.ordering.auth.dto.request.RefreshTokenRequest;
 import com.hbue.ordering.auth.dto.request.RegisterRequest;
+import com.hbue.ordering.auth.model.DeviceInfo;
 import com.hbue.ordering.auth.vo.LoginVO;
 import com.hbue.ordering.user.api.vo.UserBasicVO;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -27,6 +28,15 @@ public interface AuthService {
      * @throws com.hbue.ordering.common.core.exception.BusinessException 凭据无效、账号临时锁定或依赖服务不可用时抛出
      */
     LoginVO login(LoginRequest request);
+
+    /**
+     * 用户登录，并登记设备信息供管理端会话列表展示。
+     *
+     * @param request    登录请求
+     * @param deviceInfo 登录设备信息
+     * @return 登录 Token
+     */
+    LoginVO login(LoginRequest request, DeviceInfo deviceInfo);
 
     /**
      * 使用 Refresh Token 刷新登录 Token。

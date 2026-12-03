@@ -108,9 +108,9 @@ security:
 management:
   endpoints:
     web:
-      # 暴露健康检查接口。
+      # 暴露健康检查与指标接口；审计投递的 audit.publish.* 计数只能从 metrics 读到。
       exposure:
-        include: health,info
+        include: health,info,metrics
 
 # 接口文档：本地默认开启，生产环境可通过 SWAGGER_ENABLED=false 关闭。
 springdoc:
