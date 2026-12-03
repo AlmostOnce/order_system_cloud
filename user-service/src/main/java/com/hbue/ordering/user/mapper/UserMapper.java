@@ -101,6 +101,16 @@ public interface UserMapper extends BaseMapper<UserDO> {
     Long selectIdByUuid(@Param("userUuid") String userUuid);
 
     /**
+     * 查询所有启用且未删除的系统管理员，作为举报通知的接收人。
+     *
+     * <p>没有管理员时举报流程必须失败：消息是举报闭环的一部分，静默成功会让举报石沉大海。</p>
+     *
+     * @return 系统管理员内部 ID 列表
+     */
+    @Select("SELECT user_id FROM users WHERE role_code = 'SYSTEM_ADMIN' AND status = 1 AND deleted_at IS NULL")
+    java.util.List<Long> selectActiveSystemAdminIds();
+
+    /**
      * 释放单个已到期的封禁：登录/令牌刷新路径的惰性解封（违规处置方案 §2.3）。
      *
      * <p>条件同时要求 {@code status=0}、截止时间非空且已到期（以数据库服务器时间

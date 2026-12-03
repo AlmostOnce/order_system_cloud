@@ -88,6 +88,13 @@ public class SecurityConfig {
                         // 健康检查允许匿名访问。
                         .requestMatchers("/actuator/health").permitAll()
 
+                        // 会话治理内部接口由 Controller 用 X-Internal-Token 校验，
+                        // 调用方是服务本身、没有终端用户 JWT，必须在资源服务器层放行。
+                        .requestMatchers(
+                                "/internal/auth/sessions",
+                                "/internal/auth/sessions/**"
+                        ).permitAll()
+
                         // 接口文档路径允许匿名访问，便于本地联调查看。
                         .requestMatchers(
                                 "/v3/api-docs/**",

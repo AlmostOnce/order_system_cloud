@@ -110,6 +110,18 @@
 | POST | `/auth/email-enrollment/code`、`/confirm` | 是 | 绑定/补验邮箱 |
 | POST | `/auth/password-reset/code`、`/verify`、`/confirm` | 是 | 找回密码 |
 
+内部接口（共享密钥 `X-Internal-Token`，不暴露给浏览器）：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/internal/auth/sessions?userId=` | 活动会话列表：随机 sessionId、设备标签、IP、签发/活动/到期时间；不返回 Refresh Token |
+| DELETE | `/internal/auth/sessions/{sessionId}?userId=` | 下线一台设备：校验会话归属后删除该 Refresh Token 与索引，其它设备不受影响 |
+
+登录时把 User-Agent/IP 写入 Refresh Token Hash，并为 `sessionId` 建立到令牌的映射；刷新时继承
+同一 `sessionId` 与设备信息，因此持续刷新仍是同一条会话。单设备下线由用户服务在管理端校验
+`SYSTEM_ADMIN` 与操作者归属后调用，这里只执行令牌层动作。这两个内部路径在 `SecurityConfig`
+中放行 Bearer JWT（服务间调用没有用户令牌），真正的安全边界是 Controller 内的 `X-Internal-Token` 校验。
+
 另放行：`/actuator/health`、swagger；会话 STATELESS，CSRF/formLogin/httpBasic 关闭。
 
 ## 安全设计
@@ -138,7 +150,7 @@
 
 ## 关键代码入口
 
-`AuthServiceImpl`（登录三形态与刷新三重拦截）→ `RefreshTokenServiceImpl` + `RefreshTokenLockService`（轮换协议）→ `SecurityConfig`（fail-closed 解码器）。
+`AuthServiceImpl`（登录三形态与刷新三重拦截）→ `RefreshTokenServiceImpl` + `RefreshTokenLockService`（轮换协议，含会话列表与单设备下线）→ `AuthSessionInternalController`（内部会话治理）→ `SecurityConfig`（fail-closed 解码器）。
 
 ## 凭据与限流细则
 
