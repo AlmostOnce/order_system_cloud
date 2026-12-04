@@ -14,6 +14,7 @@ import jakarta.validation.constraints.Size;
  * @param targetId      对象公开标识
  * @param reportType    举报类型
  * @param targetContent 被举报内容快照：评论正文、头像 URL 或昵称文本
+ * @param sourceDiscussionId 举报入口所在的评论标识：头像与昵称举报靠它反查作者，评论举报可省略
  * @param reason        补充说明，可空
  * @author order-system
  * @date 2026-12-03
@@ -23,6 +24,7 @@ public record SubmitReportRequest(
         @NotBlank @Size(max = 512) String targetId,
         @NotBlank @Size(max = 32) String reportType,
         @NotBlank @Size(max = 1000) String targetContent,
+        @Size(max = 64) String sourceDiscussionId,
         @Size(max = 500) String reason
 ) {
 }

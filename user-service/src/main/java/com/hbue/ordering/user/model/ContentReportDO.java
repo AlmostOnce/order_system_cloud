@@ -42,6 +42,19 @@ public class ContentReportDO {
     @TableField("target_content")
     private String targetContent;
 
+    /**
+     * 被举报内容作者的对外标识，用于从队列直接跳到账号页处置。
+     *
+     * <p>评论由 comment-service 反查作者内部编号后换算得到；头像与昵称举报依赖
+     * 学生端回传的来源评论标识。反查失败时为空，不阻断举报受理。</p>
+     */
+    @TableField("target_user_uuid")
+    private String targetUserUuid;
+
+    /** 被举报内容作者的昵称快照，仅用于列表辨认；不作为处置依据。 */
+    @TableField("target_user_name")
+    private String targetUserName;
+
     /** 举报类型，取 {@link ReportType} 名称。 */
     @TableField("report_type")
     private String reportType;

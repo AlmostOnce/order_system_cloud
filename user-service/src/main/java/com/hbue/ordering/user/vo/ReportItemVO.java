@@ -13,6 +13,9 @@ import java.util.List;
  * @param targetTypeLabel 对象类型中文名
  * @param targetId       对象公开标识
  * @param targetContent  被举报内容快照
+ * @param targetUserUuid 被举报内容作者的对外标识，未定位时为 null
+ * @param targetUserName 被举报内容作者的昵称快照，未定位时为空串
+ * @param reporterCount  参与举报的去重人数
  * @param reportTypes    收到的举报类型中文名
  * @param reportCount    累计举报次数
  * @param status         当前状态代码
@@ -26,6 +29,9 @@ public record ReportItemVO(
         String targetTypeLabel,
         String targetId,
         String targetContent,
+        String targetUserUuid,
+        String targetUserName,
+        long reporterCount,
         List<String> reportTypes,
         long reportCount,
         String status,

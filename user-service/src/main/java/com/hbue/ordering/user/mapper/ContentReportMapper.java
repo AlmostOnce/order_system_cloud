@@ -3,6 +3,7 @@ package com.hbue.ordering.user.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.hbue.ordering.user.model.ContentReportDO;
 import com.hbue.ordering.user.model.ReportAggregateDO;
+import com.hbue.ordering.user.model.ReportSummaryDO;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -61,6 +62,9 @@ public interface ContentReportMapper extends BaseMapper<ContentReportDO> {
             SELECT target_type AS targetType,
                    target_id AS targetId,
                    MAX(target_content) AS targetContent,
+                   MAX(target_user_uuid) AS targetUserUuid,
+                   MAX(target_user_name) AS targetUserName,
+                   COUNT(DISTINCT reporter_id) AS reporterCount,
                    GROUP_CONCAT(DISTINCT report_type ORDER BY report_type SEPARATOR ',') AS reportTypes,
                    COUNT(*) AS reportCount,
                    MAX(created_at) AS lastReportedAt,
@@ -100,4 +104,26 @@ public interface ContentReportMapper extends BaseMapper<ContentReportDO> {
                              @Param("targetId") String targetId,
                              @Param("status") String status,
                              @Param("operatorId") Long operatorId);
+
+    /**
+     * 队列概览：按「对象」而不是「举报条数」计数。
+     *
+     * <p>管理员要处理的是对象数：同一个对象被 5 个人举报仍只处理一次。
+     * 因此待受理与处理中都用 {@code COUNT(DISTINCT 类型:标识)}；今日处置同理，
+     * 只有 {@code totalReports} 是明细条数，用于说明"共收到多少条举报"。</p>
+     *
+     * @return 概览计数；表为空时各项为 0
+     */
+    @Select("""
+            SELECT
+                COUNT(DISTINCT CASE WHEN status = 'PENDING'
+                    THEN CONCAT(target_type, ':', target_id) END) AS pending,
+                COUNT(DISTINCT CASE WHEN status = 'PROCESSING'
+                    THEN CONCAT(target_type, ':', target_id) END) AS processing,
+                COUNT(DISTINCT CASE WHEN status = 'RESOLVED' AND updated_at >= CURRENT_DATE
+                    THEN CONCAT(target_type, ':', target_id) END) AS resolvedToday,
+                COUNT(*) AS totalReports
+            FROM content_report
+            """)
+    ReportSummaryDO selectSummary();
 }

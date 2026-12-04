@@ -5,6 +5,7 @@ import com.hbue.ordering.common.web.audit.Audited;
 import com.hbue.ordering.user.dto.request.ResolveReportRequest;
 import com.hbue.ordering.user.service.ContentReportService;
 import com.hbue.ordering.user.vo.ReportItemVO;
+import com.hbue.ordering.user.vo.ReportSummaryVO;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -55,6 +56,19 @@ public class ContentReportAdministrationController {
             @RequestParam(value = "targetType", required = false) String targetType
     ) {
         return ApiResponse.success(reportService.list(status, targetType));
+    }
+
+    /**
+     * 队列概览：待受理、处理中、今日处置与累计条数。
+     *
+     * <p>页面页头与侧栏角标共用；计数按对象去重，与队列行数一致，
+     * 不按举报明细条数计，避免出现"角标 12 但只有 5 行"。</p>
+     *
+     * @return 概览计数
+     */
+    @GetMapping("/summary")
+    public ApiResponse<ReportSummaryVO> summary() {
+        return ApiResponse.success(reportService.summary());
     }
 
     /**

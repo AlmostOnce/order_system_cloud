@@ -3,16 +3,19 @@ package com.hbue.ordering.notification.controller;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.common.web.security.InternalScopeTokenVerifier;
 import com.hbue.ordering.notification.dto.AdminReportNotificationRequest;
+import com.hbue.ordering.notification.dto.BroadcastNotificationRequest;
 import com.hbue.ordering.notification.dto.CouponExpiryNotificationRequest;
 import com.hbue.ordering.notification.dto.ReviewDiscussionNotificationRequest;
 import com.hbue.ordering.notification.dto.SupportReplyNotificationRequest;
 import com.hbue.ordering.notification.dto.SupportStatusNotificationRequest;
 import com.hbue.ordering.notification.dto.ViolationWarningNotificationRequest;
+import com.hbue.ordering.notification.service.impl.AdminBroadcastNotificationService;
 import com.hbue.ordering.notification.service.impl.AdminReportNotificationService;
 import com.hbue.ordering.notification.service.impl.CouponExpiryNotificationService;
 import com.hbue.ordering.notification.service.impl.ReviewDiscussionNotificationService;
 import com.hbue.ordering.notification.service.impl.SupportNotificationService;
 import com.hbue.ordering.notification.service.impl.ViolationNotificationService;
+import com.hbue.ordering.notification.vo.BroadcastNotificationResultVO;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -64,6 +67,11 @@ public class NotificationInternalController {
     private final AdminReportNotificationService adminReportNotificationService;
 
     /**
+     * 管理员群发站内信业务服务。
+     */
+    private final AdminBroadcastNotificationService adminBroadcastNotificationService;
+
+    /**
      * 创建通知内部接口控制器。
      *
      * @param supportNotificationService           支持回复通知业务服务
@@ -72,19 +80,22 @@ public class NotificationInternalController {
      * @param reviewDiscussionNotificationService  评价评论提醒业务服务
      * @param violationNotificationService         平台治理警告通知业务服务
      * @param adminReportNotificationService       举报受理通知业务服务
+     * @param adminBroadcastNotificationService    管理员群发站内信业务服务
      */
     public NotificationInternalController(SupportNotificationService supportNotificationService,
                                           InternalScopeTokenVerifier internalScopeTokenVerifier,
                                           CouponExpiryNotificationService couponExpiryNotificationService,
                                           ReviewDiscussionNotificationService reviewDiscussionNotificationService,
                                           ViolationNotificationService violationNotificationService,
-                                          AdminReportNotificationService adminReportNotificationService) {
+                                          AdminReportNotificationService adminReportNotificationService,
+                                          AdminBroadcastNotificationService adminBroadcastNotificationService) {
         this.supportNotificationService = supportNotificationService;
         this.internalScopeTokenVerifier = internalScopeTokenVerifier;
         this.couponExpiryNotificationService = couponExpiryNotificationService;
         this.reviewDiscussionNotificationService = reviewDiscussionNotificationService;
         this.violationNotificationService = violationNotificationService;
         this.adminReportNotificationService = adminReportNotificationService;
+        this.adminBroadcastNotificationService = adminBroadcastNotificationService;
     }
 
     /**
@@ -197,5 +208,23 @@ public class NotificationInternalController {
         internalScopeTokenVerifier.verify(internalToken);
         adminReportNotificationService.send(request);
         return ApiResponse.success(null);
+    }
+
+    /**
+     * 按管理员指定的收件人范围群发站内信。
+     *
+     * <p>调用方必须已经完成角色门禁与收件人解析，并控制单批不超过 500 人。批次标识
+     * 与接收人编号共同构成幂等键，失败分片可以用同批次标识安全重试。</p>
+     *
+     * @param internalToken 服务间共享密钥
+     * @param request       批次标识、收件人编号与正文
+     * @return 本批投递统计
+     */
+    @PostMapping("/broadcast")
+    public ApiResponse<BroadcastNotificationResultVO> broadcast(
+            @RequestHeader(value = "X-Internal-Token", required = false) String internalToken,
+            @RequestBody BroadcastNotificationRequest request) {
+        internalScopeTokenVerifier.verify(internalToken);
+        return ApiResponse.success(adminBroadcastNotificationService.send(request));
     }
 }

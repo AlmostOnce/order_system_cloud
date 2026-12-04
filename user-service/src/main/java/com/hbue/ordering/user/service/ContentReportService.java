@@ -3,6 +3,7 @@ package com.hbue.ordering.user.service;
 import com.hbue.ordering.user.dto.request.ResolveReportRequest;
 import com.hbue.ordering.user.dto.request.SubmitReportRequest;
 import com.hbue.ordering.user.vo.ReportItemVO;
+import com.hbue.ordering.user.vo.ReportSummaryVO;
 
 import java.util.List;
 
@@ -30,6 +31,13 @@ public interface ContentReportService {
      * @return 聚合后的队列
      */
     List<ReportItemVO> list(String status, String targetType);
+
+    /**
+     * 读取队列概览：待受理、处理中、今日处置与累计条数。
+     *
+     * @return 概览计数
+     */
+    ReportSummaryVO summary();
 
     /**
      * 按对象更新队列状态。

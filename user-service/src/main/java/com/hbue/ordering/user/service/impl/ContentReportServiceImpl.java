@@ -4,6 +4,7 @@ import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.user.client.AdminReportNotificationClient;
+import com.hbue.ordering.user.client.CommentAuthorClient;
 import com.hbue.ordering.user.dto.request.ResolveReportRequest;
 import com.hbue.ordering.user.dto.request.SubmitReportRequest;
 import com.hbue.ordering.user.mapper.ContentReportMapper;
@@ -11,10 +12,13 @@ import com.hbue.ordering.user.mapper.UserMapper;
 import com.hbue.ordering.user.model.ContentReportDO;
 import com.hbue.ordering.user.model.ReportAggregateDO;
 import com.hbue.ordering.user.model.ReportStatus;
+import com.hbue.ordering.user.model.ReportSummaryDO;
 import com.hbue.ordering.user.model.ReportTargetType;
 import com.hbue.ordering.user.model.ReportType;
+import com.hbue.ordering.user.model.UserDO;
 import com.hbue.ordering.user.service.ContentReportService;
 import com.hbue.ordering.user.vo.ReportItemVO;
+import com.hbue.ordering.user.vo.ReportSummaryVO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -48,15 +52,18 @@ public class ContentReportServiceImpl implements ContentReportService {
     private final ContentReportMapper reportMapper;
     private final UserMapper userMapper;
     private final AdminReportNotificationClient notificationClient;
+    private final CommentAuthorClient commentAuthorClient;
     private final String internalToken;
 
     public ContentReportServiceImpl(ContentReportMapper reportMapper,
                                     UserMapper userMapper,
                                     AdminReportNotificationClient notificationClient,
+                                    CommentAuthorClient commentAuthorClient,
                                     @Value("${internal.scope.token:}") String internalToken) {
         this.reportMapper = reportMapper;
         this.userMapper = userMapper;
         this.notificationClient = notificationClient;
+        this.commentAuthorClient = commentAuthorClient;
         this.internalToken = internalToken;
     }
 
@@ -87,6 +94,9 @@ public class ContentReportServiceImpl implements ContentReportService {
         report.setTargetType(target.name());
         report.setTargetId(targetId);
         report.setTargetContent(targetContent);
+        TargetUser targetUser = resolveTargetUser(target, targetId, request.sourceDiscussionId());
+        report.setTargetUserUuid(targetUser.uuid());
+        report.setTargetUserName(targetUser.name());
         report.setReportType(type.name());
         report.setReason(reason);
         report.setStatus(ReportStatus.PENDING.name());
@@ -155,6 +165,57 @@ public class ContentReportServiceImpl implements ContentReportService {
         return value.trim();
     }
 
+    /**
+     * 反查被举报内容的作者。
+     *
+     * <p>评论举报以 {@code targetId} 作为评论标识；头像与昵称举报本身不含作者标识，
+     * 由学生端回传举报入口所在的评论标识（{@code sourceDiscussionId}）。任一步失败都
+     * 返回空结果，举报照常受理——队列里仍有内容快照，只是不能一键跳到账号页。</p>
+     *
+     * <p>放在举报事务内是刻意的：反查只读、耗时一次内部调用，换来的是写入时就把
+     * 作者固化下来；若改为事后补查，评论被撤回后作者就再也找不到了。</p>
+     *
+     * @param target             举报对象类型
+     * @param targetId           对象公开标识
+     * @param sourceDiscussionId 举报入口所在的评论标识，可空
+     * @return 作者标识；未定位时 uuid 为 null
+     */
+    private TargetUser resolveTargetUser(ReportTargetType target, String targetId, String sourceDiscussionId) {
+        String discussionId = target == ReportTargetType.COMMENT ? targetId : sourceDiscussionId;
+        if (discussionId == null || discussionId.isBlank()) {
+            return TargetUser.EMPTY;
+        }
+        try {
+            ApiResponse<Map<String, Object>> response =
+                    commentAuthorClient.findAuthor(internalToken, discussionId.trim());
+            if (response == null || !CommonErrorCode.SUCCESS.code().equals(response.getCode())
+                    || response.getData() == null) {
+                return TargetUser.EMPTY;
+            }
+            Object raw = response.getData().get("authorId");
+            if (!(raw instanceof Number number)) {
+                return TargetUser.EMPTY;
+            }
+            UserDO author = userMapper.selectById(number.longValue());
+            if (author == null) {
+                return TargetUser.EMPTY;
+            }
+            return new TargetUser(
+                    author.getUserUuid(),
+                    author.getUsername() == null ? "" : author.getUsername()
+            );
+        } catch (RuntimeException exception) {
+            // 反查失败不阻断举报：管理员仍可按内容快照受理，只是缺少一键处置入口。
+            log.warn("举报作者反查失败，按未定位保存 discussionId={}", discussionId, exception);
+            return TargetUser.EMPTY;
+        }
+    }
+
+    /** 反查结果：uuid 为 null 表示未定位，name 为空串。 */
+    private record TargetUser(String uuid, String name) {
+        private static final TargetUser EMPTY = new TargetUser(null, "");
+    }
+
     @Override
     public List<ReportItemVO> list(String status, String targetType) {
         String normalizedStatus = status == null || status.isBlank() ? null : status.trim().toUpperCase();
@@ -180,6 +241,9 @@ public class ContentReportServiceImpl implements ContentReportService {
                     target.label(),
                     row.getTargetId(),
                     row.getTargetContent() == null ? "" : row.getTargetContent(),
+                    row.getTargetUserUuid(),
+                    row.getTargetUserName() == null ? "" : row.getTargetUserName(),
+                    row.getReporterCount() == null ? 0L : row.getReporterCount(),
                     typeLabels(row.getReportTypes()),
                     row.getReportCount() == null ? 0L : row.getReportCount(),
                     current.name(),
@@ -188,6 +252,20 @@ public class ContentReportServiceImpl implements ContentReportService {
             ));
         }
         return result;
+    }
+
+    @Override
+    public ReportSummaryVO summary() {
+        ReportSummaryDO row = reportMapper.selectSummary();
+        if (row == null) {
+            return new ReportSummaryVO(0, 0, 0, 0);
+        }
+        return new ReportSummaryVO(
+                row.getPending() == null ? 0L : row.getPending(),
+                row.getProcessing() == null ? 0L : row.getProcessing(),
+                row.getResolvedToday() == null ? 0L : row.getResolvedToday(),
+                row.getTotalReports() == null ? 0L : row.getTotalReports()
+        );
     }
 
     /**
