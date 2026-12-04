@@ -130,7 +130,8 @@ public class DiscussionEligibilityServiceImpl implements DiscussionEligibilitySe
     /**
      * 判断是否属于管理角色。
      *
-     * <p>只要持有一个管理角色就豁免消费校验，不区分档口与餐厅范围：
+     * <p>只认业务管理角色（档口、餐厅、总经理），系统管理员自 2026-12-04 起不参与评论发言，
+     * 因此不再豁免消费校验。只要持有任一个业务管理角色就豁免，不区分档口与餐厅范围：
      * 评论本身是公开讨论，商家跨档口发言不构成越权，屏蔽操作才需要范围校验。</p>
      *
      * @param roles 角色编码集合
@@ -142,8 +143,7 @@ public class DiscussionEligibilityServiceImpl implements DiscussionEligibilitySe
         }
         if (roles.contains(RoleCode.STALL_MANAGER.getCode())
                 || roles.contains(RoleCode.RESTAURANT_MANAGER.getCode())
-                || roles.contains(RoleCode.GENERAL_MANAGER.getCode())
-                || roles.contains(RoleCode.SYSTEM_ADMIN.getCode())) {
+                || roles.contains(RoleCode.GENERAL_MANAGER.getCode())) {
             return true;
         }
         return false;

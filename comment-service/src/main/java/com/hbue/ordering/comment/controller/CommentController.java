@@ -67,8 +67,9 @@ public class CommentController {
     /**
      * 修改菜品评价。
      *
-     * <p>角色注解只放行"可能管理评价"的五类角色，是否能改这一条由服务层判定：
-     * 作者本人、系统管理员，或数据范围覆盖评价所属档口的管理角色。</p>
+     * <p>角色注解只放行"可能管理评价"的四类角色，是否能改这一条由服务层判定：
+     * 作者本人，或数据范围覆盖评价所属档口的业务管理角色。系统管理员自 2026-12-04 起
+     * 退出评价管理，不再出现在角色表达式中，避免"接口能调、页面无入口"的隐性权限。</p>
      *
      * @param jwt       当前用户令牌
      * @param commentId 公开评价标识
@@ -76,8 +77,8 @@ public class CommentController {
      * @return 修改后的评价视图
      */
     @PutMapping("/{commentId}")
-    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER','SYSTEM_ADMIN')")
-    @Audited(action = "COMMENT_UPDATE", targetType = "COMMENT", targetId = "#commentId", roles = {"STALL_MANAGER", "RESTAURANT_MANAGER", "GENERAL_MANAGER", "SYSTEM_ADMIN"})
+    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER')")
+    @Audited(action = "COMMENT_UPDATE", targetType = "COMMENT", targetId = "#commentId", roles = {"STALL_MANAGER", "RESTAURANT_MANAGER", "GENERAL_MANAGER"})
     public ApiResponse<CommentVO> revise(@AuthenticationPrincipal Jwt jwt,
                                          @PathVariable("commentId") String commentId,
                                          @Valid @RequestBody UpdateCommentRequest body) {
@@ -94,8 +95,8 @@ public class CommentController {
      * @return 删除成功响应
      */
     @DeleteMapping("/{commentId}")
-    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER','SYSTEM_ADMIN')")
-    @Audited(action = "COMMENT_DELETE", targetType = "COMMENT", targetId = "#commentId", roles = {"STALL_MANAGER", "RESTAURANT_MANAGER", "GENERAL_MANAGER", "SYSTEM_ADMIN"})
+    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER')")
+    @Audited(action = "COMMENT_DELETE", targetType = "COMMENT", targetId = "#commentId", roles = {"STALL_MANAGER", "RESTAURANT_MANAGER", "GENERAL_MANAGER"})
     public ApiResponse<Void> remove(@AuthenticationPrincipal Jwt jwt,
                                     @PathVariable("commentId") String commentId) {
         comments.remove(Long.valueOf(jwt.getSubject()), roles(jwt), commentId);

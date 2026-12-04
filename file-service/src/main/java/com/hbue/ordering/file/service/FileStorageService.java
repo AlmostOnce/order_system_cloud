@@ -1,5 +1,6 @@
 package com.hbue.ordering.file.service;
 
+import com.hbue.ordering.file.model.FileBlacklistDO;
 import com.hbue.ordering.file.model.FileContent;
 import com.hbue.ordering.file.vo.FileMetaVO;
 import com.hbue.ordering.file.vo.FileUploadVO;
@@ -65,16 +66,41 @@ public interface FileStorageService {
     void delete(String fileKey, Long operatorId, boolean systemAdmin);
 
     /**
-     * 封禁文件内容并删除当前文件键（违规处置专用，仅供内部调用）。
+     * 封禁文件内容（违规处置或管理端手动拉黑），并请求删除当前文件键。
      *
-     * <p>封禁按「内容」生效：把文件的 {@code object_key}（SHA-256 摘要派生）写入黑名单，
-     * 此后同一内容无论用什么文件键、上传到哪个业务位都会被上传拦截拒绝；随后逻辑删除
-     * 当前文件键并按引用情况回收物理文件，直链访问立即 404。重复封禁幂等。
-     * 连带语义：其他用户上传过的相同内容会被一并封禁，处置方案已确认接受。</p>
+     * <p>默认入口固定为违规处置来源，供内部处置链路使用；管理端手动拉黑调用
+     * {@link #banContent(String, String, Long, String)} 并显式传来源，审计才能区分
+     * 「系统自动处置」与「管理员主动操作」。</p>
      *
      * @param fileKey    对外文件键
      * @param reason     封禁原因，为空时使用统一占位
      * @param operatorId 执行处置的管理员用户 ID
      */
-    void banContent(String fileKey, String reason, Long operatorId);
+    default void banContent(String fileKey, String reason, Long operatorId) {
+        banContent(fileKey, reason, operatorId, FileBlacklistDO.SOURCE_MODERATION);
+    }
+
+    /**
+     * 封禁文件内容并返回黑名单记录主键。
+     *
+     * <p>封禁按「内容」生效：把文件的 {@code object_key}（SHA-256 摘要派生）写入黑名单，
+     * 此后同一内容无论用什么文件键、上传到哪个业务位都会被上传拦截拒绝；已有引用在读取
+     * 内容时同样返回 403，因此头像、评论图、档口/菜品/餐厅图等所有经过文件服务的图片
+     * 都会同步停止加载。重复封禁幂等：已生效时直接返回原记录，不覆盖首次证据。</p>
+     *
+     * <p>证据保留：封禁只逻辑删除来源文件键，不回收物理文件；黑名单表快照来源文件键、
+     * 业务位、上传者、原文件名、MIME 与大小，管理端据此辨认并预览误封图片。解封后
+     * 物理文件仍在，可恢复来源引用。</p>
+     *
+     * <p>连带语义（处置方案已确认接受）：其他用户上传过的相同内容会被一并封禁，
+     * 违规内容按「这份内容不允许进入平台」处置，不按上传者区分。</p>
+     *
+     * @param fileKey    对外文件键；文件记录已逻辑删除时仍可重复封禁
+     * @param reason     封禁原因，为空时按来源使用统一占位
+     * @param operatorId 执行封禁的管理员用户 ID
+     * @param source     封禁来源：{@code MODERATION} 或 {@code ADMIN_MANUAL}
+     * @return 黑名单记录主键
+     * @throws com.hbue.ordering.common.core.exception.BusinessException 文件不存在、非图片或参数非法时抛出
+     */
+    Long banContent(String fileKey, String reason, Long operatorId, String source);
 }

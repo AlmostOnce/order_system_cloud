@@ -153,7 +153,7 @@ public class CommentServiceImpl implements CommentService {
                 .map(file -> images.requireImageKey(file, userId, "COMMENT_IMAGE", null)).toList();
         String id = UUID.randomUUID().toString();
         // 昵称快照统一走 NicknameRules.snapshot：按 128 码点截断，不劈开 emoji 代理对。
-        // 旧实现 substring(0, min(64, length())) 数 UTF-16 单元——处置名 81 字会被
+        // 旧实现 substring(0, min(64, length())) 数 UTF-16 单元——v3 的 81 字处置名会被
         // 静默切到 64（16 位 hash 只剩前 7 位），emoji 还可能被劈成乱码。
         String author = authorName == null || authorName.isBlank()
                 ? "校园用户"

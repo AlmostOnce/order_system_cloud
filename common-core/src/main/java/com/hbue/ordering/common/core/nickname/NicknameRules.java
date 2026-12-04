@@ -31,7 +31,7 @@ public final class NicknameRules {
     /**
      * 用户自助昵称的码点上限（注册与本人改昵称共用）。
      *
-     * <p>处置名可以到 81 字，但用户输入仍限 64——不对称是刻意的：放开到 128 后，
+     * <p>处置名固定 21 字，但用户输入仍限 64——不对称是刻意的：放开长度后，
      * 用户就能伪造「某某#a3f9c2e17b4d8065」式的官方处置标记冒充他人。</p>
      */
     public static final int USER_MAX_CODEPOINTS = 64;
@@ -46,6 +46,15 @@ public final class NicknameRules {
      * 与迁移 V8/V13 的 VARCHAR(128) 一致。
      */
     public static final int SNAPSHOT_MAX_CODEPOINTS = 128;
+
+    /**
+     * 违规昵称处置后的固定展示名前缀。
+     *
+     * <p>处置名不保留原名：原名本身就是违规文本（引流、辱骂等），原样展示等于把
+     * 违规内容继续挂在线上。统一改成「违规昵称#16位标记」，让所有被处置账号呈现
+     * 同一形态，也避免管理员在命名上做裁量。</p>
+     */
+    public static final String VIOLATION_NAME_PREFIX = "违规昵称";
 
     /**
      * 处置标记分隔符。选 {@code #} 是为了与普通昵称天然区分且输入直观。
@@ -152,31 +161,16 @@ public final class NicknameRules {
     }
 
     /**
-     * 生成处置名：原名剥掉旧标记后完整保留，再拼 '#' + 新的 16 位随机 hex。
+     * 生成处置名：固定前缀「违规昵称」+ '#' + 16 位随机 hex。
      *
-     * <p>原名一个字都不动——"挂标记"而不是"改写"，管理员和举报人一眼能对上号。
-     * 若原名本身已带 {@code #16位hex} 后缀（重复处置场景），先剥掉再拼新后缀，
-     * 避免标记越滚越长。</p>
+     * <p>与原名无关：原名不参与新昵称，避免违规文本继续外显；随机标记用于区分
+     * 同一账号的多次处置与同一批次被处置的多个账号，也便于审计对账。
+     * 前缀与标记都不接受管理员指定。</p>
      *
-     * @param original 原昵称（调用方已按处置语义确认不再校验 64 上限）
-     * @return 形如「原名#a3f9c2e17b4d8065」的处置名
+     * @return 形如「违规昵称#a3f9c2e17b4d8065」的处置名
      */
-    public static String buildTaggedName(String original) {
-        String base = stripTagSuffix(original == null ? "" : original);
-        return base + TAG_SEPARATOR + randomTagHash();
-    }
-
-    /**
-     * 剥掉昵称末尾的处置标记后缀（若有）。
-     *
-     * @param nickname 原昵称
-     * @return 不带处置标记的裸名
-     */
-    public static String stripTagSuffix(String nickname) {
-        if (nickname == null) {
-            return "";
-        }
-        return nickname.replaceFirst(TAG_SUFFIX_REGEX, "");
+    public static String buildViolationName() {
+        return VIOLATION_NAME_PREFIX + TAG_SEPARATOR + randomTagHash();
     }
 
     /**

@@ -45,7 +45,7 @@
 | D6 | 评论通知分类 | 新增独立分类 `REVIEW`（可单独关闭） | 并入 `SUPPORT` 分类 |
 | D7 | 管理员屏蔽 | 支持（档口范围内可屏蔽，学生不可屏蔽他人） | 本期不做屏蔽，只做作者撤回 |
 | D8 | 评论是否带图 | 不支持，纯文本 1 至 500 字 | 支持 1 至 3 张图（复用 COMMENT_IMAGE） |
-| D9 | 评论准入门槛 | 必须消费过：菜品评价看该菜品完成订单，店铺评价看该店铺完成订单；管理角色豁免 | 不校验消费，只靠限流与屏蔽 |
+| D9 | 评论准入门槛 | 必须消费过：菜品评价看该菜品完成订单，店铺评价看该店铺完成订单；业务管理角色豁免 | 不校验消费，只靠限流与屏蔽 |
 
 D1、D2、D9 定错会导致表结构、权限矩阵与跨服务接口返工，建议先确认这三项。
 
@@ -357,8 +357,8 @@ POST /comments/discussions/{discussionId}/hide
 ```
 
 - 无请求体：屏蔽原因不落库（表中没有对应列），避免接口接收了字段却不保存造成误解。
-- 角色门禁：STALL_MANAGER / RESTAURANT_MANAGER / GENERAL_MANAGER / SYSTEM_ADMIN。
-- 数据范围：`ReviewAuthorityService.coversWindow(operatorId, windowId)` 必须为 true；系统管理员与总经理直接放行。
+- 角色门禁：STALL_MANAGER / RESTAURANT_MANAGER / GENERAL_MANAGER（2026-12-04 起不含 SYSTEM_ADMIN）。
+- 数据范围：`ReviewAuthorityService.coversWindow(operatorId, windowId)` 必须为 true；只有总经理直接放行全平台，系统管理员已在角色门禁处被拒绝。
 - 置 `status = 3`、`version + 1`、`updated_at` 刷新；重复屏蔽幂等成功。
 - 操作留痕：本期只写应用日志（操作人编号、评论标识、原状态、时间），不新建审计表；
   若后续要求可查询的处罚记录，再加 `review_discussion_moderation` 表。
@@ -422,12 +422,17 @@ POST /comments/discussions/{discussionId}/hide
 
 | 操作 | CUSTOMER（学生） | STALL_MANAGER | RESTAURANT_MANAGER | GENERAL_MANAGER | SYSTEM_ADMIN |
 | --- | --- | --- | --- | --- | --- |
-| 查看评论 | 允许 | 允许 | 允许 | 允许 | 允许 |
-| 发表顶层评论 | 允许 | 允许 | 允许 | 允许 | 允许 |
-| 回复评论 | 允许 | 允许 | 允许 | 允许 | 允许 |
-| 编辑自己的评论 | 允许 | 允许 | 允许 | 允许 | 允许 |
-| 撤回自己的评论 | 允许 | 允许 | 允许 | 允许 | 允许 |
-| 屏蔽他人评论 | 拒绝 | 仅授权档口 | 仅授权餐厅下档口 | 允许 | 允许 |
+| 查看评论 | 允许 | 允许 | 允许 | 允许 | 不提供入口 |
+| 发表顶层评论 | 允许 | 允许 | 允许 | 允许 | 拒绝 |
+| 回复评论 | 允许 | 允许 | 允许 | 允许 | 拒绝 |
+| 编辑自己的评论 | 允许 | 允许 | 允许 | 允许 | 拒绝 |
+| 撤回自己的评论 | 允许 | 允许 | 允许 | 允许 | 拒绝 |
+| 屏蔽他人评论 | 拒绝 | 仅授权档口 | 仅授权餐厅下档口 | 允许 | 拒绝 |
+
+> 2026-12-04 收口：系统管理员退出评价区管理，只能通过举报受理查看举报时的内容快照。
+> 写接口的角色表达式与审计角色清单已移除该角色，屏蔽判定与消费豁免也不再认它。
+> `/comments/**` 读接口没有角色门禁（学生端依赖登录读取），产品层面的“看不到”由管理端
+> 不提供评价入口保证，不在公开读接口里针对该角色做拒绝。
 
 实现要点：
 
@@ -455,8 +460,8 @@ POST /comments/discussions/{discussionId}/hide
 - **不混用**：买过 A 菜不能评论 B 菜的评价；买过该店铺任一菜品即可评论店铺评价。
 - **状态只认"已完成"**：`COMPLETED` 是终态且不能退款，等于净消费；
   已退款（`REFUNDED`）、已取消（`CANCELLED`）以及未取货的订单都不算。
-- **管理角色豁免**：STALL_MANAGER / RESTAURANT_MANAGER / GENERAL_MANAGER / SYSTEM_ADMIN 跳过消费校验，
-  否则商家无法参与本档口评价的讨论。
+- **业务管理角色豁免**：STALL_MANAGER / RESTAURANT_MANAGER / GENERAL_MANAGER 跳过消费校验，
+  否则商家无法参与本档口评价的讨论。系统管理员自 2026-12-04 起不参与评论发言，也不再豁免。
 - **评价作者本人天然满足**：作者能发评价就说明有完成订单，不做特判。
 - 校验只看服务端事实，客户端不能传"我已消费"或订单号来绕过。
 

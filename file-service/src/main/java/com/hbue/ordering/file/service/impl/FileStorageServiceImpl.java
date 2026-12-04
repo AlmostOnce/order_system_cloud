@@ -18,6 +18,7 @@ import com.hbue.ordering.file.storage.FileTypeValidator;
 import com.hbue.ordering.file.vo.FileMetaVO;
 import com.hbue.ordering.file.vo.FileUploadVO;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -29,6 +30,7 @@ import java.io.InputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 /**
@@ -92,6 +94,26 @@ public class FileStorageServiceImpl implements FileStorageService {
      * 摘要计算的读缓冲大小。
      */
     private static final int DIGEST_BUFFER_BYTES = 8192;
+
+    /**
+     * 图片 MIME 前缀。黑名单只针对图片，文档类内容不允许从这里封禁。
+     */
+    private static final String IMAGE_CONTENT_TYPE_PREFIX = "image/";
+
+    /**
+     * 封禁原因列宽，与 {@code file_blacklist.reason VARCHAR(255)} 对齐。
+     */
+    private static final int MAX_REASON_LENGTH = 255;
+
+    /**
+     * 违规处置未填写原因时的统一占位。
+     */
+    private static final String DEFAULT_MODERATION_REASON = "违规内容处置";
+
+    /**
+     * 管理端手动拉黑未填写原因时的统一占位。
+     */
+    private static final String DEFAULT_MANUAL_REASON = "管理端手动拉黑";
 
     /**
      * 当前类日志对象。
@@ -259,6 +281,10 @@ public class FileStorageServiceImpl implements FileStorageService {
         // 查询未删除的文件记录，不存在按 404 语义处理。
         FileObjectDO fileObject = requireActiveFile(fileKey);
 
+        // 全局封禁拦截：封禁按内容（对象键）生效，头像、评论图、档口/菜品/餐厅图等
+        // 所有引用同一内容的文件键都必须同步停止加载，否则只封来源键挡不住其它引用。
+        requireContentNotBannedForRead(fileObject.getObjectKey());
+
         // 打开内容流；文件缺失时在这里失败，控制器仍能返回 404。
         InputStream contentStream = fileStorage.loadStream(fileObject.getObjectKey());
 
@@ -314,43 +340,166 @@ public class FileStorageServiceImpl implements FileStorageService {
      * {@inheritDoc}
      *
      * <p>封禁语义按「内容」生效：把文件的 {@code object_key}（SHA-256 摘要派生）写入
-     * 黑名单，此后无论用什么文件键、上传到哪个业务位，同一内容都会被上传拦截拒绝。
-     * 封禁后再逻辑删除当前文件键并按引用情况回收物理文件，直链访问立即 404。</p>
+     * 黑名单，此后无论用什么文件键、上传到哪个业务位，同一内容都会被上传拦截拒绝；
+     * 已有引用在 {@link #loadContent(String)} 中同样被拒绝，所有图片位同步失效。</p>
      *
-     * <p>重复封禁幂等：黑名单表按 object_key 唯一索引，已存在时跳过插入，只走删除路径。
-     * 连带语义（处置方案已确认接受）：其他用户上传过的相同内容会被一并封禁，
-     * 违规内容按「这份内容不允许进入平台」处置，不按上传者区分。</p>
+     * <p>证据与物理文件：封禁只把来源文件键逻辑删除，不再回收物理文件。管理端列表与
+     * 预览依赖原文件辨认误封，回收会让「封错了」变成无法挽回。正常删除路径检测到
+     * 生效中的黑名单时也会跳过物理回收，避免管理员先删引用再把证据删掉。</p>
+     *
+     * <p>幂等与并发：同一对象键已有生效记录时直接返回原记录，不覆盖首次封禁证据；
+     * 已解封记录重新拉黑时更新为生效并刷新证据。插入撞唯一索引说明并发封禁已成功，
+     * 回查后返回赢家记录，不把并发当成业务失败。</p>
      */
     @Override
     @Transactional
-    public void banContent(String fileKey, String reason, Long operatorId) {
-        // 查询未删除的文件记录，不存在按 404 语义处理：重复处置同一文件键会走到这里。
-        FileObjectDO fileObject = requireActiveFile(fileKey);
-
-        // 查重后插入黑名单：唯一索引兜底并发，应用层先查避免每次封禁都撞索引异常。
-        Long banned = fileBlacklistMapper.selectCount(
-                new QueryWrapper<FileBlacklistDO>().eq("object_key", fileObject.getObjectKey())
-        );
-        if (banned == null || banned == 0L) {
-            // 组装黑名单记录；原因为空时用统一占位，保证审计字段非空可读。
-            FileBlacklistDO blacklist = new FileBlacklistDO();
-            blacklist.setObjectKey(fileObject.getObjectKey());
-            blacklist.setReason(reason == null || reason.isBlank() ? "违规内容处置" : reason.trim());
-            blacklist.setOperatorId(operatorId);
-            fileBlacklistMapper.insert(blacklist);
+    public Long banContent(String fileKey, String reason, Long operatorId, String source) {
+        // 文件键缺失无法定位内容，直接拒绝。
+        if (fileKey == null || fileKey.isBlank()) {
+            throw new BusinessException(
+                    CommonErrorCode.BAD_REQUEST,
+                    "文件键不能为空"
+            );
         }
 
-        // 逻辑删除当前文件键并按引用情况回收物理文件；黑名单已挡住内容复活路径。
-        logicalDeleteAndRecycle(fileObject, fileKey);
+        // 手动拉黑只针对图片；文档类内容不应出现在图片黑名单里。
+        String normalizedSource = normalizeBanSource(source);
+        String normalizedReason = normalizeBanReason(reason, normalizedSource);
+
+        // 来源文件键对应的记录可能已被逻辑删除（重复拉黑、处置后再次确认），
+        // 因此这里不筛 is_deleted：要的是证据快照，而不是「可访问文件」。
+        FileObjectDO fileObject = selectFileByKeyIncludingDeleted(fileKey);
+        if (fileObject == null) {
+            // 文件元数据都不存在时，只有历史黑名单记录还能证明这次封禁做过；
+            // 有记录按幂等成功返回，没有记录才按 404 处理。
+            FileBlacklistDO existing = selectBlacklistBySourceFileKey(fileKey);
+            if (existing != null) {
+                return existing.getId();
+            }
+            throw new BusinessException(
+                    CommonErrorCode.NOT_FOUND,
+                    "文件不存在"
+            );
+        }
+
+        // 黑名单只收图片：非图片内容没有可辨认的预览价值，也不属于本治理能力范围。
+        requireImageContent(fileObject);
+
+        // 按对象键查黑名单记录（含已解封），决定插入还是重新启用。
+        FileBlacklistDO existing = selectBlacklistByObjectKey(fileObject.getObjectKey());
+        Long blacklistId;
+        if (existing == null) {
+            blacklistId = insertBlacklist(fileObject, normalizedReason, operatorId, normalizedSource);
+        } else if (Integer.valueOf(FileBlacklistDO.STATUS_REVOKED).equals(existing.getStatus())) {
+            // 解封后再次拉黑：恢复生效并刷新证据，保留原记录主键方便前端与审计引用。
+            reactivateBlacklist(existing.getId(), fileObject, normalizedReason, operatorId, normalizedSource);
+            blacklistId = existing.getId();
+        } else {
+            // 已生效：不覆盖首次证据（首次处置的文件键与上传者才是溯源对象）。
+            blacklistId = existing.getId();
+        }
+
+        // 只逻辑删除来源文件键，物理文件保留作为证据；其它同内容引用仍在，
+        // 但 loadContent 会按黑名单统一拒绝，用户侧看到的效果是全部失效。
+        logicalDeleteOnly(fileObject.getFileKey());
+        return blacklistId;
+    }
+
+    /**
+     * 插入黑名单记录并返回主键。
+     *
+     * <p>并发封禁同一内容时唯一索引会拦住后到者；此时回查赢家记录返回，不把
+     * 并发重复当成失败。若回查仍为空（极端情况：赢家事务尚未提交），把原始异常
+     * 抛出，让调用方重试，而不是返回一个不存在的 id。</p>
+     *
+     * @param fileObject 来源文件元数据
+     * @param reason     规范化后的原因
+     * @param operatorId 操作者
+     * @param source     来源
+     * @return 黑名单记录主键
+     */
+    private Long insertBlacklist(FileObjectDO fileObject, String reason, Long operatorId, String source) {
+        FileBlacklistDO blacklist = new FileBlacklistDO();
+        blacklist.setObjectKey(fileObject.getObjectKey());
+        blacklist.setSourceFileKey(fileObject.getFileKey());
+        blacklist.setBizType(fileObject.getBizType());
+        blacklist.setBizRef(fileObject.getBizRef());
+        blacklist.setUploaderId(fileObject.getUploaderId());
+        blacklist.setOriginalName(fileObject.getOriginalName());
+        blacklist.setContentType(fileObject.getContentType());
+        blacklist.setFileSize(fileObject.getFileSize());
+        blacklist.setReason(reason);
+        blacklist.setOperatorId(operatorId);
+        blacklist.setSource(source);
+        blacklist.setStatus(FileBlacklistDO.STATUS_ACTIVE);
+
+        try {
+            fileBlacklistMapper.insert(blacklist);
+            return blacklist.getId();
+        } catch (DuplicateKeyException exception) {
+            FileBlacklistDO winner = selectBlacklistByObjectKey(fileObject.getObjectKey());
+            if (winner == null) {
+                throw exception;
+            }
+            return winner.getId();
+        }
+    }
+
+    /**
+     * 把已解封记录重新置为生效，并用最新来源刷新证据快照。
+     *
+     * <p>只更新仍处于已解封状态的行：并发下若另一个请求已重新拉黑，条件不命中，
+     * 保持首次重新启用时的证据，避免两个请求互相覆盖。</p>
+     *
+     * @param id         黑名单记录主键
+     * @param fileObject 来源文件元数据
+     * @param reason     规范化后的原因
+     * @param operatorId 操作者
+     * @param source     来源
+     */
+    private void reactivateBlacklist(Long id, FileObjectDO fileObject, String reason,
+                                     Long operatorId, String source) {
+        UpdateWrapper<FileBlacklistDO> update = new UpdateWrapper<>();
+        update.eq("id", id)
+                .eq("status", FileBlacklistDO.STATUS_REVOKED)
+                .set("status", FileBlacklistDO.STATUS_ACTIVE)
+                .set("source_file_key", fileObject.getFileKey())
+                .set("biz_type", fileObject.getBizType())
+                .set("biz_ref", fileObject.getBizRef())
+                .set("uploader_id", fileObject.getUploaderId())
+                .set("original_name", fileObject.getOriginalName())
+                .set("content_type", fileObject.getContentType())
+                .set("file_size", fileObject.getFileSize())
+                .set("reason", reason)
+                .set("operator_id", operatorId)
+                .set("source", source)
+                .set("revoked_by", null)
+                .set("revoked_at", null);
+        fileBlacklistMapper.update(null, update);
+    }
+
+    /**
+     * 逻辑删除指定文件键，不回收物理文件。
+     *
+     * <p>封禁专用：物理文件必须保留作为证据，解封后还要恢复引用，因此不能走
+     * {@link #logicalDeleteAndRecycle(FileObjectDO, String)} 的引用计数回收逻辑。</p>
+     *
+     * @param fileKey 对外文件键
+     */
+    private void logicalDeleteOnly(String fileKey) {
+        UpdateWrapper<FileObjectDO> update = new UpdateWrapper<>();
+        update.eq("file_key", fileKey)
+                .eq("is_deleted", NOT_DELETED)
+                .set("is_deleted", DELETED);
+        fileObjectMapper.update(null, update);
     }
 
     /**
      * 逻辑删除文件记录并按引用情况回收物理文件。
      *
-     * <p>从 {@link #delete(String, Long, boolean)} 与 {@link #banContent(String, String, Long)}
-     * 中提取的公共尾部：先置 {@code is_deleted} 让元数据立即不可见，再回查同一对象键的
-     * 未删除引用数，引用数为零时才删除物理文件。物理回收失败只记日志不回滚——
-     * 逻辑删除已生效，残留文件可按日志与对象键人工清理。</p>
+     * <p>普通删除路径：先置 {@code is_deleted} 让元数据立即不可见，再回查同一对象键的
+     * 未删除引用数，引用数为零且内容不在生效黑名单中时才删除物理文件。物理回收失败
+     * 只记日志不回滚——逻辑删除已生效，残留文件可按日志与对象键人工清理。</p>
      *
      * @param fileObject 已查出的未删除文件元数据
      * @param fileKey    对外文件键
@@ -370,6 +519,14 @@ public class FileStorageServiceImpl implements FileStorageService {
                         .eq("is_deleted", NOT_DELETED)
         );
         if (activeReferences == null || activeReferences > 0L) {
+            return;
+        }
+
+        // 内容仍在生效中的黑名单里时，物理文件是唯一证据，不能回收：
+        // 管理端预览、误封复核和解封恢复都依赖它，删掉就再也找不回来。
+        if (countActiveBans(fileObject.getObjectKey()) > 0L) {
+            log.info("内容处于生效中的黑名单，保留物理文件作为证据，objectKey={}",
+                    fileObject.getObjectKey());
             return;
         }
 
@@ -395,18 +552,154 @@ public class FileStorageServiceImpl implements FileStorageService {
      * @throws BusinessException 内容已被封禁时抛出
      */
     private void requireContentNotBanned(String objectKey) {
-        // 按对象键精确查询黑名单；表很小且 object_key 有唯一索引，点查代价可忽略。
-        Long banned = fileBlacklistMapper.selectCount(
-                new QueryWrapper<FileBlacklistDO>().eq("object_key", objectKey)
-        );
-
-        // 命中即拒绝：403 语义，文案明确指向内容本身而非单次上传。
-        if (banned != null && banned > 0L) {
+        // 只有生效中的记录才拦截；已解封记录保留在表里用于追溯，不能继续拦上传。
+        if (countActiveBans(objectKey) > 0L) {
             throw new BusinessException(
                     CommonErrorCode.FORBIDDEN,
                     "该文件内容已被平台封禁，无法上传"
             );
         }
+    }
+
+    /**
+     * 校验内容未被封禁，供读取接口使用。
+     *
+     * <p>上传拦截只挡未来，已散落在头像、评论、餐厅/档口/菜品等业务字段里的文件键
+     * 仍在被页面引用。读取时统一按对象键查一次黑名单，才能让同一份违规内容在所有
+     * 位置同时消失，而不是只挡住重新上传。</p>
+     *
+     * @param objectKey 内容对象键
+     * @throws BusinessException 内容处于生效中的黑名单时抛出
+     */
+    private void requireContentNotBannedForRead(String objectKey) {
+        if (countActiveBans(objectKey) > 0L) {
+            throw new BusinessException(
+                    CommonErrorCode.FORBIDDEN,
+                    "该内容已被平台封禁，无法访问"
+            );
+        }
+    }
+
+    /**
+     * 统计对象键在生效中的黑名单记录数。
+     *
+     * @param objectKey 内容对象键
+     * @return 生效中的记录数；查询异常由全局异常处理，不在这里吞掉
+     */
+    private long countActiveBans(String objectKey) {
+        Long count = fileBlacklistMapper.selectCount(
+                new QueryWrapper<FileBlacklistDO>()
+                        .eq("object_key", objectKey)
+                        .eq("status", FileBlacklistDO.STATUS_ACTIVE)
+        );
+        return count == null ? 0L : count;
+    }
+
+    /**
+     * 按文件键查询文件记录，包含已逻辑删除的行。
+     *
+     * <p>封禁需要读取已删除行的证据快照，因此不能复用只查未删除记录的
+     * {@link #requireActiveFile(String)}。同一文件键理论上只对应一条记录，
+     * 仍按主键倒序取一条，避免历史脏数据导致唯一性例外。</p>
+     *
+     * @param fileKey 对外文件键
+     * @return 文件记录；不存在时返回 null
+     */
+    private FileObjectDO selectFileByKeyIncludingDeleted(String fileKey) {
+        return fileObjectMapper.selectOne(
+                new QueryWrapper<FileObjectDO>()
+                        .eq("file_key", fileKey)
+                        .orderByDesc("file_id")
+                        .last("LIMIT 1")
+        );
+    }
+
+    /**
+     * 按对象键查询黑名单记录（含已解封）。
+     *
+     * @param objectKey 内容对象键
+     * @return 黑名单记录；不存在时返回 null
+     */
+    private FileBlacklistDO selectBlacklistByObjectKey(String objectKey) {
+        return fileBlacklistMapper.selectOne(
+                new QueryWrapper<FileBlacklistDO>().eq("object_key", objectKey)
+        );
+    }
+
+    /**
+     * 按来源文件键查询黑名单记录（含已解封）。
+     *
+     * <p>用于文件元数据已不存在时的幂等判断：只要这条文件键曾触发过封禁，
+     * 再次封禁就按成功返回，而不是因为原文件被删而报 404。</p>
+     *
+     * @param fileKey 来源文件键
+     * @return 最近一条黑名单记录；不存在时返回 null
+     */
+    private FileBlacklistDO selectBlacklistBySourceFileKey(String fileKey) {
+        return fileBlacklistMapper.selectOne(
+                new QueryWrapper<FileBlacklistDO>()
+                        .eq("source_file_key", fileKey)
+                        .orderByDesc("id")
+                        .last("LIMIT 1")
+        );
+    }
+
+    /**
+     * 校验文件是图片。
+     *
+     * <p>MIME 在上传时由魔数识别后落库，这里直接使用可信值；历史数据或异常数据
+     * 缺失 MIME 时按「不是图片」拒绝，不猜测放行。</p>
+     *
+     * @param fileObject 文件元数据
+     * @throws BusinessException 内容不是图片时抛出
+     */
+    private void requireImageContent(FileObjectDO fileObject) {
+        String contentType = fileObject.getContentType();
+        if (contentType == null || !contentType.toLowerCase(Locale.ROOT).startsWith(IMAGE_CONTENT_TYPE_PREFIX)) {
+            throw new BusinessException(
+                    CommonErrorCode.BAD_REQUEST,
+                    "只有图片可以加入图片黑名单"
+            );
+        }
+    }
+
+    /**
+     * 规范化封禁来源。
+     *
+     * <p>只接受两个已知来源；空值按违规处置处理，未知值同样回落到违规处置，
+     * 避免内部调用方误传字符串把管理端筛选打乱。</p>
+     *
+     * @param source 原始来源
+     * @return 规范化后的来源
+     */
+    private String normalizeBanSource(String source) {
+        if (source != null && FileBlacklistDO.SOURCE_ADMIN_MANUAL.equals(source.trim())) {
+            return FileBlacklistDO.SOURCE_ADMIN_MANUAL;
+        }
+        return FileBlacklistDO.SOURCE_MODERATION;
+    }
+
+    /**
+     * 规范化封禁原因：去空白、按来源补占位、按列宽截断。
+     *
+     * <p>原因为空不能让审计字段看起来像没写；超长会撞列宽被兜底成 500，
+     * 因此在这里按码点截断到 255，避免切断代理对。</p>
+     *
+     * @param reason 原始原因
+     * @param source 规范化后的来源
+     * @return 规范化后的原因
+     */
+    private String normalizeBanReason(String reason, String source) {
+        String normalized = reason == null ? "" : reason.trim();
+        if (normalized.isEmpty()) {
+            normalized = FileBlacklistDO.SOURCE_ADMIN_MANUAL.equals(source)
+                    ? DEFAULT_MANUAL_REASON
+                    : DEFAULT_MODERATION_REASON;
+        }
+        if (normalized.codePointCount(0, normalized.length()) <= MAX_REASON_LENGTH) {
+            return normalized;
+        }
+        return normalized.substring(0, normalized.offsetByCodePoints(0, MAX_REASON_LENGTH));
     }
 
     /**

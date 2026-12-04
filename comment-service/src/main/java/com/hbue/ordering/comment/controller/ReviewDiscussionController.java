@@ -37,6 +37,10 @@ import java.util.List;
  * <p>读取接口也要求登录：{@code /comments/**} 在安全配置中统一要求认证，
  * 当前用户编号用于计算 {@code mine} 字段，决定前端是否显示编辑入口。</p>
  *
+ * <p>写接口不包含系统管理员：按 2026-12-04 确认的角色边界，系统管理员不参与评价区的
+ * 发言与屏蔽，只能通过举报受理查看举报时的内容快照。读接口没有角色门禁，管理端也没有
+ * 评价入口，因此产品层面的"看不到"由入口控制保证，不在公开读接口里针对角色做拒绝。</p>
+ *
  * @author order-system
  * @date 2026-11-25
  */
@@ -69,7 +73,7 @@ public class ReviewDiscussionController {
      * @return 新建评论
      */
     @PostMapping("/{commentId}/discussions")
-    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER','SYSTEM_ADMIN')")
+    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER')")
     public ApiResponse<ReviewDiscussionVO> publishForComment(
             @AuthenticationPrincipal Jwt jwt,
             @RequestHeader("Idempotency-Key") String key,
@@ -89,7 +93,7 @@ public class ReviewDiscussionController {
      * @return 新建评论
      */
     @PostMapping("/window-reviews/{reviewId}/discussions")
-    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER','SYSTEM_ADMIN')")
+    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER')")
     public ApiResponse<ReviewDiscussionVO> publishForWindowReview(
             @AuthenticationPrincipal Jwt jwt,
             @RequestHeader("Idempotency-Key") String key,
@@ -109,7 +113,7 @@ public class ReviewDiscussionController {
      * @return 新建回复
      */
     @PostMapping("/discussions/{discussionId}/replies")
-    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER','SYSTEM_ADMIN')")
+    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER')")
     public ApiResponse<ReviewDiscussionVO> reply(
             @AuthenticationPrincipal Jwt jwt,
             @RequestHeader("Idempotency-Key") String key,
@@ -127,7 +131,7 @@ public class ReviewDiscussionController {
      * @return 修改后的评论
      */
     @PutMapping("/discussions/{discussionId}")
-    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER','SYSTEM_ADMIN')")
+    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER')")
     public ApiResponse<ReviewDiscussionVO> revise(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("discussionId") String id,
@@ -143,7 +147,7 @@ public class ReviewDiscussionController {
      * @return 成功响应
      */
     @DeleteMapping("/discussions/{discussionId}")
-    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER','SYSTEM_ADMIN')")
+    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER')")
     public ApiResponse<Void> revoke(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("discussionId") String id) {
@@ -159,7 +163,7 @@ public class ReviewDiscussionController {
      * @return 成功响应
      */
     @PostMapping("/discussions/{discussionId}/hide")
-    @PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER','SYSTEM_ADMIN')")
+    @PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER')")
     @Audited(action = "DISCUSSION_HIDE", targetType = "DISCUSSION", targetId = "#id")
     public ApiResponse<Void> hide(
             @AuthenticationPrincipal Jwt jwt,

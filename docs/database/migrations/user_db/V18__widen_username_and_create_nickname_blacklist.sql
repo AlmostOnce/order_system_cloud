@@ -1,10 +1,11 @@
--- 违规昵称处置（NICKNAME_MODERATION_PLAN §4）：扩 users.username 容纳 81 字处置名、
+-- 违规昵称处置（NICKNAME_MODERATION_PLAN §4）：扩 users.username 容纳 v3 的 81 字处置名、
 -- 建昵称黑名单表、修正 user_violation 注释；执行前核对目标库与版本，先备份 users。
+-- v4 起新处置名固定为 21 字「违规昵称#16位hex」，扩列保留用于兼容 v3 已生成的长名，不回滚。
 -- 注意：先执行本迁移再发布新代码，顺序不能反（旧列宽写 81 字会 Data too long）。
 SET NAMES utf8mb4;
 USE user_db;
 
--- 1. 昵称列 64 -> 128：处置名 = 完整原名 + '#' + 16 位 hex，最长 81 字符。
+-- 1. 昵称列 64 -> 128：v3 处置名 = 完整原名 + '#' + 16 位 hex，最长 81 字符。
 --    整列唯一索引无前缀长度，utf8mb4 下最长 512 字节，低于 InnoDB 767 上限，索引定义不动。
 ALTER TABLE users
     MODIFY COLUMN username VARCHAR(128) NOT NULL COMMENT '用户展示昵称，不再作为登录账号';

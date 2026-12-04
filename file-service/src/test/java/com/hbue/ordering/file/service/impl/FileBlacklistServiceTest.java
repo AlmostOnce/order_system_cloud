@@ -1,8 +1,6 @@
 package com.hbue.ordering.file.service.impl;
 
-import com.baomidou.mybatisplus.core.conditions.Wrapper;
-import com.hbue.ordering.common.core.error.CommonErrorCode;
-import com.hbue.ordering.common.core.exception.BusinessException;
+import com.hbue.ordering.common.core.error.CommonErrorCode;import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.file.mapper.FileBlacklistMapper;
 import com.hbue.ordering.file.mapper.FileObjectMapper;
 import com.hbue.ordering.file.model.FileBlacklistDO;
@@ -32,7 +30,7 @@ import static org.mockito.Mockito.when;
  * 内容黑名单业务测试（台账 B4）。
  *
  * <p>锁定四条边界：被封内容换文件键、换业务位上传都被拦截；封禁按对象键（内容）
- * 落表且重复封禁幂等；封禁后当前文件键被逻辑删除并按引用回收物理文件；
+ * 落表并快照证据；封禁后只逻辑删除来源文件键，物理文件保留供预览与解封恢复；
  * 未命中黑名单的上传不受影响。</p>
  *
  * @author order-system
@@ -80,11 +78,11 @@ class FileBlacklistServiceTest {
     }
 
     /**
-     * 封禁动作：黑名单按对象键落表，记录原因与操作者；随后逻辑删除当前文件键，
-     * 无其他引用时回收物理文件。
+     * 封禁动作：黑名单按对象键落表并快照证据；随后只逻辑删除来源文件键，
+     * 不回收物理文件，保证误封后还能预览与解封恢复。
      */
     @Test
-    void shouldBanObjectKeyAndDeleteFile() {
+    void shouldBanObjectKeyAndKeepEvidenceFile() {
         FileObjectMapper mapper = mock(FileObjectMapper.class);
         FileBlacklistMapper blacklist = cleanBlacklist();
         FileStorage storage = mock(FileStorage.class);
@@ -93,12 +91,16 @@ class FileBlacklistServiceTest {
                 new FileStorageServiceImplTest().properties(), "http://localhost:8080");
 
         FileObjectDO fileObject = new FileObjectDO();
+        fileObject.setFileId(9L);
         fileObject.setFileKey("fk-1");
         fileObject.setObjectKey("ab/" + "0".repeat(64) + ".png");
+        fileObject.setBizType("USER_AVATAR");
+        fileObject.setContentType("image/png");
+        fileObject.setOriginalName("avatar.png");
+        fileObject.setFileSize(7L);
+        fileObject.setUploaderId(5L);
         when(mapper.selectOne(any())).thenReturn(fileObject);
-        when(blacklist.selectCount(any())).thenReturn(0L);
-        // 逻辑删除后回查引用数：没有其他未删除引用。
-        when(mapper.selectCount(any(Wrapper.class))).thenReturn(0L);
+        when(blacklist.selectOne(any())).thenReturn(null);
 
         service.banContent("fk-1", "违规头像处置", 1L);
 
@@ -106,15 +108,20 @@ class FileBlacklistServiceTest {
         ArgumentCaptor<FileBlacklistDO> banned = ArgumentCaptor.forClass(FileBlacklistDO.class);
         verify(blacklist).insert(banned.capture());
         assertEquals(fileObject.getObjectKey(), banned.getValue().getObjectKey());
+        assertEquals("fk-1", banned.getValue().getSourceFileKey());
+        assertEquals("USER_AVATAR", banned.getValue().getBizType());
+        assertEquals(5L, banned.getValue().getUploaderId());
+        assertEquals("avatar.png", banned.getValue().getOriginalName());
+        assertEquals(FileBlacklistDO.STATUS_ACTIVE, banned.getValue().getStatus());
         assertEquals("违规头像处置", banned.getValue().getReason());
         assertEquals(1L, banned.getValue().getOperatorId());
 
-        // 物理文件按对象键回收，直链随之失效。
-        verify(storage).delete(fileObject.getObjectKey());
+        // 物理文件必须保留：封禁只做逻辑删除，证据不能被回收。
+        verify(storage, never()).delete(anyString());
     }
 
     /**
-     * 重复封禁幂等：对象键已在黑名单时不再插入，但仍走删除路径清理文件键。
+     * 重复封禁幂等：对象键已有生效记录时不再插入，也不重复回收物理文件。
      */
     @Test
     void shouldSkipDuplicateBanInsert() {
@@ -128,14 +135,20 @@ class FileBlacklistServiceTest {
         FileObjectDO fileObject = new FileObjectDO();
         fileObject.setFileKey("fk-1");
         fileObject.setObjectKey("ab/" + "0".repeat(64) + ".png");
+        fileObject.setContentType("image/png");
+        FileBlacklistDO existing = new FileBlacklistDO();
+        existing.setId(3L);
+        existing.setObjectKey(fileObject.getObjectKey());
+        existing.setSourceFileKey("fk-1");
+        existing.setStatus(FileBlacklistDO.STATUS_ACTIVE);
         when(mapper.selectOne(any())).thenReturn(fileObject);
-        when(blacklist.selectCount(any())).thenReturn(1L);
-        when(mapper.selectCount(any(Wrapper.class))).thenReturn(0L);
+        when(blacklist.selectOne(any())).thenReturn(existing);
 
-        service.banContent("fk-1", "重复处置", 1L);
+        Long id = service.banContent("fk-1", "重复处置", 1L, FileBlacklistDO.SOURCE_ADMIN_MANUAL);
 
+        assertEquals(3L, id);
         verify(blacklist, never()).insert(any(FileBlacklistDO.class));
-        verify(storage).delete(fileObject.getObjectKey());
+        verify(storage, never()).delete(anyString());
     }
 
     /**

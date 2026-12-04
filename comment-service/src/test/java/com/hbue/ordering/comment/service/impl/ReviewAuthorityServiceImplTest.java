@@ -75,12 +75,14 @@ class ReviewAuthorityServiceImplTest {
     }
 
     /**
-     * 系统管理员按业务约定可以操作任意评价，即使没有任何数据范围。
+     * 系统管理员自 2026-12-04 起退出评价管理：即使传入该角色也按越权拒绝，
+     * 且不触发远程范围查询。举报内容只能通过举报受理的内容快照查看。
      */
     @Test
-    void systemAdminCanManageAnyReview() {
-        assertDoesNotThrow(() -> authority.requireManageable(9L, List.of("SYSTEM_ADMIN"), 10L, 2L));
-        verifyNoInteractions(scopeClient, windowClient);
+    void systemAdminCannotManageOthersReview() {
+        assertThrows(BusinessException.class,
+                () -> authority.requireManageable(9L, List.of("SYSTEM_ADMIN"), 10L, 2L));
+        verifyNoInteractions(scopeClient, windowClient, redis);
     }
 
     /**

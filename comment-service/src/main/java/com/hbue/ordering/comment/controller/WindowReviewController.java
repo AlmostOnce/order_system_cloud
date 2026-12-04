@@ -53,8 +53,9 @@ public class WindowReviewController {
     /**
      * 修改店铺评价。
      *
-     * <p>角色注解只放行"可能管理评价"的五类角色；是否能改这一条由服务层判定：
-     * 作者本人、系统管理员，或数据范围覆盖该档口的管理角色。</p>
+     * <p>角色注解只放行"可能管理评价"的四类角色；是否能改这一条由服务层判定：
+     * 作者本人，或数据范围覆盖该档口的业务管理角色。系统管理员自 2026-12-04 起
+     * 退出评价管理，不再出现在角色表达式中，避免"接口能调、页面无入口"的隐性权限。</p>
      *
      * @param jwt      当前用户令牌
      * @param reviewId 公开评价标识
@@ -62,8 +63,8 @@ public class WindowReviewController {
      * @return 修改后的评价视图
      */
     @PutMapping("/{reviewId}")
-    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER','SYSTEM_ADMIN')")
-    @Audited(action = "REVIEW_UPDATE", targetType = "REVIEW", targetId = "#reviewId", roles = {"STALL_MANAGER", "RESTAURANT_MANAGER", "GENERAL_MANAGER", "SYSTEM_ADMIN"})
+    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER')")
+    @Audited(action = "REVIEW_UPDATE", targetType = "REVIEW", targetId = "#reviewId", roles = {"STALL_MANAGER", "RESTAURANT_MANAGER", "GENERAL_MANAGER"})
     public ApiResponse<WindowReviewVO> revise(@AuthenticationPrincipal Jwt jwt,
                                               @PathVariable("reviewId") String reviewId,
                                               @Valid @RequestBody UpdateWindowReviewRequest body) {
@@ -80,8 +81,8 @@ public class WindowReviewController {
      * @return 删除成功响应
      */
     @DeleteMapping("/{reviewId}")
-    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER','SYSTEM_ADMIN')")
-    @Audited(action = "REVIEW_DELETE", targetType = "REVIEW", targetId = "#reviewId", roles = {"STALL_MANAGER", "RESTAURANT_MANAGER", "GENERAL_MANAGER", "SYSTEM_ADMIN"})
+    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER')")
+    @Audited(action = "REVIEW_DELETE", targetType = "REVIEW", targetId = "#reviewId", roles = {"STALL_MANAGER", "RESTAURANT_MANAGER", "GENERAL_MANAGER"})
     public ApiResponse<Void> remove(@AuthenticationPrincipal Jwt jwt,
                                     @PathVariable("reviewId") String reviewId) {
         reviews.remove(Long.valueOf(jwt.getSubject()), roles(jwt), reviewId);

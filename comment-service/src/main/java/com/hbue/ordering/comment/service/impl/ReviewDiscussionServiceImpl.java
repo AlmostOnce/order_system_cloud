@@ -368,7 +368,8 @@ public class ReviewDiscussionServiceImpl implements ReviewDiscussionService {
         if (!isManager(roles)) {
             throw new BusinessException(CommonErrorCode.FORBIDDEN, "没有屏蔽评论的权限");
         }
-        // 系统管理员与总经理覆盖全平台，其余管理角色必须在其数据范围内。
+        // 只有总经理覆盖全平台；系统管理员已退出评论管理，会在 isManager 处被直接拒绝。
+        // 其余管理角色必须在其数据范围内。
         if (!isPlatformManager(roles) && !authority.coversWindow(userId, row.windowId())) {
             throw new BusinessException(CommonErrorCode.FORBIDDEN, "没有管理该档口评价的权限");
         }
@@ -790,7 +791,7 @@ public class ReviewDiscussionServiceImpl implements ReviewDiscussionService {
      * 生成展示名快照。
      *
      * <p>统一走 {@code NicknameRules.snapshot}：按 128 码点截断，不劈开 emoji
-     * 代理对。旧实现 substring 数 UTF-16 单元，处置名 81 字会被静默切到 64，
+     * 代理对。旧实现 substring 数 UTF-16 单元，v3 的 81 字处置名会被静默切到 64，
      * 16 位 hash 只剩前 7 位，看起来像另一个标记（方案 §4.2）。</p>
      *
      * @param authorName 令牌中的用户名
@@ -816,9 +817,6 @@ public class ReviewDiscussionServiceImpl implements ReviewDiscussionService {
         if (roles == null || roles.isEmpty()) {
             return RoleCode.CUSTOMER.getCode();
         }
-        if (roles.contains(RoleCode.SYSTEM_ADMIN.getCode())) {
-            return RoleCode.SYSTEM_ADMIN.getCode();
-        }
         if (roles.contains(RoleCode.GENERAL_MANAGER.getCode())) {
             return RoleCode.GENERAL_MANAGER.getCode();
         }
@@ -843,22 +841,22 @@ public class ReviewDiscussionServiceImpl implements ReviewDiscussionService {
         }
         return roles.contains(RoleCode.STALL_MANAGER.getCode())
                 || roles.contains(RoleCode.RESTAURANT_MANAGER.getCode())
-                || roles.contains(RoleCode.GENERAL_MANAGER.getCode())
-                || roles.contains(RoleCode.SYSTEM_ADMIN.getCode());
+                || roles.contains(RoleCode.GENERAL_MANAGER.getCode());
     }
 
     /**
      * 判断是否属于覆盖全平台的管理角色。
      *
+     * <p>只认总经理：系统管理员自 2026-12-04 起不参与评论管理，不能借"全平台"身份绕过范围校验。</p>
+     *
      * @param roles 角色编码集合
-     * @return 系统管理员或总经理返回 true
+     * @return 总经理返回 true
      */
     private boolean isPlatformManager(List<String> roles) {
         if (roles == null || roles.isEmpty()) {
             return false;
         }
-        return roles.contains(RoleCode.SYSTEM_ADMIN.getCode())
-                || roles.contains(RoleCode.GENERAL_MANAGER.getCode());
+        return roles.contains(RoleCode.GENERAL_MANAGER.getCode());
     }
 
     /**
