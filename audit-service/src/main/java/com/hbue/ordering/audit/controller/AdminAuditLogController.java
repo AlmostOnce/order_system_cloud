@@ -141,4 +141,18 @@ public class AdminAuditLogController {
                 .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
                 .body(csv);
     }
+
+    /**
+     * 读取审计流水的可查询保留期。
+     *
+     * <p>页面用它展示口径，避免前端另写一份天数常量。查询与导出共用同一保留期，
+     * 因此这里返回的也是导出可见窗口。</p>
+     *
+     * @return 保留天数
+     */
+    @PreAuthorize("hasRole('SYSTEM_ADMIN')")
+    @GetMapping("/logs/retention")
+    public ApiResponse<Integer> retention() {
+        return ApiResponse.success(auditLogService.retentionDays());
+    }
 }

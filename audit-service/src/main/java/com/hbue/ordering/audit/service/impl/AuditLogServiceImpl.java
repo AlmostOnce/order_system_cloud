@@ -16,6 +16,7 @@ import com.hbue.ordering.common.web.audit.AuditEvent;
 import com.hbue.ordering.common.web.audit.AuditMasker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -27,7 +28,7 @@ import java.util.List;
  *
  * <p>写库走 MyBatis-Plus 的 {@link ManagementAuditLogMapper}，账号 {@code audit_writer}
  * 只有 {@code INSERT} / {@code SELECT}；重复投递靠 {@code event_id} 唯一索引配合
- * {@code ON DUPLICATE KEY UPDATE audit_id = audit_id} 静默跳过，既不报错也不改动历史行。</p>
+ * 捕获 {@link DuplicateKeyException} 静默跳过，既不报错也不改动历史行。</p>
  *
  * <p>查询用条件构造器而不再手拼 SQL：字段名由 Lambda 引用保证，条件为空时不进入
  * {@code WHERE}，参数一律绑定。唯一保留手写片段的是关键词模糊匹配，因为需要
@@ -65,6 +66,15 @@ public class AuditLogServiceImpl implements AuditLogService {
      * 超出直接拒绝而不是静默截断——少导出的行没人会发现，比报错更危险。</p>
      */
     private static final int EXPORT_MAX_ROWS = 5000;
+
+    /**
+     * 审计流水的可查询保留期（天）。
+     *
+     * <p>审计表按「只追加、不修改、不删除」设计，数据库账号也没有 DELETE 权限，
+     * 因此保留期以查询下界实现：超期记录仍留在库里供合规核验，但不进入页面与导出。
+     * 这样既给出明确的可用窗口，又不破坏审计不可篡改的边界。</p>
+     */
+    private static final int RETENTION_DAYS = 180;
 
     /**
      * 审计流水数据访问。
@@ -133,14 +143,15 @@ public class AuditLogServiceImpl implements AuditLogService {
             row.setClientIp(cut(event.clientIp(), 45));
             row.setUserAgent(cut(event.userAgent(), AuditEvent.USER_AGENT_MAX_LENGTH));
 
-            // 返回 0 表示命中唯一索引已存在，属于正常的重投，不视为失败。
-            int affected = auditLogMapper.insertIgnoreDuplicate(row);
-            if (affected == 0) {
-                log.debug("审计事件重复投递，已幂等跳过 eventId={}", event.eventId());
-            } else {
-                log.debug("审计事件已入库 eventId={} action={} service={} outcome={}",
-                        event.eventId(), event.action(), event.serviceName(), event.outcome());
-            }
+            auditLogMapper.insertRow(row);
+            log.debug("审计事件已入库 eventId={} action={} service={} outcome={}",
+                    event.eventId(), event.action(), event.serviceName(), event.outcome());
+        } catch (DuplicateKeyException ex) {
+            // 唯一键是 event_id：冲突即同一条事件被重投，属于正常的至少一次投递语义。
+            // 这里刻意不用 ON DUPLICATE KEY UPDATE —— 那要求账号具备 UPDATE 权限，
+            // 而 audit_writer 只有 INSERT / SELECT，审计行不可被改写；用捕获冲突的方式
+            // 既能幂等，又保住「写审计的账号改不了审计」这条边界。
+            log.debug("审计事件重复投递，已幂等跳过 eventId={}", event.eventId());
         } catch (RuntimeException ex) {
             // 必须原样抛出：消费侧靠异常触发 Broker 重投，吞掉异常等于静默丢审计。
             log.error("审计事件入库失败，交由 MQ 重试 eventId={} action={} service={} targetType={}",
@@ -220,7 +231,9 @@ public class AuditLogServiceImpl implements AuditLogService {
      */
     private LambdaQueryWrapper<ManagementAuditLogDO> conditionWrapper(AuditLogQuery query) {
         LambdaQueryWrapper<ManagementAuditLogDO> wrapper = Wrappers.lambdaQuery();
-        wrapper.ge(query.from() != null, ManagementAuditLogDO::getOccurredAt, query.from())
+        // 保留期下界固定生效；用户传入的 from 与之取交集，无法绕过查到超期记录。
+        wrapper.ge(ManagementAuditLogDO::getOccurredAt, LocalDateTime.now().minusDays(RETENTION_DAYS))
+                .ge(query.from() != null, ManagementAuditLogDO::getOccurredAt, query.from())
                 .lt(query.to() != null, ManagementAuditLogDO::getOccurredAt, query.to())
                 .eq(query.actorUserId() != null, ManagementAuditLogDO::getActorUserId, query.actorUserId())
                 .eq(hasText(query.action()), ManagementAuditLogDO::getAction, trim(query.action()))
@@ -267,6 +280,14 @@ public class AuditLogServiceImpl implements AuditLogService {
                 masker.maskJson(row.getAfterState()),                row.getClientIp(),
                 row.getUserAgent()
         );
+    }
+
+    /**
+     * 返回与查询、导出共用的保留期天数。
+     */
+    @Override
+    public int retentionDays() {
+        return RETENTION_DAYS;
     }
 
     /**

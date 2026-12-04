@@ -565,8 +565,8 @@ import org.apache.ibatis.annotations.Mapper;
  * 审计流水的数据访问。
  *
  * <p>查询走 {@link BaseMapper} 的条件构造器，只有插入是自定义 SQL——原因是幂等：
- * 消息至少投递一次，重复行必须被唯一索引静默跳过，而 {@code BaseMapper.insert}
- * 无法表达 {@code ON DUPLICATE KEY}。</p>
+ * 消息至少投递一次，重复行必须被唯一索引挡住，而 {@code BaseMapper.insert} 无法把
+ * 「唯一键冲突」与其它写库错误区分开。</p>
  *
  * <p>本接口继承的 update / delete 方法在数据库层没有权限，误调用会直接抛
  * {@code SQLSyntaxErrorException}。这是有意保留的纵深防御。</p>
@@ -575,10 +575,11 @@ import org.apache.ibatis.annotations.Mapper;
 public interface ManagementAuditLogMapper extends BaseMapper<ManagementAuditLogDO> {
 
     /**
-     * 插入一条审计流水；{@code event_id} 冲突时不做任何改动。
+     * 插入一条审计流水；{@code event_id} 冲突时由服务层按幂等跳过。
      *
-     * <p>冲突分支写 {@code audit_id = audit_id} 而不是更新业务字段：
-     * 否则审计行就变成可被覆盖的，失去只追加语义。</p>
+     * <p>用纯 {@code INSERT} 而非 {@code ON DUPLICATE KEY UPDATE}：后者即使只写
+     * {@code audit_id = audit_id}，MySQL 也要求该表 {@code UPDATE} 权限，而账号只有
+     * {@code INSERT} / {@code SELECT}，结果就是消费正常但一条都入不了库。</p>
      *
      * @param row 审计行
      * @return 影响行数
@@ -591,9 +592,8 @@ public interface ManagementAuditLogMapper extends BaseMapper<ManagementAuditLogD
             VALUES (#{eventId}, #{requestId}, #{occurredAt}, #{serviceName}, #{actorUserId}, #{actorRole},
                     #{action}, #{targetType}, #{targetId}, #{outcome}, #{errorCode},
                     #{beforeState}, #{afterState}, #{clientIp}, #{userAgent})
-            ON DUPLICATE KEY UPDATE audit_id = audit_id
             """)
-    int insertIgnoreDuplicate(ManagementAuditLogDO row);
+    int insertRow(ManagementAuditLogDO row);
 }
 ```
 
@@ -603,7 +603,7 @@ public interface ManagementAuditLogMapper extends BaseMapper<ManagementAuditLogD
 
 | 旧（`statistics-service` + `JdbcTemplate`） | 新（MP） |
 |---|---|
-| `INSERT_SQL` 常量，15 个 `?` 按位置绑定 | `insertIgnoreDuplicate(DO)`，按字段名绑定 |
+| `INSERT_SQL` 常量，15 个 `?` 按位置绑定 | `insertRow(DO)`，按字段名绑定；唯一键冲突由服务层捕获后跳过 |
 | `SELECT_COLUMNS` + 手工 `StringBuilder` 拼 `WHERE` | `LambdaQueryWrapper` 条件构造器 |
 | `ROW_MAPPER` 手写 `ResultSet` 取 16 列 | `BaseMapper` 自动映射 |
 | `queryForObject` 取 `COUNT(*)` | `selectPage` 一次返回 `records` 与 `total` |

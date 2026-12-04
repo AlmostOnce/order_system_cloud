@@ -195,6 +195,184 @@ GET/PUT成功时 `data` 为如下数组（示例编号以实际返回值为准�
 - 经理的候选口径为“已持有本餐厅（含展开后的档口）范围”，避免借检索枚举全平台账号；首次给新员工授予范围由总经理完成。
 - product-service 不可用时候选接口返回 503，不返回未经范围收敛的数据。
 
+## 账号目录导出与批量导入（2026-12-04）
+
+仅 `SYSTEM_ADMIN`。经 Gateway 调用时，路径前加 `/api`。导入只更新已有账号的角色与状态，
+不创建账号、不修改数据范围；数据范围仍走 `/users/{userUuid}/scopes`，由业务管理角色操作。
+
+| 方法与路径 | 权限及行为 |
+| --- | --- |
+| `GET /users/admin/directory/export?keyword&roleCode&status` | 与目录列表同一套筛选与脱敏规则，返回 `text/csv;charset=UTF-8`；超过 5000 条返回 409；审计 `ACCOUNT_EXPORT` |
+| `POST /users/admin/directory/export` | 请求体 `{ "userUuids": ["..."] }`；按勾选账号导出账号信息，邮箱仍脱敏，按勾选顺序输出；超过 5000 个账号返回 409，勾选账号已注销时返回 400；审计 `ACCOUNT_EXPORT` |
+| `POST /users/admin/ledger/export` | 同一请求体；按勾选账号导出余额流水，最多 200 个账号，总行数超过 5000 返回 409；审计 `ACCOUNT_LEDGER_EXPORT` |
+| `POST /users/admin/directory/import/preview` | 请求体 `{ "csv": "..." }`；解析并逐行匹配校验，不写库；返回逐行结果 |
+| `POST /users/admin/directory/import` | 同一请求体；重新校验后逐行执行；存在任一错误行时整份不执行并返回 400；审计 `ACCOUNT_IMPORT` |
+
+导出 CSV 带 UTF-8 BOM、CRLF 行尾、所有单元格加引号；表头为
+`用户号,用户名,邮箱,角色编码,状态,封禁截止时间,邮箱已验证,注册时间`。邮箱仍为脱敏值，
+导入不能用脱敏邮箱回写，必须使用用户号（也接受用户名或完整邮箱）。
+
+流水导出使用同一编码规则，表头为
+`用户号,用户名,变动类型,金额,变动后余额,业务类型,业务单据号,原支付单号,备注,记账时间`；
+变动类型输出中文（充值/消费/退款/注销清零），同一账号内按记账先后排列，账号之间按勾选顺序排列。
+流水导出必须逐个勾选账号，不提供按筛选条件导出全平台流水。
+
+导入表头按名称识别，不依赖列序；必须包含「用户号」，且「角色编码」「状态」至少一列。
+状态接受 `启用`/`封禁` 或 `1`/`0`；封禁截止时间支持 ISO 与 `yyyy-MM-dd HH:mm[:ss]`、
+`yyyy/M/d H:mm[:ss]`，只给日期时按当天 23:59:59 处理。单次最多 500 行，CSV 全文最多 256000 字符。
+
+逐行结果响应：
+
+```json
+{
+  "total": 2,
+  "validCount": 1,
+  "changeCount": 1,
+  "errorCount": 1,
+  "appliedCount": 0,
+  "rows": [
+    {
+      "line": 2,
+      "identifier": "1234567890",
+      "username": "档口小李",
+      "currentRoleCode": "CUSTOMER",
+      "currentStatusLabel": "启用",
+      "targetRoleCode": "STALL_MANAGER",
+      "targetStatusLabel": null,
+      "matched": true,
+      "changed": true,
+      "applied": false,
+      "errors": []
+    },
+    {
+      "line": 3,
+      "identifier": "0987654321",
+      "username": null,
+      "currentRoleCode": null,
+      "currentStatusLabel": null,
+      "targetRoleCode": null,
+      "targetStatusLabel": "封禁",
+      "matched": false,
+      "changed": false,
+      "applied": false,
+      "errors": ["未找到匹配账号；批量导入只更新已有账号"]
+    }
+  ]
+}
+```
+
+逐行规则：
+
+- 同一标识匹配到多条账号、不同标识指向同一账号、指向本人、已注销或注销处理中的账号均判错。
+- 角色变更要求最终状态为启用；封禁状态同时改角色判错。已封禁账号调整截止时间需先解封再重新封禁。
+- 禁止封禁最后一个启用的系统管理员；该保护与单条 `/status` 接口一致，并在同一文件内模拟连续封禁。
+- 执行顺序为先状态、后角色；执行期被服务层拒绝的行只标记该行，其余行继续（无跨行事务）。
+
+## 邀请开通账号与激活（2026-12-04）
+
+补上「初始账号只有引导脚本、没有管理入口」的缺口。开通方只填用户名、邮箱与角色，
+**不设定密码**：账号创建后处于「启用但邮箱未验证」状态，系统写入一个无明文的随机哈希；
+随后签发一次性开通链接，**直接返回给管理员复制转交，不发送邮件**。被邀请人打开链接，
+在管理端 `/activate` 页自行设置密码，激活成功同时标记邮箱已验证。
+首个系统管理员仍只能由 `UserBootstrapRunner` 产生，否则无人可登录管理端；
+此流程只开通运营角色，学生账号仍由本人手机端邮箱自助注册。
+
+| 方法与路径 | 权限及行为 |
+| --- | --- |
+| `POST /users/admin/accounts` | 仅 `SYSTEM_ADMIN`；请求体 `{ "username": "...", "email": "...", "roleCode": "RESTAURANT_MANAGER" }`；只接受运营角色，`CUSTOMER` 返回 400；用户名按昵称清洗口径校验并与黑名单/处置标记互斥；用户名或邮箱重复返回 409；账号落库后签发开通链接并放入响应字段 `inviteLink`；链接生成失败（如激活页地址未配置）不回滚账号，`inviteLink=null`；不发送邮件；审计 `ACCOUNT_CREATE` |
+| `POST /users/admin/accounts/{userUuid}/activation/resend` | 仅 `SYSTEM_ADMIN`；只对「启用、未删除、邮箱未验证」的账号生效，其余返回 404；重新生成并直接返回最新链接（响应体为链接字符串），旧链接立即作废；不发送邮件；审计 `ACCOUNT_ACTIVATION_RESEND` |
+| `POST /auth/account-activation/verify` | 匿名（网关与认证服务白名单）；仅兼容历史验证码邮件，请求体 `{ "email": "...", "code": "123456" }`；校验通过返回 `{ "token": "<64 位 hex>", "expiresIn": 300 }`；验证码 10 分钟有效、错 5 次作废；新开通与重发都不再生成验证码；按来源 IP 限流 30 次/10 分钟 |
+| `POST /auth/account-activation/confirm` | 匿名；请求体 `{ "token": "...", "newPassword": "..." }`，凭据来自开通链接或历史验证码换取；密码 6–64 字符且 UTF-8 不超过 72 字节；凭据一次性消费，开通链接凭据 72 小时有效；成功后写入密码哈希、标记邮箱已验证并递增 `credential_version`；按来源 IP 限流 20 次/10 分钟 |
+
+实现约定：
+
+- 链接凭据（32 字节 hex）只以 HMAC 摘要存 Redis，明文只出现在返回给管理员的链接里；
+  每个账号只保留最近一次签发的链接指针（同样存摘要），重新生成时删除上一枚凭据，
+  同一账号始终至多一条有效链接。
+- 开通链接 72 小时有效；历史验证码换取的凭据仍为 5 分钟，只够完成「校验 → 设密」两步。
+  激活流程使用独立的 `account-activation` 前缀，与密码找回的凭据互不通用。
+- 激活接口只存在于认证服务，由它按 IP 限流后经内部令牌转给用户服务；用户服务不按来源 IP 限流，
+  避免同一请求被两层限流重复计数。
+- 确认激活的更新条件包含邮箱、`credential_version` 与 `email_verified_at IS NULL`：
+  重复提交、旧链接或并发激活都返回「账号已激活或状态已变化」，不会二次改写密码。
+- 链接生成失败（如 `ACCOUNT_ACTIVATION_LINK_URL` 未配置）不会撤销账号；创建响应里
+  `inviteLink=null`，管理端在结果弹窗与账号行菜单里可重新生成，避免「重试开通又提示邮箱已占用」。
+- 邀请开通只解决「管理员发起、本人设密」；管理员代设或代重置他人密码仍然不做。
+- 部署时必须配置 `ACCOUNT_ACTIVATION_LINK_URL`，指向管理端 `/activate` 页的公网地址；
+  未配置时创建接口仍返回 200 但 `inviteLink=null`，重发接口返回 503。
+
+## 管理端账号余额与流水查询（2026-12-04）
+
+仅 `SYSTEM_ADMIN`。只按单个账号查询，不提供列表级余额或全平台流水检索：
+账号目录是身份治理入口，给它加余额列或允许批量返回余额，等于把目录变相做成
+全体学生的资金台账。管理员对具体账号核对申诉与退款时，余额之外还要能把这笔钱
+怎么进出的流水看全，因此流水也按同一账号单独分页提供。
+
+| 方法与路径 | 权限及行为 |
+| --- | --- |
+| `GET /users/admin/accounts/{userUuid}/balance` | 仅 `SYSTEM_ADMIN`；按对外用户标识定位账号，返回 `{ "balance": 128.50, "payPasswordSet": true }`；只读、不记审计；封禁中的账号同样可查；标识格式错误返回 400，已注销或不存在返回 404 |
+| `GET /users/admin/accounts/{userUuid}/balance/records?type&beforeId&limit` | 仅 `SYSTEM_ADMIN`；按同一账号倒序返回余额流水，`type` 可选 `RECHARGE`/`PAY`/`REFUND`/`WRITE_OFF`，`beforeId` 为上一页最后一条的 `recordId`，`limit` 默认 20、上限 50；只读、不记审计；封禁账号同样可查 |
+
+流水响应结构：
+
+```json
+{
+  "items": [
+    {
+      "recordId": 4521,
+      "changeType": "PAY",
+      "amount": 12.50,
+      "balanceAfter": 128.50,
+      "bizType": "PAYMENT",
+      "bizRef": "PAY202612040001",
+      "originalBizRef": null,
+      "remark": "订单支付",
+      "createdAt": "2026-12-04T11:20:33"
+    }
+  ],
+  "nextCursor": 4521,
+  "hasMore": true
+}
+```
+
+实现约定：
+
+- 余额与流水分别使用独立的 `AdminUserBalanceVO`、`AdminBalanceRecordVO`，不复用客户端的「我的余额」契约。
+- 余额响应只有当前余额与支付密码是否设置，不含支付密码哈希；流水单独分页，金额恒为正数，
+  收支方向由 `changeType` 决定（`RECHARGE`/`REFUND` 入账，`PAY`/`WRITE_OFF` 出账）。
+- 管理端流水额外返回 `bizType` 与 `originalBizRef`：只看单号无法判断这笔钱来自充值、支付还是退款，
+  退款也需要与原支付单对上。
+- 流水按 `record_id` 倒序游标翻页，`nextCursor` 为当前页最后一条的 `recordId`；`hasMore=false` 时
+  `nextCursor` 为 `null`。不使用偏移量，避免翻页期间新增流水导致重复或漏行。
+- 活跃账号的流水是充值、消费、退款三类；`WRITE_OFF`（注销清零）只在账号注销归档时产生，
+  而已注销账号本身返回 404，因此该类型主要保留给记账类型全集与前端标签映射。
+- 未知 `type`、`limit` 越界或 `beforeId` 非正数一律返回 400，不静默返回空列表，避免拼错类型被误读为「没有流水」。
+- 只排除已注销账号；封禁中的账号仍可查询，处理申诉与退款核对时正需要看到这类账号。
+- 余额与流水属于业务数据，不进入账号目录响应、导出 CSV 或批量导入。
+
+## 管理端代为注销账号（2026-12-04）
+
+仅 `SYSTEM_ADMIN`。用于账号持有人无法自行注销（无法登录、无法完成邮箱验证、需要人工协助）的场景，
+复用学生端同一套状态机：提交后进入 72 小时冷静期，期间可撤销，到期复核订单、退款、工单与余额后
+匿名化并清零余额。与本人流程的差别只有两点：不要求邮箱验证码，以及禁止注销本人和最后一个启用的
+系统管理员。
+
+| 方法与路径 | 权限及行为 |
+| --- | --- |
+| `POST /users/admin/accounts/{userUuid}/deletion` | 仅 `SYSTEM_ADMIN`；返回 `{ "effectiveAt": "2026-12-07T10:00:00" }`；目标须为启用账号，申请已存在时返回原生效时间不重置冷静期；本人返回 403，封禁账号、存在未结订单/退款/工单、余额超限或最后一个启用系统管理员返回 409；审计 `ACCOUNT_DELETION_ADMIN_INITIATE` |
+| `DELETE /users/admin/accounts/{userUuid}/deletion` | 仅 `SYSTEM_ADMIN`；撤销待生效申请，无申请时幂等成功，已生效返回 409；不改变账号状态，旧令牌不恢复；审计 `ACCOUNT_DELETION_ADMIN_CANCEL` |
+
+实现约定：
+
+- 发起注销会递增 `credential_version`，目标账号的访问令牌在下一次请求即被资源服务按版本拒绝，
+  刷新令牌也无法续期；管理员没有目标的访问令牌 `jti`，因此不写黑名单也能立即失效。
+- 冷静期内的账号不允许再封禁（手动封禁与升级制自动封禁都会被拒绝或降级为警告）：
+  到期任务要求账号仍为启用状态，封禁会让申请永远停在待生效。
+- 到期处理前再次检查剩余系统管理员；若目标此时成为唯一可用管理员，撤销注销并邮件通知，
+  而不是匿名化后让平台无人可管理。
+- 账号目录响应新增 `deletionEffectiveAt`，管理端据此展示「注销中」并提供撤销入口；已注销账号
+  不进入目录（`deleted_at` 非空），因此该字段只在冷静期内非空。
+
 ## 订单队列与经营报表（2026-11-30）
 
 订单队列由订单服务提供；销售流水与营业额统计统一由统计服务负责，订单服务只发布已支付事实。
@@ -342,6 +520,114 @@ GET/PUT成功时 `data` 为如下数组（示例编号以实际返回值为准�
   服务端会校验上传者与业务类型，越权或文件不存在按 403/404 处理。
 - 接口只更新 `image_file_key`，不覆盖名称、位置、电话、公告与排序；清空图片仍走全量更新。
 - 前端绑定失败时删除本次新上传文件；网络结果不确定时先重读实体，避免误删已生效图片。
+
+## 图片黑名单（2026-12-04）
+
+系统管理员的平台级图片治理入口。封禁以文件内容的 `object_key`（由 SHA-256 摘要派生）为键，
+对**所有业务类型**同时生效：头像、评论图、档口 / 菜品 / 餐厅图片等只要共用同一份内容，
+换文件键、换业务位重传同样被拦。全部接口仅 `SYSTEM_ADMIN` 可访问。
+
+| 方法与路径 | 权限及行为 |
+| --- | --- |
+| `GET /api/files/admin/blacklist` | 系统管理员；游标分页检索黑名单记录 |
+| `POST /api/files/admin/blacklist/ban` | 系统管理员；请求体 `{ "target": "...", "reason": "..." }`，手动拉黑 |
+| `POST /api/files/admin/blacklist/{id}/revoke` | 系统管理员；无请求体，解封一条记录（幂等） |
+| `GET /api/files/admin/blacklist/{id}/preview` | 系统管理员；以二进制流读取被封图片，用于辨认证据 |
+| `GET /api/users/admin/accounts/brief?ids=1,2` | 系统管理员；批量解析账号展示名，供列表显示上传者与操作者 |
+
+### 列表
+
+查询参数：
+
+| 参数 | 说明 |
+| --- | --- |
+| `keyword` | 匹配对象键、来源文件键或原始文件名，`%` / `_` 按字面量处理 |
+| `bizType` | 业务类型精确筛选，最长 32 字符 |
+| `status` | `1` 生效、`0` 已解封；缺省查全部，其它值返回 400 |
+| `cursor` | 上一页返回的 `nextCursor`，首屏不传；格式非法返回 400 |
+| `size` | 每页条数，缺省 20，最大 50 |
+
+响应按 `id DESC` 排列：
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "items": [
+      {
+        "id": 12,
+        "objectKey": "ab/abcdef...0123.png",
+        "sourceFileKey": "0123456789abcdef0123456789abcdef",
+        "bizType": "AVATAR",
+        "bizRef": "user:1001",
+        "uploaderId": 1001,
+        "originalName": "avatar.png",
+        "contentType": "image/png",
+        "fileSize": 20480,
+        "reason": "违规头像",
+        "operatorId": 1,
+        "source": "ADMIN_MANUAL",
+        "status": 1,
+        "revokedBy": null,
+        "revokedAt": null,
+        "createdAt": "2026-12-04T10:00:00",
+        "previewAvailable": true
+      }
+    ],
+    "nextCursor": "12",
+    "hasMore": false
+  }
+}
+```
+
+`source` 取值：`MODERATION`（账号页违规处置自动收录）、`ADMIN_MANUAL`（本页手动拉黑）。
+`uploaderId` / `operatorId` / `revokedBy` 只回传用户 ID，展示名由管理端调用
+`GET /api/users/admin/accounts/brief` 批量解析；用户服务短暂不可用时列表仍可浏览与解封。
+`previewAvailable` 表示物理文件是否仍在，为 `false` 时前端不提供预览入口。
+
+### 手动拉黑
+
+`target` 支持四种形态，服务端按以下顺序识别：
+
+1. 图片地址：`.../files/{32位文件键}` 或 `.../files/{32位文件键}/content`，忽略查询串与锚点；
+2. 32 位十六进制文件键；
+3. 64 位十六进制 SHA-256 摘要：反查最近一条文件记录；
+4. 对象键：`{两位摘要前缀}/{64位摘要}.{扩展名}`。
+
+无法识别的输入返回 400。只允许图片 MIME，非图片返回 400「只有图片可以加入图片黑名单」。
+`reason` 可空，服务端按来源补占位文案并按 255 字符截断。
+
+封禁行为：
+
+- 命中已有生效记录时**幂等返回原记录**，不覆盖首次封禁证据；
+- 命中已解封记录时重新置为生效并刷新证据快照；
+- 来源文件键仅做逻辑删除，**物理文件保留为证据**，普通删除流程也不会回收仍在封禁中的内容；
+- 写操作审计动作 `FILE_BLACKLIST_BAN`，快照记录请求体。
+
+### 解封
+
+无请求体。已解封记录重复调用直接成功，不覆盖首次解封人与时间。解封只恢复来源文件键的引用，
+物理文件仍在且该行仍是逻辑删除状态时才恢复；其它共用同一内容的引用从未被删除，无需处理。
+物理文件已丢失时解封仍然成功，只是无法再访问原图。审计动作 `FILE_BLACKLIST_REVOKE`。
+
+### 预览
+
+返回原始图片二进制流，`Content-Disposition: inline`，响应头固定
+`Cache-Control: private, no-store` 与 `X-Content-Type-Options: nosniff`。物理文件不存在返回 404。
+该接口必须携带令牌：被封内容在普通内容接口上统一 403，而 `<img>` 无法附加 Authorization 头，
+管理端使用带令牌的二进制请求取流后在本地生成对象 URL。
+
+### 全局拦截语义
+
+- **上传**：`POST /files/upload` 在写入前按内容摘要判定，命中生效黑名单返回 403
+  「该文件内容已被平台封禁，无法上传」；
+- **读取**：`GET /files/{fileKey}/content` 在文件记录存在后再次判定，命中返回 403
+  「该内容已被平台封禁，无法访问」。因此封禁前已散落在各业务表中的引用会立即失效，
+  覆盖全部图片位，不依赖各业务服务逐个改代码。
+
+已知瑕疵：图片此前以 `public, max-age=3600` 下发，浏览器本地缓存的有效副本可能持续到过期，
+期间仍会从缓存显示；服务端判定本身已生效。
 
 ## 阶段 7 其余项评估结论（2026-11-28）
 

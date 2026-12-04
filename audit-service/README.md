@@ -5,7 +5,8 @@
 ## 模块定位与职责边界
 
 - **审计事实的唯一落点**：各业务服务通过 `@Audited` 或 `ManagementAuditLogger` 产生事件，经 `AuditPublisher` 投到 `audit-events-v1`，本服务是唯一消费者。
-- **只追加**：代码不提供修改与删除能力，数据库账号也没有 `UPDATE` / `DELETE` 权限；重复投递靠 `event_id` 唯一索引配合 `ON DUPLICATE KEY UPDATE audit_id = audit_id` 静默跳过。
+- **只追加**：代码不提供修改与删除能力，数据库账号也没有 `UPDATE` / `DELETE` 权限；重复投递靠 `event_id` 唯一索引配合服务层捕获唯一键冲突静默跳过。刻意不用 `ON DUPLICATE KEY UPDATE`——MySQL 对该子句要求 `UPDATE` 权限，一旦依赖它，写入会全部以 `UPDATE command denied` 失败。
+- **运行前置条件**：`audit-events-v1` 主题必须已存在。Broker 配置为 `autoCreateTopicEnable=false`，主题由 `docker-compose.yml` 的 `rocketmq-init` 创建；跳过初始化直接启动时，生产侧会持续报 `No route info of this topic`，事件只留在本地审计文件、一条都入不了库。
 - **只对外提供查询**：`GET /audit/admin/logs`，仅 `SYSTEM_ADMIN`。审计含全平台账号变更、范围授予与资金操作，对总经理开放等于给了越权探测地图。
 - **不调用任何业务服务**：查询按角色鉴权而非数据范围过滤，因此不需要把令牌里的公开 UUID 解析成内部用户主键，也就不依赖 user-api、不用 Feign。
 

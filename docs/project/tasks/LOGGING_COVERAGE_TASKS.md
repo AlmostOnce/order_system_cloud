@@ -47,17 +47,30 @@ P0、P1、P2 的代码改造全部完成。Java 侧改动通过离线 `javac`（
 | P2-3 审计导出 | `audit-service` + 管理端 5 个文件 | `GET /audit/admin/logs/export` 上限 5000 条、超限 409；CSV 带 BOM；导出前按 `AuditMasker` 再脱敏一次，避免「页面看不到但导出能看到」；`AUDIT_EXPORT` 留痕 |
 | P2-4 异步验收 | `docs/operations/tracing/SKYWALKING_TRACING.md` §4 | 拆成同步链路、异步边界、审计串联三条验收路径；明确「未验收前不宣称全链路追踪」，并说明审计关联靠 `request_id`/`event_id` 而非 APM |
 
-### 全量覆盖补齐（2026-12-03 12:08）
+### 全量覆盖补齐（2026-12-03 12:08，2026-12-04 复核）
 
 对账 85 个控制器、151 个写接口后确认：逐个加注解的方式漏掉了「支付密码找回确认」这条能改支付密码的平行路径，
 以及钱包充值、退款申请等资金入口。改为在 common-web 增加**兜底切面**，凡是未被显式审计的写接口自动补记，
-从「靠人记得加注解」变成「默认覆盖、显式豁免」。对账结果：151 = 47 显式 + 12 豁免 + 92 兜底，无遗漏。
+从「靠人记得加注解」变成「默认覆盖、显式豁免」。
+
+2026-12-04 复核（代码现状）：96 个控制器、168 个写接口，全部落在兜底切面范围内；
+其中 14 个接口标注 `AuditCoverageExempt` 并确有 Service 层记录点（逐个核对动作码均存在），
+其余 154 个由兜底切面记录。`@Audited` 注解当前没有实际使用点，注解采集路径保留但未启用。
+14 个服务的 `scanBasePackages` 均覆盖 `com.hbue.ordering.common`，切面在每个服务内都会生效。
 
 | 项 | 落地位置 | 说明 |
 |---|---|---|
 | 兜底切面 | 新增 `WriteAuditCoverageAspect.java` | 切入所有 `*Controller` 方法，识别四个写映射注解，成功与失败各记一条；动作码由类名+方法名推导 |
 | 豁免标记 | 新增 `AuditCoverageExempt.java` | 已有 Service 层审计的 12 个接口显式标注，避免同一次操作记两条 |
-| 豁免接口 | auth/order/payment/user 共 9 个控制器 | 登录、登出、订单状态推进、支付通知、退款执行、角色/范围/状态、全量强制下线、头像昵称重置；单设备下线走显式审计 `USER_SESSION_REVOKE_DEVICE` |
+| 豁免接口 | auth/order/payment/user 共 9 个控制器、14 个接口 | 登录、登出、订单状态推进、支付通知、退款执行、角色/范围/状态、全量强制下线、头像昵称重置；单设备下线走显式审计 `USER_SESSION_REVOKE_DEVICE` |
+
+已知边界（不属于缺陷，但需要知道）：
+
+- 只覆盖 HTTP 写接口。定时任务与 MQ 消费者触发的状态变更（订单超时取消、优惠券过期、评论孤儿清理等）没有审计，
+  这类动作没有操作者，若将来要留痕应按 `actorRole=SYSTEM` 单独设计。
+- 内部 Feign 接口同样会被兜底切面记录，但调用方没有用户令牌，`actor_user_id` 为空、`actor_role=ANONYMOUS`。
+- `target_id` 由兜底切面按参数名启发式挑选（含 id/uuid/key/no 的标量），不是每个接口都能取到。
+- 只读 GET 接口不审计，这是设计口径：审计记录「谁改了什么」，不记录浏览行为。
 
 ### 与计划的偏差
 
@@ -72,9 +85,14 @@ P0、P1、P2 的代码改造全部完成。Java 侧改动通过离线 `javac`（
 
 ### 遗留与注意
 
-- 审计入库链路仍未运行期验证：本机 `logs/audit/user-service-audit.log` 显示 11/11 投递失败，且
-  `audit_db.management_audit_log` 当前 0 行——链路至今没有成功入库过一条。本轮只保证失败可见、
-  不阻塞业务，Broker 与 `audit-events-v1` 本身需先确认。
+- 审计入库链路已于 2026-12-04 打通并验证：两个独立故障叠加导致此前 0 行。
+  其一，Broker `autoCreateTopicEnable=false`，运行中的 Broker 没有 `audit-events-v1`（`rocketmq-init`
+  是后加的，现网栈未重跑），生产侧持续 `No route info of this topic`，事件只留在本地审计文件；
+  其二，消费侧插入用了 `ON DUPLICATE KEY UPDATE audit_id = audit_id`，而 `audit_writer` 只有
+  `INSERT`/`SELECT`，每条都报 `UPDATE command denied`，无限重投。修复：手工补建主题（后续由
+  `rocketmq-init` 保证），Mapper 改为纯 `INSERT`，服务层捕获唯一键冲突实现幂等。
+  验证结果：一次内部接口调用产生 `ACCOUNT_ACTIVATION_VERIFY` 失败事件并成功入库。
+  待办：重建并重启 audit-service 后撤销验证期临时授予的 `UPDATE` 权限。
 - 登录审计的 `target_id` 是掩码账号（如 `a***@example.com`），不是用户主键；成功登录的用户身份在 `actor_user_id`。
 - `@Audited` 的 `before_state` 仅在显式配置 `before` 时才有值，其余动作仍为空。
 - 审计查询、统计报表查询、文件封禁不单独审计（计划中已明确不做）。

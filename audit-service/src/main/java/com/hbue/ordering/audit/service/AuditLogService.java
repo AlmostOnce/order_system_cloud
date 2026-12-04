@@ -44,4 +44,13 @@ public interface AuditLogService {
      * @return 审计流水，按发生时间倒序
      */
     List<AuditLogVO> export(AuditLogQuery query);
+
+    /**
+     * 返回审计流水的可查询保留天数。
+     *
+     * <p>页面用它展示口径，不自行硬编码；超期记录仍在库中，但不参与查询与导出。</p>
+     *
+     * @return 保留天数
+     */
+    int retentionDays();
 }
