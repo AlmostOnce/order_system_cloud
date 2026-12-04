@@ -117,7 +117,9 @@ public class GatewaySecurityConfig {
                         .pathMatchers(HttpMethod.GET, "/api/files/*/content").permitAll()
                         // 图片验证码接口允许匿名访问，登录前必须先拿到验证码。
                         .pathMatchers("/api/auth/captcha", "/api/auth/password-reset/code",
-                                "/api/auth/password-reset/verify", "/api/auth/password-reset/confirm")
+                                "/api/auth/password-reset/verify", "/api/auth/password-reset/confirm",
+                                // 邀请激活同样在登录前发生：验证码校验与首次设密需匿名可达。
+                                "/api/auth/account-activation/verify", "/api/auth/account-activation/confirm")
                         .permitAll()
 
                         // 登录接口允许匿名访问。

@@ -118,6 +118,11 @@ public class UserServiceImpl
     private static final String ACTION_NICKNAME_RESET = "USER_NICKNAME_RESET";
 
     /**
+     * 管理端开通邀请账号的审计动作（2026-12-04）。
+     */
+    private static final String ACTION_ACCOUNT_CREATE = "ACCOUNT_CREATE";
+
+    /**
      * 违规类型：违规头像（升级制当前唯一计数类型，方案 §3.1）。
      */
     private static final String VIOLATION_TYPE_AVATAR = "AVATAR";
@@ -131,10 +136,10 @@ public class UserServiceImpl
     private static final String VIOLATION_TYPE_NICKNAME = "NICKNAME";
 
     /**
-     * 昵称处置生成名的最大长度（原名 128 + '#' + 16 位标记）。
+     * 昵称处置生成名的最大长度（昵称列宽 VARCHAR(128)，迁移 V18）。
      *
-     * <p>仅用于防御性上限校验；列宽 VARCHAR(128) 理论上放不下超过 81 字的合法
-     * 生成名，这里按列宽兜底，避免未来调大标记长度时静默截断。</p>
+     * <p>处置名固定为「违规昵称#16位hex」共 21 字，远小于列宽。该上限只作
+     * 防御性校验，避免将来调大固定前缀时静默突破列宽。</p>
      */
     private static final int NICKNAME_MAX_CODEPOINTS = 128;
 
@@ -284,7 +289,8 @@ public class UserServiceImpl
             throw new BusinessException(UserErrorCode.NICKNAME_TAG_RESERVED);
         }
         // 黑名单拦截（规范化 + 包含匹配）：违规昵称被处置后原名已进词库，
-        // 用户改回原名、改成处置名、改成加标点变体都在这里被拦下（方案 §3.3）。
+        // 用户改回原名、改成加标点变体都在这里被拦下；处置名形态由上面的
+        // looksLikeTaggedName 校验单独拦截（方案 §3.3）。
         if (nicknameBlacklistService.matchesBlocked(name)) {
             throw new BusinessException(UserErrorCode.NICKNAME_BLOCKED);
         }
@@ -749,6 +755,15 @@ public class UserServiceImpl
             return;
         }
 
+        // 注销冷静期内禁止封禁：到期任务要求账号仍处于启用状态才会匿名化，封禁会让
+        // 申请永远停在“待生效”，也不会再发任何通知；需要封禁时先撤销注销。
+        if (USER_STATUS_DISABLED.equals(status) && targetUser.getDeletionEffectiveAt() != null) {
+            throw new BusinessException(
+                    CommonErrorCode.CONFLICT,
+                    "账号已进入注销冷静期，请先撤销注销再封禁"
+            );
+        }
+
         // 硬约束③：禁止封禁最后一个启用的系统管理员，避免"无人可管理"。
         if (USER_STATUS_DISABLED.equals(status)
                 && SYSTEM_ADMIN_ROLE_CODE.equals(targetUser.getRoleCode())) {
@@ -1011,7 +1026,8 @@ public class UserServiceImpl
      * <p>处理顺序与失败语义见接口注释与方案 §8。三个关键点：</p>
      * <ul>
      * <li><b>内部写路径</b>：条件更新 {@code username = :old} 防并发，不走本人改昵称
-     *     的校验——处置名包含被拉黑的原昵称词条、长度可到 81 字，复用必然自相矛盾；</li>
+     *     的校验——处置名是固定的「违规昵称#16位hex」，原昵称已单独进黑名单，
+     *     复用本人校验只会自相矛盾；</li>
      * <li><b>令牌作废</b>：昵称随 JWT 下发，不作废旧令牌则最长 30 分钟内仍能以旧昵称
      *     发言，因此递增凭据版本并写「被踢」标记（认证服务的提示文案依赖该标记）；</li>
      * <li><b>重复提交幂等</b>：改名成功但通知失败时管理员会再点一次，靠前科 detail
@@ -1021,7 +1037,7 @@ public class UserServiceImpl
     @Override
     @Transactional
     public com.hbue.ordering.user.vo.NicknameResetVO resetNickname(
-            Long operatorId, Long targetUserId, String replacement) {
+            Long operatorId, Long targetUserId) {
         if (operatorId == null) {
             throw new BusinessException(CommonErrorCode.UNAUTHORIZED, "未登录或登录已过期");
         }
@@ -1043,54 +1059,38 @@ public class UserServiceImpl
         }
         String oldName = targetUser.getUsername();
 
-        // 第 3 步：计算目标昵称，分「管理员指定」与「系统生成」两路。
-        String newName;
-        if (replacement != null && !replacement.isBlank()) {
-            // 指定名走用户侧同一套清洗与长度口径（2-64 码点），但豁免黑名单——
-            // 指定名可能本身就是违规词条的变体，管理员裁量取代词库（方案 §3.1）。
-            String cleaned = com.hbue.ordering.common.core.nickname.NicknameRules.clean(replacement);
-            int codePoints = cleaned.codePointCount(0, cleaned.length());
-            if (codePoints < com.hbue.ordering.common.core.nickname.NicknameRules.USER_MIN_CODEPOINTS
-                    || codePoints > com.hbue.ordering.common.core.nickname.NicknameRules.USER_MAX_CODEPOINTS) {
-                throw new BusinessException(CommonErrorCode.BAD_REQUEST, "昵称长度为 2 至 64 个字符");
+        // 第 3 步：生成目标昵称。新昵称一律由系统生成，管理员不能指定：
+        // 固定前缀「违规昵称」+ '#' + 16 位随机 hex，不保留原昵称——
+        // 原名通常是引流或辱骂文本，继续外显等于没有处置。标记口径固定，
+        // 不存在「指定名是否违规」的二次判断。
+        // 重复提交幂等（第 3.a 步）：最近一条 NICKNAME 前科的 detail 以
+        // "=>" + 当前昵称 结尾，说明上次处置已生效且昵称未被用户改走，
+        // 直接返回上次结果——不重复记账、不重复计罚、不重复踢人。
+        UserViolationDO latest = violationMapper.selectLatestViolation(targetUserId, VIOLATION_TYPE_NICKNAME);
+        if (latest != null && latest.getDetail() != null
+                && latest.getDetail().endsWith("=>" + oldName)) {
+            String previousNewName = latest.getDetail()
+                    .substring(0, latest.getDetail().length() - ("=>" + oldName).length());
+            return new com.hbue.ordering.user.vo.NicknameResetVO(
+                    previousNewName, true, latest.getAction());
+        }
+        // 系统生成（第 3.b/4 步）：固定前缀 + '#' + 16 位随机 hex。
+        // 唯一键冲突时重新生成，最多 5 次；64 bit 随机空间下 5 连撞概率可忽略，
+        // 仍冲突直接失败让管理员稍后重试（管理员不能指定替代名）。
+        String newName = com.hbue.ordering.common.core.nickname.NicknameRules.buildViolationName();
+        for (int attempt = 0; attempt < 5; attempt++) {
+            UserDO owner = baseMapper.selectByUsername(newName);
+            if (owner == null) {
+                break;
             }
-            if (cleaned.equals(oldName)) {
-                // 显式 409 而不是静默成功：空操作被当成成功会让管理员以为处置已生效。
-                throw new BusinessException(CommonErrorCode.CONFLICT, "昵称未发生变化");
-            }
-            log.warn("昵称处置使用管理员指定名（豁免黑名单）：operatorId={}, userId={}, newName={}",
-                    operatorId, targetUserId, cleaned);
-            newName = cleaned;
-        } else {
-            // 重复提交幂等（第 3.a 步）：最近一条 NICKNAME 前科的 detail 以
-            // "=>" + 当前昵称 结尾，说明上次处置已生效且昵称未被用户改走，
-            // 直接返回上次结果——不重复记账、不重复计罚、不重复踢人。
-            UserViolationDO latest = violationMapper.selectLatestViolation(targetUserId, VIOLATION_TYPE_NICKNAME);
-            if (latest != null && latest.getDetail() != null
-                    && latest.getDetail().endsWith("=>" + oldName)) {
-                String previousNewName = latest.getDetail()
-                        .substring(0, latest.getDetail().length() - ("=>" + oldName).length());
-                return new com.hbue.ordering.user.vo.NicknameResetVO(
-                        previousNewName, true, latest.getAction());
-            }
-            // 系统生成（第 3.b/4 步）：原名剥旧标记完整保留 + '#' + 16 位随机 hex。
-            // 唯一键冲突时重新生成，最多 5 次；64 bit 随机空间下 5 连撞概率可忽略，
-            // 仍冲突交人工（管理员指定名绕开生成逻辑）。
-            newName = com.hbue.ordering.common.core.nickname.NicknameRules.buildTaggedName(oldName);
-            for (int attempt = 0; attempt < 5; attempt++) {
-                UserDO owner = baseMapper.selectByUsername(newName);
-                if (owner == null) {
-                    break;
-                }
-                newName = com.hbue.ordering.common.core.nickname.NicknameRules.buildTaggedName(oldName);
-            }
-            if (baseMapper.selectByUsername(newName) != null) {
-                throw new BusinessException(CommonErrorCode.CONFLICT, "昵称生成冲突，请指定新昵称");
-            }
-            // 防御性上限：生成名 = 原名 + 1 + 16，任何输入下不得突破列宽。
-            if (newName.codePointCount(0, newName.length()) > NICKNAME_MAX_CODEPOINTS) {
-                throw new BusinessException(CommonErrorCode.CONFLICT, "昵称生成冲突，请指定新昵称");
-            }
+            newName = com.hbue.ordering.common.core.nickname.NicknameRules.buildViolationName();
+        }
+        if (baseMapper.selectByUsername(newName) != null) {
+            throw new BusinessException(CommonErrorCode.CONFLICT, "昵称生成冲突，请稍后重试");
+        }
+        // 防御性上限：固定前缀 4 字 + 1 + 16 位标记，正常不会触发。
+        if (newName.codePointCount(0, newName.length()) > NICKNAME_MAX_CODEPOINTS) {
+            throw new BusinessException(CommonErrorCode.CONFLICT, "昵称生成冲突，请稍后重试");
         }
 
         // 第 5 步：条件更新（带旧值防并发）。行锁读之后、本更新之前若发生并发处置
@@ -1131,7 +1131,7 @@ public class UserServiceImpl
         }
 
         // 前科 detail 存「旧=>新」：重复提交判定（第 3.a 步）据此还原上次结果，
-        // 不必解析审计日志；64+2+81 字符在 VARCHAR(255) 内。
+        // 不必解析审计日志；原名（≤64）+ 2 + 固定名（21）字符在 VARCHAR(255) 内。
         UserViolationDO violation = new UserViolationDO();
         violation.setUserId(targetUserId);
         violation.setType(VIOLATION_TYPE_NICKNAME);
@@ -1161,6 +1161,119 @@ public class UserServiceImpl
     }
 
     /**
+     * 管理端开通邀请账号（2026-12-04）。
+     *
+     * <p>补齐「初始账号只有引导脚本、没有管理入口」的缺口，同时保留安全边界：
+     * 管理员只决定用户名、邮箱和角色，不设定密码；账号创建为「启用但邮箱未验证」，
+     * 被邀请人凭管理员转交的一次性开通链接自行设置密码后才算激活。姓名与邮箱校验沿用
+     * 本人注册的口径（清洗、2–64 码点、处置标记与黑名单、邮箱规范化查重），避免
+     * 管理端成为绕过昵称治理或制造重复邮箱的旁路。</p>
+     *
+     * <p>初始密码写入一个无明文的随机哈希：列要求非空，任何人都不知道原文，
+     * 激活确认时整体覆盖为本人设置的密码。营销/数据范围不属于开通职责，
+     * 账号创建后由业务管理角色单独授予。</p>
+     *
+     * @param operatorId 操作者（系统管理员）用户 ID
+     * @param request    用户名、邮箱与目标角色
+     * @return 开通结果；{@code inviteLink} 由控制器生成链接后回填
+     */
+    @Override
+    @Transactional
+    public com.hbue.ordering.user.vo.AdminAccountCreateResultVO createInvitedAccount(
+            Long operatorId, com.hbue.ordering.user.dto.request.CreateAdminAccountRequest request) {
+        if (operatorId == null) {
+            throw new BusinessException(CommonErrorCode.UNAUTHORIZED, "未登录或登录已过期");
+        }
+        if (request == null) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "请求不能为空");
+        }
+        // 角色只接受运营角色：学生账号必须本人注册，管理端代建会绕开邮箱归属验证，
+        // 也违背「学生端只承载 CUSTOMER 自助注册」的产品边界。
+        String roleInput = request.roleCode() == null ? null : request.roleCode().trim();
+        RoleCode role = RoleCode.findByCode(roleInput);
+        if (role == null) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "角色编码不合法");
+        }
+        if (role == RoleCode.CUSTOMER) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "学生账号由本人注册，管理端不代建");
+        }
+
+        // 用户名与本人改昵称同口径：先清洗再校验，清洗后的值才用于查重与落库。
+        String username = com.hbue.ordering.common.core.nickname.NicknameRules.clean(request.username());
+        int codePoints = username.codePointCount(0, username.length());
+        if (codePoints < com.hbue.ordering.common.core.nickname.NicknameRules.USER_MIN_CODEPOINTS
+                || codePoints > com.hbue.ordering.common.core.nickname.NicknameRules.USER_MAX_CODEPOINTS) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "昵称格式不正确");
+        }
+        // 拒绝处置标记形态与黑名单词条：管理端建普通账号也不应留下可冒充官方标记的名字。
+        if (com.hbue.ordering.common.core.nickname.NicknameRules.looksLikeTaggedName(username)) {
+            throw new BusinessException(UserErrorCode.NICKNAME_TAG_RESERVED);
+        }
+        if (nicknameBlacklistService.matchesBlocked(username)) {
+            throw new BusinessException(UserErrorCode.NICKNAME_BLOCKED);
+        }
+
+        // 邮箱统一小写去空格：查重键与后续激活、登录使用同一个值，避免大小写差异绕过唯一约束。
+        String email = request.email() == null ? "" : request.email().trim().toLowerCase(java.util.Locale.ROOT);
+        if (email.length() > 254 || !email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "请输入正确的邮箱地址");
+        }
+        if (baseMapper.selectByUsername(username) != null) {
+            throw new BusinessException(UserErrorCode.USERNAME_TAKEN);
+        }
+        if (baseMapper.selectByEmail(email) != null) {
+            throw new BusinessException(UserErrorCode.EMAIL_TAKEN);
+        }
+
+        UserDO userDO = new UserDO();
+        userDO.setUserUuid(java.util.UUID.randomUUID().toString());
+        userDO.setUserNo(generateUserNo());
+        userDO.setUsername(username);
+        userDO.setEmail(email);
+        // 邮箱验证时间留空：激活成功时写入；认证服务据此阻止未激活账号登录，
+        // 也保证「账号存在」不等于「邮箱归属已验证」。
+        userDO.setEmailVerifiedAt(null);
+        userDO.setRoleCode(role.getCode());
+        userDO.setBalance(DEFAULT_BALANCE);
+        // 无明文随机密码：列非空要求有值，但没有任何人能知道原文；
+        // 激活确认会用本人密码整体覆盖。
+        userDO.setPasswordHash(passwordEncoder.encode(java.util.UUID.randomUUID().toString()));
+        userDO.setStatus(USER_STATUS_ENABLED);
+        userDO.setVersion(0);
+
+        LocalDateTime now = LocalDateTime.now();
+        userDO.setCreatedAt(now);
+        userDO.setUpdatedAt(now);
+
+        try {
+            saveWithUserNo(userDO);
+        } catch (DuplicateKeyException exception) {
+            // 并发开通时唯一索引兜底；重查一次把冲突定位到用户名或邮箱。
+            throw registrationConflict(username, email);
+        }
+
+        // 审计只记录用户名与角色，不把邮箱写进审计快照，避免扩大个人信息留存面。
+        auditLogger.record(
+                operatorId,
+                ACTION_ACCOUNT_CREATE,
+                TARGET_TYPE_USER,
+                userDO.getUserId(),
+                null,
+                "role=" + role.getCode() + ";username=" + username,
+                true
+        );
+
+        return new com.hbue.ordering.user.vo.AdminAccountCreateResultVO(
+                userDO.getUserUuid(),
+                userDO.getUserNo(),
+                username,
+                role.getCode(),
+                email,
+                null
+        );
+    }
+
+    /**
      * 30 天内再犯后的自动封禁（方案 §3.2：升级是自动量刑、不是终审）。
      *
      * <p>写 {@code status=0} 与 {@code banned_until = now + 7 天}，封禁即时生效——
@@ -1179,6 +1292,11 @@ public class UserServiceImpl
     private boolean applyAutoBanAfterRepeatViolation(Long operatorId, Long targetUserId, UserDO targetUser) {
         // 目标已封禁：不覆盖既有量刑。
         if (!USER_STATUS_ENABLED.equals(targetUser.getStatus())) {
+            return false;
+        }
+        // 注销冷静期内不再叠加封禁：封禁会让到期任务因 status≠1 跳过，注销永远停在待生效。
+        if (targetUser.getDeletionEffectiveAt() != null) {
+            log.warn("升级制自动封禁被注销冷静期拦截：userId={}，降级为警告", targetUserId);
             return false;
         }
         // 最后管理员保护：与手动封禁共用硬约束③。

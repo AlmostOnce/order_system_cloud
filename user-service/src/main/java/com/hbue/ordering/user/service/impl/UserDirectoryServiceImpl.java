@@ -17,6 +17,7 @@ import com.hbue.ordering.user.vo.AdminUserDirectorySummaryVO;
 import com.hbue.ordering.user.vo.AdminUserPageVO;
 import com.hbue.ordering.user.vo.AdminUserRoleCountVO;
 import com.hbue.ordering.user.vo.AdminUserSummaryVO;
+import com.hbue.ordering.user.vo.UserAccountBriefVO;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -52,6 +53,22 @@ public class UserDirectoryServiceImpl implements UserDirectoryService {
      * 单页最大条数，防止一次拉取过多账号。
      */
     private static final int MAX_PAGE_SIZE = 50;
+
+    /**
+     * 单次导出的最大账号数。
+     *
+     * <p>与审计导出同一思路：上限由服务端固定，超出返回 409 让管理员缩小筛选条件，
+     * 不截断成一份看似完整的文件。5000 行足以覆盖当前学期规模。</p>
+     */
+    private static final int EXPORT_LIMIT = 5000;
+
+    /**
+     * 单次批量账号摘要的最大数量。
+     *
+     * <p>黑名单页一页最多 50 条，每次只补全当前页涉及的上传者与操作者；100 的上限
+     * 既覆盖两个 ID 字段的并集，也挡住调用方把它当成全量账号导出通道。</p>
+     */
+    private static final int BRIEF_MAX_IDS = 100;
 
     /**
      * 合法游标格式：正整数，长度不足以溢出 long。
@@ -145,6 +162,7 @@ public class UserDirectoryServiceImpl implements UserDirectoryService {
      *
      * @param operatorId 操作者用户 ID
      * @param keyword    关键词，可为空
+     * @param userUuid   账号对外标识精确筛选，可为空
      * @param roleCode   角色编码筛选，可为空
      * @param status     状态筛选：1 启用、0 禁用，可为空
      * @param cursor     上一页游标，首屏为空
@@ -155,6 +173,7 @@ public class UserDirectoryServiceImpl implements UserDirectoryService {
     public AdminUserPageVO listDirectory(
             Long operatorId,
             String keyword,
+            String userUuid,
             String roleCode,
             Integer status,
             String cursor,
@@ -170,12 +189,132 @@ public class UserDirectoryServiceImpl implements UserDirectoryService {
         List<UserDO> rows = userMapper.selectAdminDirectoryPage(
                 likePattern(trimmedKeyword),
                 trimmedKeyword,
+                normalizeUserUuid(userUuid),
                 normalizedRole,
                 status,
                 beforeId,
                 limit + 1
         );
         return toPage(rows, limit);
+    }
+
+    /**
+     * 导出系统管理员可见的账号目录。
+     *
+     * <p>复用列表查询的过滤条件与脱敏转换，保证「页面上看到什么，导出就是什么」。
+     * 查询时多取一条用于判断是否超过上限，超过时直接 409，不返回半份文件。</p>
+     *
+     * @param operatorId 操作者用户 ID
+     * @param keyword    关键词，可为空
+     * @param userUuid   账号对外标识精确筛选，可为空
+     * @param roleCode   角色编码筛选，可为空
+     * @param status     状态筛选：1 启用、0 禁用，可为空
+     * @return 脱敏账号摘要
+     */
+    @Override
+    public List<AdminUserSummaryVO> exportDirectory(
+            Long operatorId,
+            String keyword,
+            String userUuid,
+            String roleCode,
+            Integer status
+    ) {
+        requireOperator(operatorId);
+        String normalizedRole = normalizeRoleCode(roleCode);
+        requireValidStatus(status);
+        String trimmedKeyword = trimToNull(keyword);
+
+        List<UserDO> rows = userMapper.selectAdminDirectoryPage(
+                likePattern(trimmedKeyword),
+                trimmedKeyword,
+                normalizeUserUuid(userUuid),
+                normalizedRole,
+                status,
+                null,
+                EXPORT_LIMIT + 1
+        );
+        // 多取的一条命中说明结果超过上限；此时整份导出失败，避免截断造成误判。
+        if (rows.size() > EXPORT_LIMIT) {
+            throw new BusinessException(
+                    CommonErrorCode.CONFLICT,
+                    "导出范围超过 " + EXPORT_LIMIT + " 条，请缩小筛选条件"
+            );
+        }
+        List<AdminUserSummaryVO> items = new ArrayList<>(rows.size());
+        for (UserDO row : rows) {
+            items.add(toSummary(row));
+        }
+        return items;
+    }
+
+    /**
+     * 按勾选账号导出账号信息。
+     *
+     * <p>先按勾选顺序去重，再限制条数并批量读取，最后按原顺序重排：勾选集合可能
+     * 包含重复项（例如重复点击），也可能混入页面停留期间被注销的账号。重复直接合并，
+     * 账号缺失则整份导出失败——静默少行会让管理员以为文件覆盖了全部勾选账号。</p>
+     *
+     * @param operatorId 操作者用户 ID
+     * @param userUuids  勾选账号的对外标识
+     * @return 按勾选顺序排列的脱敏账号摘要
+     */
+    @Override
+    public List<AdminUserSummaryVO> exportSelectedAccounts(
+            Long operatorId,
+            List<String> userUuids
+    ) {
+        requireOperator(operatorId);
+        List<String> orderedUuids = distinctUuids(userUuids);
+        if (orderedUuids.isEmpty()) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "请选择要导出的账号");
+        }
+        if (orderedUuids.size() > EXPORT_LIMIT) {
+            throw new BusinessException(
+                    CommonErrorCode.CONFLICT,
+                    "导出范围超过 " + EXPORT_LIMIT + " 个账号，请减少选择"
+            );
+        }
+
+        List<UserDO> rows = userMapper.selectAdminDirectoryByUuids(orderedUuids);
+        Map<String, UserDO> byUuid = new HashMap<>();
+        for (UserDO row : rows) {
+            byUuid.put(row.getUserUuid(), row);
+        }
+        // 勾选后账号可能被注销或并发删除；数量对不上就整体拒绝，避免导出缺行。
+        if (byUuid.size() != orderedUuids.size()) {
+            throw new BusinessException(
+                    CommonErrorCode.BAD_REQUEST,
+                    "部分所选账号不存在或已注销，请刷新后重试"
+            );
+        }
+
+        List<AdminUserSummaryVO> items = new ArrayList<>(orderedUuids.size());
+        for (String uuid : orderedUuids) {
+            items.add(toSummary(byUuid.get(uuid)));
+        }
+        return items;
+    }
+
+    /**
+     * 按首次出现顺序去重账号标识，忽略空白项。
+     *
+     * <p>列表导出需要保持管理员在页面上的勾选顺序，因此使用 {@link LinkedHashSet}
+     * 而不是普通 Set；空白项来自请求体伪造或前端异常，直接丢弃不参与后续查询。</p>
+     *
+     * @param userUuids 原始标识列表，可为 null
+     * @return 去重后的标识列表，保持首次出现顺序
+     */
+    private List<String> distinctUuids(List<String> userUuids) {
+        if (userUuids == null || userUuids.isEmpty()) {
+            return List.of();
+        }
+        LinkedHashSet<String> unique = new LinkedHashSet<>();
+        for (String uuid : userUuids) {
+            if (uuid != null && !uuid.isBlank()) {
+                unique.add(uuid.trim());
+            }
+        }
+        return new ArrayList<>(unique);
     }
 
     /**
@@ -349,6 +488,56 @@ public class UserDirectoryServiceImpl implements UserDirectoryService {
     }
 
     /**
+     * {@inheritDoc}
+     *
+     * <p>先按调用方顺序去重，再去掉空值与非法 ID，最后批量查询。结果不保证顺序，
+     * 调用方用 {@code userId} 建映射即可。已注销账号同样返回，并带 {@code deleted}
+     * 标记，让管理端能显示「账号已注销」而不是留一个无法解释的 ID。</p>
+     */
+    @Override
+    public List<UserAccountBriefVO> briefAccounts(Long operatorId, List<Long> ids) {
+        requireOperator(operatorId);
+
+        // 去重并丢弃空值和非法 ID；保留首次出现顺序，方便调用方排查。
+        Set<Long> orderedIds = new LinkedHashSet<>();
+        if (ids != null) {
+            for (Long id : ids) {
+                if (id == null || id <= 0L) {
+                    continue;
+                }
+                orderedIds.add(id);
+            }
+        }
+        if (orderedIds.isEmpty()) {
+            return List.of();
+        }
+        if (orderedIds.size() > BRIEF_MAX_IDS) {
+            throw new BusinessException(
+                    CommonErrorCode.BAD_REQUEST,
+                    "单次最多查询 " + BRIEF_MAX_IDS + " 个账号"
+            );
+        }
+
+        List<UserDO> rows = userMapper.selectBriefsByIds(new ArrayList<>(orderedIds));
+        if (rows == null || rows.isEmpty()) {
+            return List.of();
+        }
+        List<UserAccountBriefVO> items = new ArrayList<>(rows.size());
+        for (UserDO row : rows) {
+            items.add(new UserAccountBriefVO(
+                    row.getUserId(),
+                    row.getUserUuid(),
+                    row.getUserNo(),
+                    row.getUsername(),
+                    row.getRoleCode(),
+                    row.getStatus(),
+                    row.getDeletedAt() != null
+            ));
+        }
+        return items;
+    }
+
+    /**
      * 通过 product-service 把餐厅集合展开为档口集合。
      *
      * @param restaurantIds 餐厅 ID 列表，保证非空
@@ -477,6 +666,27 @@ public class UserDirectoryServiceImpl implements UserDirectoryService {
     }
 
     /**
+     * 规范化账号对外标识的精确筛选条件。
+     *
+     * <p>该条件来自其它管理页带入的深链接参数，不参与模糊检索。长度上限只用于
+     * 挡住异常长的输入，避免把参数当作任意检索串；真正的账号存在性由查询结果决定，
+     * 找不到时返回空页而不是报错——被举报账号可能已经注销。</p>
+     *
+     * @param value 原始标识，可为空
+     * @return 去空格后的标识；空输入返回 null 表示不限
+     */
+    private String normalizeUserUuid(String value) {
+        String normalized = trimToNull(value);
+        if (normalized == null) {
+            return null;
+        }
+        if (normalized.length() > 64) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "账号标识不合法");
+        }
+        return normalized;
+    }
+
+    /**
      * 去掉首尾空白，空串转为 null。
      *
      * @param value 原始字符串
@@ -530,6 +740,7 @@ public class UserDirectoryServiceImpl implements UserDirectoryService {
                 user.getRoleCode(),
                 user.getStatus(),
                 user.getBannedUntil(),
+                user.getDeletionEffectiveAt(),
                 maskEmail(user.getEmail()),
                 user.getEmailVerifiedAt() != null,
                 user.getCreatedAt()

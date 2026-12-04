@@ -14,8 +14,11 @@ import java.time.Instant;
  * 学生账号注销业务边界。
  *
  * <p>注销采用“资格核对 → 邮箱验证 → 提交申请 → 72 小时冷静期 → 到期复核匿名化”的状态机。
- * 提交后账号立即失去正常会话，只能通过登录时签发的一次性撤回令牌在冷静期内撤回。
- * 所有方法只接受已认证的本人用户 ID，不接受客户端指定他人。</p>
+ * 提交后账号立即失去正常会话，只能通过登录时签发的一次性撤回令牌在冷静期内撤回。</p>
+ *
+ * <p>除本人流程外，系统管理员还可以代为发起与撤销注销，用于账号持有人无法自行操作
+ * （无法登录、需要人工协助）的场景。管理员流程复用同一套冷静期与到期处理，但不要求
+ * 邮箱验证码，并在事务内强制「不能注销自己」「不能注销最后一个启用的系统管理员」。</p>
  *
  * @author order-system
  * @date 2026-11-24
@@ -102,4 +105,29 @@ public interface AccountDeletionService {
      * @param userId 用户 ID
      */
     void sendEffectiveReminder(Long userId);
+
+    /**
+     * 管理员代为发起注销。
+     *
+     * <p>只适用于启用状态的账号：封禁账号需先解封，确保到期处理仍能按正常路径完成匿名化。
+     * 不要求邮箱验证码——管理员操作本身就是授权；也不重置已有申请，重复发起返回原生效时间。
+     * 事务内重新核对阻断项、余额上限与系统管理员数量，任一项不满足即拒绝。
+     * 成功后账号刷新令牌立即失效（凭据版本递增），并通过邮件告知本人可在冷静期内撤回。</p>
+     *
+     * @param operatorId   当前登录的管理员用户 ID，用于拒绝注销本人
+     * @param targetUserId 目标账号用户 ID
+     * @return 注销生效时间；已有待生效申请时返回原生效时间
+     */
+    AccountDeletionSubmitVO initiateByAdmin(Long operatorId, Long targetUserId);
+
+    /**
+     * 管理员撤销待生效的注销申请。
+     *
+     * <p>仅清空注销字段，不改变账号状态与凭据版本；已生效的注销不可撤销。
+     * 没有待生效申请时按幂等成功处理，重复点击不会报错。</p>
+     *
+     * @param operatorId   当前登录的管理员用户 ID
+     * @param targetUserId 目标账号用户 ID
+     */
+    void cancelByAdmin(Long operatorId, Long targetUserId);
 }

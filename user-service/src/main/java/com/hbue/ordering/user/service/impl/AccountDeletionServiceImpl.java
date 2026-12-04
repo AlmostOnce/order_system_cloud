@@ -49,6 +49,8 @@ import java.util.UUID;
  *     <li>冷静期默认 72 小时，期间只能凭登录时签发的一次性撤回令牌撤回。</li>
  *     <li>到期任务重新核对阻断项，仍有阻断时撤销注销；否则写 WRITE_OFF 流水后匿名化，
  *     保留订单、退款、流水和工单的历史关联。</li>
+ *     <li>管理员代为注销复用同一套冷静期与到期处理，只接受启用账号，不需要邮箱验证码；
+ *     发起前检查剩余管理员，到期处理再兜底检查一次，保证并发下也不会注销掉最后一个管理员。</li>
  * </ul>
  *
  * @author order-system
@@ -81,6 +83,11 @@ public class AccountDeletionServiceImpl implements AccountDeletionService {
      * 余额流水变动类型：注销放弃余额。
      */
     private static final String CHANGE_TYPE_WRITE_OFF = "WRITE_OFF";
+
+    /**
+     * 系统管理员角色编码；管理员代为注销与到期处理都据此做「最后一个管理员」保护。
+     */
+    private static final String SYSTEM_ADMIN_ROLE_CODE = "SYSTEM_ADMIN";
 
     /**
      * 用户数据访问接口。
@@ -343,6 +350,116 @@ public class AccountDeletionServiceImpl implements AccountDeletionService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AccountDeletionSubmitVO initiateByAdmin(Long operatorId, Long targetUserId) {
+        if (operatorId == null) {
+            throw new BusinessException(CommonErrorCode.UNAUTHORIZED, "未登录或登录已过期");
+        }
+        if (targetUserId == null) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "用户 ID 不能为空");
+        }
+        // 处置不能发生在操作者自己身上：本人注销需走验证码流程，确保是本人在操作。
+        if (operatorId.equals(targetUserId)) {
+            throw new BusinessException(CommonErrorCode.FORBIDDEN, "不能注销当前登录账号");
+        }
+
+        // 只锁目标行。锁全部管理员行会退化为全表扫描加锁，且事务内还会调用两次下游，
+        // 并发注销时足以拖住整张用户表；并发互相关闭的最坏情况由到期前的管理员兜底拦截。
+        UserDO user = userMapper.selectAccountDeletionStateForUpdate(targetUserId);
+        if (user == null) {
+            throw new BusinessException(CommonErrorCode.NOT_FOUND, "账号不存在或已注销");
+        }
+        if (user.getStatus() == null || user.getStatus() != 1) {
+            // 到期匿名化与状态机都要求账号处于启用状态；封禁账号先解封，避免冷静期
+            // 结束后因 status=0 永远无法完成，停在“待生效”状态。
+            throw new BusinessException(CommonErrorCode.CONFLICT, "封禁中的账号不能注销，请先解封后重试");
+        }
+
+        // 已有待生效申请时按幂等返回原生效时间，绝不重置冷静期。
+        if (user.getDeletionEffectiveAt() != null) {
+            return new AccountDeletionSubmitVO(user.getDeletionEffectiveAt());
+        }
+
+        // 事务内重新查询下游；任一依赖失败都会抛出 503 并回滚，不放行不确定状态。
+        AccountDeletionBlockerService.BlockerSummary summary = blockerService.load(targetUserId);
+        if (summary.hasBlocker()) {
+            throw new BusinessException(CommonErrorCode.CONFLICT, blockerLabel(summary));
+        }
+
+        // 管理员无法代替本人确认放弃余额，因此沿用可放弃上限：超过上限要求本人先消费，
+        // 上限内的余额在到期时按 WRITE_OFF 清零，并由通知邮件明确告知本人。
+        BigDecimal balance = safeBalance(user);
+        if (balance.compareTo(maxForfeitableBalance) > 0) {
+            throw new BusinessException(CommonErrorCode.CONFLICT,
+                    "余额超过可放弃上限" + maxForfeitableBalance.toPlainString() + "元，无法由管理员发起注销");
+        }
+
+        // 硬约束：禁止注销最后一个启用的系统管理员。冷静期内的管理员已不计入剩余人数；
+        // 检查放在写库前，尽量缩小与并发注销之间的窗口。两个管理员几乎同时互相注销时，
+        // 仍可能都进入冷静期，但到期任务会再次检查并撤销其中一个，保证至少保留一名管理员。
+        if (SYSTEM_ADMIN_ROLE_CODE.equals(user.getRoleCode())
+                && userMapper.countOtherEnabledSystemAdmins(targetUserId) <= 0) {
+            throw new BusinessException(CommonErrorCode.CONFLICT, "禁止注销最后一个启用的系统管理员");
+        }
+
+        LocalDateTime requestedAt = LocalDateTime.now(ZONE);
+        LocalDateTime effectiveAt = requestedAt.plusHours(coolingOffHours);
+        int updated = userMapper.applyAccountDeletion(targetUserId, requestedAt, effectiveAt);
+        if (updated != 1) {
+            // 极端并发下另一个请求已写入，按已提交返回原生效时间。
+            UserDO current = userMapper.selectAccountDeletionState(targetUserId);
+            if (current != null && current.getDeletionEffectiveAt() != null) {
+                return new AccountDeletionSubmitVO(current.getDeletionEffectiveAt());
+            }
+            throw new BusinessException(CommonErrorCode.CONFLICT, "账号状态已变化，请刷新后重试");
+        }
+
+        // 凭据版本已由 applyAccountDeletion 递增：目标账号的访问令牌在下一次请求即被
+        // 资源服务按版本拒绝，刷新令牌也无法续期。管理员手上没有目标的访问令牌 jti，
+        // 因此不写黑名单即可达到同样的立即失效效果。
+        String email = user.getEmail();
+        notifyAfterCommit(email, "账号注销申请已由管理员提交",
+                "管理员已为您的账号提交注销申请，将于 " + effectiveAt.format(MAIL_TIME) + " 生效。\n"
+                        + "生效前如需继续使用账号，请在该时间前登录并撤回注销；如对注销有异议，请尽快联系管理员。\n"
+                        + "生效后，您的个人资料将被匿名化，余额（不超过可放弃上限的部分）将被清零，"
+                        + "订单、退款、余额流水和工单记录将依法保留。");
+        return new AccountDeletionSubmitVO(effectiveAt);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelByAdmin(Long operatorId, Long targetUserId) {
+        if (operatorId == null) {
+            throw new BusinessException(CommonErrorCode.UNAUTHORIZED, "未登录或登录已过期");
+        }
+        if (targetUserId == null) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "用户 ID 不能为空");
+        }
+
+        UserDO user = userMapper.selectAccountDeletionStateForUpdate(targetUserId);
+        if (user == null) {
+            throw new BusinessException(CommonErrorCode.NOT_FOUND, "账号不存在或已注销");
+        }
+        if (user.getDeletionEffectiveAt() == null) {
+            // 已撤销或从未申请：重复点击按幂等成功处理，不报错也不用写审计详情。
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now(ZONE);
+        if (!user.getDeletionEffectiveAt().isAfter(now)) {
+            // 已到生效时间的账号可能正在被到期任务匿名化，撤回会把“已注销”拉回“正常”，
+            // 因此明确拒绝，由管理员提示用户注销已完成。
+            throw new BusinessException(CommonErrorCode.CONFLICT, "注销已生效，无法撤回");
+        }
+
+        userMapper.clearAccountDeletion(targetUserId);
+        // 撤销不改变账号状态，但发起注销时凭据版本已递增，旧令牌不会恢复；
+        // 账号需用密码重新登录后继续使用，通知邮件仅为知情告知。
+        notifyAfterCommit(user.getEmail(), "账号注销已撤销（管理员操作）",
+                "管理员已撤销该账号的注销申请，账号可继续正常使用，已失效的登录需要重新登录。\n"
+                        + "如仍需注销，请重新发起申请。");
+    }
+
+    @Override
     public AccountDeletionCancelTokenVO issueCancelToken(Long userId) {
         UserDO user = requireActiveUser(userId);
         LocalDateTime effectiveAt = user.getDeletionEffectiveAt();
@@ -366,6 +483,18 @@ public class AccountDeletionServiceImpl implements AccountDeletionService {
         if (user == null || user.getStatus() == null || user.getStatus() != 1
                 || user.getDeletionEffectiveAt() == null
                 || user.getDeletionEffectiveAt().isAfter(now)) {
+            return;
+        }
+
+        // 安全兜底：冷静期内其它管理员可能被降级或封禁，使目标在到期时成为唯一可用
+        // 管理员。此时不能匿名化，否则平台无人可管理；撤销注销并邮件告知本人，
+        // 而不是静默跳过——静默会让账号永远停在“待生效”，管理员也无从得知原因。
+        if (SYSTEM_ADMIN_ROLE_CODE.equals(user.getRoleCode())
+                && userMapper.countOtherEnabledSystemAdmins(userId) <= 0) {
+            userMapper.clearAccountDeletion(userId);
+            notifyAfterCommit(user.getEmail(), "账号注销已撤销",
+                    "该账号是当前唯一启用的系统管理员，为避免平台无人可管理，本次注销已自动撤销。\n"
+                            + "请先为其他人员分配系统管理员角色，再重新发起注销。");
             return;
         }
 

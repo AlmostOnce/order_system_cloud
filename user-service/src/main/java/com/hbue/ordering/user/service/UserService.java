@@ -194,11 +194,11 @@ public interface UserService extends IService<UserDO> {
     /**
      * 一键重置指定账号的违规昵称，并按处罚升级制自动量刑（台账 B5 + 违规昵称处置方案 §5）。
      *
-     * <p>处置形态是「挂标记」不是「改写」：缺省新昵称 = 原昵称完整保留 + {@code #} +
-     * 16 位随机 hex（如「代刷课加V#a3f9c2e17b4d8065」），管理员与举报人一眼能对上号；
-     * 管理员也可通过 {@code replacement} 直接指定新昵称（豁免黑名单，日志留痕）。
-     * 改名同时把原昵称收进昵称黑名单（规范化 + 包含匹配），用户改不回原名也改不成
-     * 任何包含原名的字符串。</p>
+     * <p>处置形态是「换成固定名」不是「改回原名加后缀」：新昵称一律由系统生成 =
+     * 固定前缀「违规昵称」+ {@code #} + 16 位随机 hex（如「违规昵称#a3f9c2e17b4d8065」），
+     * 不保留原昵称——原名是引流或辱骂文本，继续外显等于没有处置。管理员不能指定，
+     * 保证口径统一且不可伪造。改名同时把原昵称收进昵称黑名单（规范化 + 包含匹配），
+     * 用户改不回原名也改不成任何包含原名的字符串。</p>
      *
      * <p>改名必须配一次令牌作废：昵称随 JWT 的 {@code username} 声明下发，评论/评价
      * 发布时从令牌取值落快照，不作废旧令牌则最长 30 分钟内仍能以旧昵称发言。因此本
@@ -212,14 +212,34 @@ public interface UserService extends IService<UserDO> {
      *
      * @param operatorId   操作者（管理员）用户 ID
      * @param targetUserId 目标用户 ID
-     * @param replacement  管理员指定的新昵称；空表示使用「原名#16位标记」
      * @return 处置结果：新昵称、原名是否已进黑名单、实际处罚
      * @throws com.hbue.ordering.common.core.exception.BusinessException 对本人执行、目标不存在、
-     *         replacement 长度非法、新昵称生成冲突或并发处置冲突时抛出
+     *         新昵称生成冲突或并发处置冲突时抛出
      */
     com.hbue.ordering.user.vo.NicknameResetVO resetNickname(
             Long operatorId,
-            Long targetUserId,
-            String replacement
+            Long targetUserId
+    );
+
+    /**
+     * 管理端开通邀请账号（仅运营角色，不含学生）。
+     *
+     * <p>账号创建后处于「启用但邮箱未验证」状态：管理员不设定密码，系统写入
+     * 一个无明文的随机哈希；被邀请人打开管理员转交的开通链接后自行设置密码，激活成功
+     * 同时标记邮箱已验证。这样既补上管理端开通入口，又不让管理员掌握他人凭据。</p>
+     *
+     * <p>用户名沿用本人改昵称的清洗与长度口径，并受处置标记与黑名单约束；
+     * 邮箱按小写规范化后查重。账号创建写审计 {@code ACCOUNT_CREATE}。</p>
+     *
+     * @param operatorId 操作者（系统管理员）用户 ID
+     * @param request    用户名、邮箱与目标角色
+     * @return 开通结果：对外标识、用户号、用户名、角色与邮箱；<b>inviteLink 尚为 null</b>，
+     *         由控制器在账号落库后签发并回填，链接生成失败也保留账号
+     * @throws com.hbue.ordering.common.core.exception.BusinessException 角色不合法、学生角色、
+     *         用户名或邮箱冲突时抛出
+     */
+    com.hbue.ordering.user.vo.AdminAccountCreateResultVO createInvitedAccount(
+            Long operatorId,
+            com.hbue.ordering.user.dto.request.CreateAdminAccountRequest request
     );
 }

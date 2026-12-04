@@ -75,6 +75,10 @@ public class SecurityConfig {
                                 "/auth/password-reset/code",
                                 "/auth/password-reset/verify",
                                 "/auth/password-reset/confirm",
+                                // 邀请账号激活发生在登录之前：校验邮箱验证码与设置首次密码
+                                // 都必须匿名可达，安全边界由验证码与一次性凭据保证。
+                                "/auth/account-activation/verify",
+                                "/auth/account-activation/confirm",
                                 "/auth/login",
                                 "/auth/register",
                                 "/auth/registration/code", "/auth/registration/verify",

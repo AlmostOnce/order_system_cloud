@@ -16,6 +16,8 @@ import java.time.LocalDateTime;
  * @param roleCode    当前角色编码，取值见 {@code RoleCode}
  * @param status      账号状态：1 启用，0 封禁
  * @param bannedUntil 封禁截止时间：仅封禁时可见；null 表示永久封禁或未封禁（结合 status 判断）
+ * @param deletionEffectiveAt 注销生效时间：仅在 72 小时冷静期内非空，管理端据此展示「注销中」
+ *                            并提供撤销入口；null 表示当前没有待生效的注销申请
  * @param email       脱敏后的邮箱；账号无邮箱或已注销时为 null
  * @param emailVerified 邮箱是否已验证；未验证账号无法登录管理端
  * @param createdAt   注册时间，用于人工判断账号新旧
@@ -29,6 +31,7 @@ public record AdminUserSummaryVO(
         String roleCode,
         Integer status,
         LocalDateTime bannedUntil,
+        LocalDateTime deletionEffectiveAt,
         String email,
         boolean emailVerified,
         LocalDateTime createdAt

@@ -72,9 +72,12 @@ public interface UserMapper extends BaseMapper<UserDO> {
      * <p>必须投影 {@code role_code}：升级制自动封禁的「最后一个启用的系统管理员」
      * 保护依赖它判断。此前漏投影导致真实链路里该保护被静默跳过（单测 mock 了
      * DO 带角色才通过），2026-12-03 昵称处置改造时修复。</p>
+     *
+     * <p>同时投影 {@code deletion_effective_at}：注销冷静期内的账号不能再叠加自动封禁，
+     * 否则到期匿名化永远无法完成，注销会停在待生效。</p>
      */
-    @Select("SELECT user_id, user_uuid, username, avatar_file_key, role_code, status, deleted_at "
-            + "FROM users WHERE user_id = #{userId} FOR UPDATE")
+    @Select("SELECT user_id, user_uuid, username, avatar_file_key, role_code, status, deleted_at, "
+            + "deletion_effective_at FROM users WHERE user_id = #{userId} FOR UPDATE")
     UserDO selectAdministrationForUpdate(@Param("userId") Long userId);
 
     /**
@@ -276,6 +279,71 @@ public interface UserMapper extends BaseMapper<UserDO> {
     UserDO selectByEmail(@Param("email") String email);
 
     /**
+     * 按邮箱读取待激活的邀请账号。
+     *
+     * <p>只返回启用、未删除且邮箱尚未验证的账号：已激活账号不应再进入激活流程，
+     * 停用或已注销账号也不允许通过激活绕过账号状态。查询条件与激活更新同口径，
+     * 避免「能查到却写不进去」的中间态。</p>
+     *
+     * @param email 已规范化的邮箱
+     * @return 待激活账号；不存在或已激活时返回 null
+     */
+    @Select("""
+            SELECT user_id, user_uuid, user_no, username, role_code, email,
+                   credential_version, email_verified_at, status
+            FROM users
+            WHERE email = #{email} AND status = 1 AND deleted_at IS NULL
+              AND email_verified_at IS NULL
+            LIMIT 1
+            """)
+    UserDO selectActivationTargetByEmail(@Param("email") String email);
+
+    /**
+     * 按用户 ID 读取待激活的邀请账号，供管理员重新生成开通链接使用。
+     *
+     * @param userId 用户主键
+     * @return 待激活账号；不存在、已停用、已删除或已激活时返回 null
+     */
+    @Select("""
+            SELECT user_id, user_uuid, user_no, username, role_code, email,
+                   credential_version, email_verified_at, status
+            FROM users
+            WHERE user_id = #{userId} AND status = 1 AND deleted_at IS NULL
+              AND email_verified_at IS NULL
+            """)
+    UserDO selectActivationTargetById(@Param("userId") Long userId);
+
+    /**
+     * 激活邀请账号：写入本人设置的密码并标记邮箱已验证。
+     *
+     * <p>条件更新同时带上邮箱、凭据版本与「尚未验证」三个条件：
+     * 邮箱或版本在激活过程中被改动时拒绝旧凭据；已激活账号重复提交时影响 0 行，
+     * 由调用方返回明确提示。激活同时递增凭据版本，使可能存在的旧会话立即失效。</p>
+     *
+     * @param id                用户主键
+     * @param email             被邀请邮箱
+     * @param credentialVersion 签发凭据时的凭据版本
+     * @param hash              新密码哈希
+     * @return 受影响行数；0 表示账号状态、邮箱或版本已变化，或已经激活
+     */
+    @Update("""
+            UPDATE users
+            SET password_hash = #{hash},
+                email_verified_at = CURRENT_TIMESTAMP,
+                credential_version = credential_version + 1,
+                version = version + 1,
+                updated_at = NOW()
+            WHERE user_id = #{id} AND email = #{email}
+              AND credential_version = #{credentialVersion}
+              AND status = 1 AND deleted_at IS NULL
+              AND email_verified_at IS NULL
+            """)
+    int activateInvitedAccount(@Param("id") Long id,
+                               @Param("email") String email,
+                               @Param("credentialVersion") long credentialVersion,
+                               @Param("hash") String hash);
+
+    /**
      * 按用户 ID 查询未删除的用户（不限制状态）。
      *
      * <p>账号启用/禁用需要读到一个已停用账号才能把它重新启用，
@@ -292,7 +360,8 @@ public interface UserMapper extends BaseMapper<UserDO> {
                 role_code,
                 email,
                 status,
-                deleted_at
+                deleted_at,
+                deletion_effective_at
             FROM users
             WHERE user_id = #{userId}
               AND deleted_at IS NULL
@@ -516,12 +585,12 @@ public interface UserMapper extends BaseMapper<UserDO> {
      * 若发生并发处置（另一管理员先改了名），影响 0 行，调用方转 409
      * 「昵称已被并发处置」。只有一方生效，双方结果都可见、可解释。</p>
      *
-     * <p>刻意不走内部写路径之外的校验：处置名包含被拉黑的原昵称词条、长度可到
-     * 81 字，复用本人改昵称的校验会自相矛盾（方案 §5/D5）。</p>
+     * <p>刻意不走本人改昵称的校验：处置名是固定的「违规昵称#16位hex」，
+     * 原昵称已单独收进黑名单；复用本人校验只会自相矛盾（方案 §5/D5）。</p>
      *
      * @param userId  目标用户 ID
      * @param oldName 处置前的昵称（乐观条件，必须与行锁读到的值一致）
-     * @param newName 处置后的昵称（原名#16位标记 或 管理员指定名）
+     * @param newName 处置后的昵称（固定「违规昵称#16位标记」，由服务端生成）
      * @return 受影响行数，1 表示本次处置生效
      */
     @Update("""
@@ -702,6 +771,7 @@ public interface UserMapper extends BaseMapper<UserDO> {
      *
      * @param pattern  已转义并加前后通配符的关键词匹配串；null 表示不按关键词筛选
      * @param keyword  去空格后的原始关键词，用于用户号精确匹配；与 pattern 同时为 null
+     * @param userUuid 账号对外标识精确筛选；null 表示不限，用于从其它管理页跳转定位单个账号
      * @param roleCode 角色编码精确筛选；null 表示不限
      * @param status   账号状态精确筛选；null 表示不限
      * @param beforeId 上一页末条主键，查询比它更小的记录；null 表示第一页
@@ -712,9 +782,10 @@ public interface UserMapper extends BaseMapper<UserDO> {
             <script>
             SELECT
                 user_id, user_uuid, user_no, username, role_code, email,
-                email_verified_at, status, banned_until, created_at
+                email_verified_at, status, banned_until, deletion_effective_at, created_at
             FROM users
             WHERE deleted_at IS NULL
+            <if test="userUuid != null">AND user_uuid = #{userUuid}</if>
             <if test="roleCode != null">AND role_code = #{roleCode}</if>
             <if test="status != null">AND status = #{status}</if>
             <if test="pattern != null">
@@ -732,11 +803,54 @@ public interface UserMapper extends BaseMapper<UserDO> {
     java.util.List<UserDO> selectAdminDirectoryPage(
             @Param("pattern") String pattern,
             @Param("keyword") String keyword,
+            @Param("userUuid") String userUuid,
             @Param("roleCode") String roleCode,
             @Param("status") Integer status,
             @Param("beforeId") Long beforeId,
             @Param("limit") int limit
     );
+
+    /**
+     * 按对外标识批量读取账号摘要列。
+     *
+     * <p>供管理员勾选导出与流水导出使用：账号集合完全来自操作者在页面上勾选的结果，
+     * 顺序由业务层按勾选顺序重排，SQL 不承诺返回顺序。只排除已软删除账号——封禁账号
+     * 仍需能导出其资料与流水，处理申诉时正需要这些数据；因此这里不能复用只查启用账号的
+     * {@code selectIdByUuid}。</p>
+     *
+     * <p>投影字段与 {@link #selectAdminDirectoryPage} 保持一致，保证导出与列表使用同一套
+     * 脱敏转换。调用方必须先限制集合大小并去重，避免生成超长 IN 语句。</p>
+     *
+     * @param userUuids 已去重的账号对外标识集合
+     * @return 未软删除的账号记录；不存在或已注销的标识不会出现在结果中
+     */
+    @Select("""
+            <script>
+            SELECT
+                user_id, user_uuid, user_no, username, role_code, email,
+                email_verified_at, status, banned_until, deletion_effective_at, created_at
+            FROM users
+            WHERE deleted_at IS NULL
+              AND user_uuid IN
+              <foreach collection="userUuids" item="uuid" open="(" separator="," close=")">#{uuid}</foreach>
+            </script>
+            """)
+    java.util.List<UserDO> selectAdminDirectoryByUuids(
+            @Param("userUuids") java.util.List<String> userUuids
+    );
+
+    /**
+     * 按角色读取未注销账号的内部编号，供管理员群发站内信解析收件人。
+     *
+     * <p>只排除已软删除账号：封禁账号仍可能需要接收平台正式告知（例如账号处置说明），
+     * 因此这里不能复用只查启用账号的管理员编号查询。角色编码由业务层按枚举校验，
+     * SQL 只做等值匹配，不拼接客户端输入。</p>
+     *
+     * @param roleCode 角色编码，必须是 RoleCode 中已定义的值
+     * @return 收件人内部编号；没有匹配账号时返回空列表
+     */
+    @Select("SELECT user_id FROM users WHERE deleted_at IS NULL AND role_code = #{roleCode}")
+    java.util.List<Long> selectActiveIdsByRole(@Param("roleCode") String roleCode);
 
     /**
      * 按角色与状态统计未软删除账号数量。
@@ -890,4 +1004,92 @@ public interface UserMapper extends BaseMapper<UserDO> {
             @Param("beforeId") Long beforeId,
             @Param("limit") int limit
     );
+
+    /**
+     * 按用户号、用户名或邮箱为批量导入匹配账号。
+     *
+     * <p>批量导入只更新已有账号，不创建新账号。同一段文本可能既是 A 的用户名、
+     * 又是 B 的邮箱，因此最多取两条用于识别歧义；调用方看到两条时必须拒绝该行，
+     * 让管理员改用唯一的用户号，而不是替用户猜一个目标。</p>
+     *
+     * <p>这里不按状态过滤：封禁账号也要能匹配到，才能整理解封；已软删除账号
+     * 由调用方依据 {@code deleted_at} 单独拒绝，避免操作到已注销身份；注销处理中
+     * 的账号也由调用方依据 {@code deletion_requested_at} 拒绝。</p>
+     *
+     * @param identifier 用户号、用户名或邮箱
+     * @return 0～2 条匹配记录；没有匹配时返回空列表
+     */
+    @Select("""
+            SELECT
+                user_id,
+                user_uuid, user_no, username, role_code, email,
+                status, banned_until, deleted_at, deletion_requested_at
+            FROM users
+            WHERE user_no = CAST(#{identifier} AS BINARY)
+               OR username = #{identifier}
+               OR email = #{identifier}
+            ORDER BY user_id
+            LIMIT 2
+            """)
+    java.util.List<UserDO> selectImportMatches(@Param("identifier") String identifier);
+
+    /**
+     * 统计当前启用的系统管理员数量。
+     *
+     * <p>批量导入封禁最后一组系统管理员前必须复用与单条接口相同的保护，
+     * 否则可以通过一次批量操作把平台锁死。口径与单条封禁一致：未软删除且状态为启用。</p>
+     *
+     * @return 启用中的系统管理员数量
+     */
+    @Select("""
+            SELECT COUNT(*)
+            FROM users
+            WHERE role_code = 'SYSTEM_ADMIN'
+              AND status = 1
+              AND deleted_at IS NULL
+            """)
+    long countEnabledSystemAdmins();
+
+    /**
+     * 统计除目标账号外仍具备管理能力的系统管理员数量。
+     *
+     * <p>供「禁止注销最后一个启用的系统管理员」保护使用。已进入注销冷静期的账号
+     * 到期后必然失去管理身份，因此不能算作剩余管理员；已软删除账号同样排除。
+     * 调用方必须先在事务内锁定目标账号行再调用本查询，否则两个管理员互相注销时
+     * 可能分别看到对方仍在而同时放行，最终无人可管理。</p>
+     *
+     * @param excludeUserId 需要排除的目标用户 ID（正在发起注销的账号）
+     * @return 其余启用、未删除且没有待生效注销申请的系统管理员数量
+     */
+    @Select("""
+            SELECT COUNT(*)
+            FROM users
+            WHERE role_code = 'SYSTEM_ADMIN'
+              AND status = 1
+              AND deleted_at IS NULL
+              AND deletion_effective_at IS NULL
+              AND user_id <> #{excludeUserId}
+            """)
+    long countOtherEnabledSystemAdmins(@Param("excludeUserId") Long excludeUserId);
+
+    /**
+     * 按用户主键批量读取账号摘要。
+     *
+     * <p>供图片黑名单等管理页面把上传者/操作者 ID 解析成可读姓名。不筛
+     * {@code deleted_at}：被封图片可能由已注销账号上传，页面上需要明确显示
+     * 「账号已注销」而不是留一个无法解释的 ID。调用方必须先去重并限制条数，
+     * 本查询不做分页——它只服务于当前页几十条记录的展示补全。</p>
+     *
+     * @param ids 用户主键集合，调用方保证非空且数量受限
+     * @return 账号摘要行；不存在的 ID 不会出现在结果中
+     */
+    @Select("""
+            <script>
+            SELECT user_id, user_uuid, user_no, username, role_code, status, deleted_at
+            FROM users
+            WHERE user_id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            </script>
+            """)
+    java.util.List<UserDO> selectBriefsByIds(@Param("ids") java.util.List<Long> ids);
 }

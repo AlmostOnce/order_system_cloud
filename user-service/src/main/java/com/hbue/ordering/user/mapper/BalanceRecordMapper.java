@@ -8,6 +8,7 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 /**
  * 余额流水数据访问接口。
@@ -72,5 +73,36 @@ public interface BalanceRecordMapper extends BaseMapper<BalanceRecordDO> {
             @Param("userId") Long userId,
             @Param("bizType") String bizType,
             @Param("bizRef") String bizRef
+    );
+
+    /**
+     * 按账号集合读取流水，供管理员勾选导出使用。
+     *
+     * <p>行数上限由业务层传入（多取一条判断是否超限），不在这里做截断；账号集合
+     * 也由业务层先去重并限制个数，避免一次 IN 查询拉取全平台流水。返回顺序固定为
+     * {@code user_id ASC, record_id ASC}：同一账号内按记账先后排列，便于财务对账；
+     * 跨账号的展示顺序由业务层按勾选顺序重排，SQL 顺序只保证账号内稳定。</p>
+     *
+     * <p>封禁账号的流水同样返回：管理员处理申诉与退款核对需要完整历史。已注销账号
+     * 由业务层在解析账号阶段排除，不会进入这里的账号集合。</p>
+     *
+     * @param userIds 已去重的账号内部主键集合
+     * @param limit   业务层给定的取数上限（通常为导出上限 + 1）
+     * @return 流水记录，按账号与记账先后排列，最多 limit 条
+     */
+    @Select("""
+            <script>
+            SELECT record_id, user_id, change_type, amount, balance_after, biz_type, biz_ref,
+                   original_biz_ref, remark, created_at
+            FROM balance_records
+            WHERE user_id IN
+            <foreach collection="userIds" item="userId" open="(" separator="," close=")">#{userId}</foreach>
+            ORDER BY user_id ASC, record_id ASC
+            LIMIT #{limit}
+            </script>
+            """)
+    List<BalanceRecordDO> selectAdminLedgerByUserIds(
+            @Param("userIds") List<Long> userIds,
+            @Param("limit") int limit
     );
 }

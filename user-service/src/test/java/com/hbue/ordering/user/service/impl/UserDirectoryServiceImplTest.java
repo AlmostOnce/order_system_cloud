@@ -87,6 +87,7 @@ class UserDirectoryServiceImplTest {
         when(userMapper.selectAdminDirectoryPage(
                 eq("%ali%"),
                 eq("ali"),
+                isNull(),
                 eq("STALL_MANAGER"),
                 eq(1),
                 isNull(),
@@ -100,6 +101,7 @@ class UserDirectoryServiceImplTest {
         AdminUserPageVO page = service.listDirectory(
                 OPERATOR_ID,
                 "  ali  ",
+                null,
                 "STALL_MANAGER",
                 1,
                 null,
@@ -120,13 +122,13 @@ class UserDirectoryServiceImplTest {
     void shouldRejectUnknownRoleCode() {
         BusinessException exception = assertThrows(
                 BusinessException.class,
-                () -> service.listDirectory(OPERATOR_ID, null, "SUPER_ADMIN", null, null, 20)
+                () -> service.listDirectory(OPERATOR_ID, null, null, "SUPER_ADMIN", null, null, 20)
         );
 
         assertEquals(CommonErrorCode.BAD_REQUEST.code(),
                 exception.getErrorCode().code());
         verify(userMapper, never()).selectAdminDirectoryPage(
-                any(), any(), any(), any(), any(), anyInt());
+                any(), any(), any(), any(), any(), any(), anyInt());
     }
 
     /**
@@ -136,7 +138,7 @@ class UserDirectoryServiceImplTest {
     void shouldRejectInvalidStatus() {
         BusinessException exception = assertThrows(
                 BusinessException.class,
-                () -> service.listDirectory(OPERATOR_ID, null, null, 2, null, 20)
+                () -> service.listDirectory(OPERATOR_ID, null, null, null, 2, null, 20)
         );
 
         assertEquals(CommonErrorCode.BAD_REQUEST.code(),
@@ -150,7 +152,7 @@ class UserDirectoryServiceImplTest {
     void shouldRejectInvalidCursor() {
         BusinessException exception = assertThrows(
                 BusinessException.class,
-                () -> service.listDirectory(OPERATOR_ID, null, null, null, "abc", 20)
+                () -> service.listDirectory(OPERATOR_ID, null, null, null, null, "abc", 20)
         );
 
         assertEquals(CommonErrorCode.BAD_REQUEST.code(),
@@ -163,10 +165,10 @@ class UserDirectoryServiceImplTest {
     @Test
     void shouldEscapeLikeWildcardsInKeyword() {
         when(userMapper.selectAdminDirectoryPage(
-                anyString(), anyString(), isNull(), isNull(), isNull(), anyInt()
+                anyString(), anyString(), isNull(), isNull(), isNull(), isNull(), anyInt()
         )).thenReturn(List.of());
 
-        service.listDirectory(OPERATOR_ID, "a%b_c!", null, null, null, 20);
+        service.listDirectory(OPERATOR_ID, "a%b_c!", null, null, null, null, 20);
 
         verify(userMapper).selectAdminDirectoryPage(
                 eq("%a!%b!_c!!%"),
@@ -174,8 +176,46 @@ class UserDirectoryServiceImplTest {
                 isNull(),
                 isNull(),
                 isNull(),
+                isNull(),
                 eq(21)
         );
+    }
+
+    /**
+     * 深链接带入的账号标识必须作为精确条件原样下传，找不到账号时返回空页不报错。
+     */
+    @Test
+    void shouldLocateSingleAccountByUserUuid() {
+        when(userMapper.selectAdminDirectoryPage(
+                isNull(), isNull(), eq("uuid-9"), isNull(), isNull(), isNull(), eq(21)
+        )).thenReturn(List.of());
+
+        AdminUserPageVO page = service.listDirectory(
+                OPERATOR_ID, null, "  uuid-9  ", null, null, null, 20
+        );
+
+        assertEquals(0, page.items().size());
+        assertFalse(page.hasMore());
+        verify(userMapper).selectAdminDirectoryPage(
+                isNull(), isNull(), eq("uuid-9"), isNull(), isNull(), isNull(), eq(21)
+        );
+    }
+
+    /**
+     * 异常长的账号标识不进入数据库查询。
+     */
+    @Test
+    void shouldRejectOversizedUserUuid() {
+        BusinessException exception = assertThrows(
+                BusinessException.class,
+                () -> service.listDirectory(
+                        OPERATOR_ID, null, "x".repeat(65), null, null, null, 20)
+        );
+
+        assertEquals(CommonErrorCode.BAD_REQUEST.code(),
+                exception.getErrorCode().code());
+        verify(userMapper, never()).selectAdminDirectoryPage(
+                any(), any(), any(), any(), any(), any(), anyInt());
     }
 
     /**

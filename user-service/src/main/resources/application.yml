@@ -92,6 +92,10 @@ spring:
 email:
   verification:
     secret: ${EMAIL_VERIFICATION_SECRET:}
+  activation:
+    # 开通链接落地页：管理端 Vue 的公网地址，路径固定为 /activate。
+    # 链接只返回给管理员复制转交，不发送邮件；未配置时拒绝生成，避免产生打不开的死链接。
+    link-url: ${ACCOUNT_ACTIVATION_LINK_URL:http://localhost:5173/activate}
 
 # 账号注销：冷静期、可放弃余额上限、到期扫描与提醒参数。
 # 冷静期与提醒提前量以小时为单位；扫描默认每 5 分钟执行一次，单批最多 20 人。
