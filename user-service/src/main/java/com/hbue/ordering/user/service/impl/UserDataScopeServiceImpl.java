@@ -112,6 +112,14 @@ public class UserDataScopeServiceImpl
         );
     }
 
+    @Override
+    public List<Long> listManagerIdsByWindow(Long windowId, Long restaurantId) {
+        if (windowId == null || windowId <= 0 || restaurantId == null || restaurantId <= 0) {
+            return List.of();
+        }
+        return baseMapper.selectManagerIdsByWindow(windowId, restaurantId);
+    }
+
     /**
      * 覆盖式替换指定用户的全部数据范围。
      *

@@ -52,6 +52,27 @@ public class UserScopeInternalController {
     }
 
     /**
+     * 反查能管理指定档口的店主与餐厅经理。
+     *
+     * <p>订单服务据此确定商家待办通知的收件人；角色与范围由本服务给出，
+     * 调用方不得自行推导。共享密钥校验失败统一 401。</p>
+     *
+     * @param windowId      档口 ID
+     * @param restaurantId  档口所属餐厅 ID
+     * @param internalToken 服务间共享密钥
+     * @return 收件人用户 ID 列表
+     */
+    @GetMapping("/managers-by-window")
+    public ApiResponse<List<Long>> managersByWindow(
+            @RequestParam("windowId") Long windowId,
+            @RequestParam("restaurantId") Long restaurantId,
+            @RequestHeader(value = "X-Internal-Token", required = false) String internalToken
+    ) {
+        internalScopeTokenVerifier.verify(internalToken);
+        return ApiResponse.success(userDataScopeService.listManagerIdsByWindow(windowId, restaurantId));
+    }
+
+    /**
      * 查询指定用户的数据范围。
      *
      * @param userId        用户 ID
