@@ -16,15 +16,18 @@ import static org.mockito.Mockito.*;
  */
 class OrderPaginationTest {
     private final OrderMapper mapper = mock(OrderMapper.class);
+    private final com.hbue.ordering.order.mapper.OrderItemMapper itemMapper =
+            mock(com.hbue.ordering.order.mapper.OrderItemMapper.class);
     private final com.hbue.ordering.common.core.scope.DataScopeService dataScopeService =
             mock(com.hbue.ordering.common.core.scope.DataScopeService.class);
     private final OrderServiceImpl service = new OrderServiceImpl(null, null, null, null, null, null, null, null, "test");
 
     /**
-     * 注入Mapper与范围判定替身，避免启动Spring或访问其他业务服务。
+     * 注入Mapper、明细查询与范围判定替身，避免启动Spring或访问其他业务服务。
      */
     OrderPaginationTest() {
         ReflectionTestUtils.setField(service, "baseMapper", mapper);
+        ReflectionTestUtils.setField(service, "orderItemMapper", itemMapper);
         ReflectionTestUtils.setField(service, "dataScopeService", dataScopeService);
     }
 
@@ -105,12 +108,16 @@ class OrderPaginationTest {
 
     /**
      * 商家队列按档口分页，状态白名单映射在数据库内完成，响应不返回探测记录。
+     *
+     * <p>队列同时要带菜品明细：本页两单只发起一次批量明细查询，探测用的第三条不查。</p>
      */
     @Test
     void windowQueuePagesWithinOneWindow() {
         when(dataScopeService.canAccessWindow(7L, 9L)).thenReturn(true);
         when(mapper.selectWindowPage(9L, List.of("已支付", "制作中", "待取货"), null, 3))
                 .thenReturn(List.of(queueOrder(10), queueOrder(9), queueOrder(8)));
+        when(itemMapper.selectByOrderIds(List.of(10L, 9L)))
+                .thenReturn(List.of(item(10L, "黄焖鸡", 2), item(10L, "米饭", 1), item(9L, "酸辣粉", 1)));
 
         var page = service.pageByWindow(7L, 9L, "active", null, 2);
 
@@ -118,6 +125,45 @@ class OrderPaginationTest {
         assertEquals("9", page.nextCursor());
         assertTrue(page.hasMore());
         verify(mapper).selectWindowPage(9L, List.of("已支付", "制作中", "待取货"), null, 3);
+        verify(itemMapper).selectByOrderIds(List.of(10L, 9L));
+    }
+
+    /**
+     * 明细按订单分组装配，份数与名称来自订单快照，不逐单回查。
+     */
+    @Test
+    void windowQueueAttachesItemsPerOrder() {
+        when(dataScopeService.canAccessWindow(7L, 9L)).thenReturn(true);
+        when(mapper.selectWindowPage(9L, null, null, 2))
+                .thenReturn(List.of(queueOrder(10), queueOrder(9)));
+        // 第二单只是 hasMore 探测记录，被分页裁掉，因此明细查询只带第一单。
+        when(itemMapper.selectByOrderIds(List.of(10L)))
+                .thenReturn(List.of(item(10L, "黄焖鸡", 2), item(10L, "米饭", 1)));
+
+        var page = service.pageByWindow(7L, 9L, "all", null, 1);
+
+        assertEquals(1, page.items().size());
+        var lines = page.items().getFirst().getItems();
+        assertEquals(2, lines.size());
+        assertEquals("黄焖鸡", lines.get(0).getProductName());
+        assertEquals(2, lines.get(0).getQuantity());
+        assertEquals("米饭", lines.get(1).getProductName());
+        verify(itemMapper).selectByOrderIds(List.of(10L));
+    }
+
+    /**
+     * 空页不发起明细查询，避免生成 {@code IN ()} 这类非法 SQL。
+     */
+    @Test
+    void emptyWindowQueueSkipsItemQuery() {
+        when(dataScopeService.canAccessWindow(7L, 9L)).thenReturn(true);
+        when(mapper.selectWindowPage(9L, null, null, 21)).thenReturn(List.of());
+
+        var page = service.pageByWindow(7L, 9L, "all", null, 20);
+
+        assertFalse(page.hasMore());
+        assertTrue(page.items().isEmpty());
+        verifyNoInteractions(itemMapper);
     }
 
     /**
@@ -169,5 +215,17 @@ class OrderPaginationTest {
         OrderDO order = order(id);
         order.setWindowId(9L);
         return order;
+    }
+
+    /**
+     * 构造最小菜品明细快照；队列只展示名称与份数，金额不参与断言。
+     */
+    private com.hbue.ordering.order.model.OrderItemDO item(long orderId, String name, int quantity) {
+        com.hbue.ordering.order.model.OrderItemDO item = new com.hbue.ordering.order.model.OrderItemDO();
+        item.setOrderId(orderId);
+        item.setProductNameSnapshot(name);
+        item.setQuantity(quantity);
+        item.setLineAmount(java.math.BigDecimal.ZERO);
+        return item;
     }
 }

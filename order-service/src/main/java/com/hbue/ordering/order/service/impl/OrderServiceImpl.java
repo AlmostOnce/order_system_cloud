@@ -1465,8 +1465,43 @@ public class OrderServiceImpl
         }
         List<OrderDO> rows = baseMapper.selectWindowPage(windowId, statuses, beforeId, limit + 1);
         boolean hasMore = rows.size() > limit;
-        List<OrderDetailVO> items = rows.stream().limit(limit).map(OrderDetailVO::from).toList();
-        String nextCursor = hasMore ? Long.toString(items.getLast().getOrderId()) : null;
-        return new OrderPageVO(items, nextCursor, hasMore);
+        // 多取的一条只用于判断 hasMore，不进入响应，也不进入明细查询。
+        List<OrderDO> pageRows = rows.stream().limit(limit).toList();
+        // 商家出餐必须知道做什么菜，队列因此按页批量装配明细；顾客分页保持摘要口径不变。
+        Map<Long, List<OrderItemDO>> itemsByOrder = loadItemsByOrder(pageRows);
+        List<OrderDetailVO> orders = pageRows.stream()
+                .map(row -> OrderDetailVO.from(
+                        row,
+                        null,
+                        itemsByOrder.getOrDefault(row.getOrderId(), List.of())))
+                .toList();
+        String nextCursor = hasMore ? Long.toString(orders.getLast().getOrderId()) : null;
+        return new OrderPageVO(orders, nextCursor, hasMore);
+    }
+
+    /**
+     * 按本页订单批量装载菜品明细。
+     *
+     * <p>一次 {@code IN} 查询覆盖整页（服务端上限 50 条），不逐单回查，避免出餐高峰把
+     * 队列页变成 N+1。空页直接返回空映射，不生成非法 SQL。明细来自订单快照，
+     * 只用于展示菜品与份数，不参与金额重算。</p>
+     *
+     * @param orders 本页订单，可为空
+     * @return 订单主键到明细列表的映射；无明细的订单不出现在映射中
+     */
+    private Map<Long, List<OrderItemDO>> loadItemsByOrder(List<OrderDO> orders) {
+        if (orders.isEmpty()) {
+            return Map.of();
+        }
+        List<Long> orderIds = orders.stream().map(OrderDO::getOrderId).toList();
+        List<OrderItemDO> rows = orderItemMapper.selectByOrderIds(orderIds);
+        if (rows == null || rows.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, List<OrderItemDO>> grouped = new HashMap<>();
+        for (OrderItemDO row : rows) {
+            grouped.computeIfAbsent(row.getOrderId(), key -> new ArrayList<>()).add(row);
+        }
+        return grouped;
     }
 }
