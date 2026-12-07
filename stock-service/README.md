@@ -222,6 +222,7 @@
 
 ## 关联文档
 
+- [`docs/STOCK_PERFORMANCE_PLAN.md`](../docs/STOCK_PERFORMANCE_PLAN.md)：扣减性能优化方案（预扣前置三段式 + 先记账后扣减）的设计定稿、陷阱与否决方案论证；实施后需同步回填验收记录。
 - `order-service/README.md`：下单/取消/退款中的库存调用时序。
 - `product-service/README.md`：库存聚合展示。
 - 根 README「跨模块业务链路」：下单扣减 Seata 链路。
