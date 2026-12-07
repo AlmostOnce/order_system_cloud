@@ -16,12 +16,12 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 /**
- * 店铺及菜品图片管理接口；角色门禁沿用目录管理，具体窗口范围由Service再次校验。
+ * 店铺及菜品图片管理接口；档口图片两者可维护，菜品图片只归店主。
+ * 具体窗口范围由 Service 再次校验。
  */
 @Validated
 @RestController
 @RequestMapping("/products/admin")
-@PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER')")
 public class ProductImageController {
     /**
      * 复用目录管理服务，图片操作沿用相同的经营范围、事务与缓存失效规则。
@@ -39,6 +39,7 @@ public class ProductImageController {
      * 完整替换店铺图片，不覆盖名称等字段；操作者来自JWT，禁止客户端指定店主身份。
      */
     @PutMapping("/windows/{windowId}/images")
+    @PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER')")
     @Audited(action = "WINDOW_IMAGES_REPLACE", targetType = "WINDOW", targetId = "#windowId")
     public ApiResponse<WindowAdminVO> gallery(@AuthenticationPrincipal Jwt jwt,
                                               @PathVariable("windowId") @Positive Long windowId, @Valid @RequestBody WindowImagesRequest request) {
@@ -49,6 +50,7 @@ public class ProductImageController {
      * 兼容旧单图入口：更新封面时保留其余展示图片，最多五张规则同样适用。
      */
     @PutMapping("/windows/{windowId}/image")
+    @PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER')")
     @Audited(action = "WINDOW_IMAGE_UPDATE", targetType = "WINDOW", targetId = "#windowId")
     public ApiResponse<WindowAdminVO> window(@AuthenticationPrincipal Jwt jwt,
                                              @PathVariable("windowId") @Positive Long windowId, @Valid @RequestBody ImageFileRequest request) {
@@ -57,9 +59,10 @@ public class ProductImageController {
     }
 
     /**
-     * 菜品仍使用单图；只扩展店铺图片，不改变菜品原有保存契约。
+     * 菜品图片属于菜单内容，只能由店主更换；餐厅经理只读菜单，不能改图。
      */
     @PutMapping("/products/{productId}/image")
+    @PreAuthorize("hasRole('STALL_MANAGER')")
     @Audited(action = "PRODUCT_IMAGE_UPDATE", targetType = "PRODUCT", targetId = "#productId")
     public ApiResponse<ProductAdminVO> product(@AuthenticationPrincipal Jwt jwt,
                                                @PathVariable("productId") @Positive Long productId, @Valid @RequestBody ImageFileRequest request) {

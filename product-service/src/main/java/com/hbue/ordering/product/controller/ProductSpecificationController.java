@@ -17,13 +17,12 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 /**
- * Vue管理端规格接口；只允许店主和餐厅经理，服务层再按JWT用户核对商品所属窗口的数据范围。
+ * Vue管理端规格接口；列表两者可读，保存只归店主，服务层再按 JWT 用户核对商品所属窗口的数据范围。
  */
 @Validated
 @RestController
 @Tag(name = "商品规格管理接口")
 @RequestMapping("/products/admin/products/{productId}/specifications")
-@PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER')")
 public class ProductSpecificationController {
     /**
      * 规格服务；Controller不直接访问Mapper，避免绕过范围和事务。
@@ -41,6 +40,7 @@ public class ProductSpecificationController {
      * 读取启用配置；停用记录不暴露给管理表单，空配置返回空数组。
      */
     @GetMapping
+    @PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER')")
     public ApiResponse<List<ProductSpecificationGroupVO>> get(
             @AuthenticationPrincipal Jwt jwt, @PathVariable("productId") @Positive Long productId) {
         return ApiResponse.success(specifications.get(Long.valueOf(jwt.getSubject()), productId));
@@ -50,6 +50,7 @@ public class ProductSpecificationController {
      * 完整替换启用配置；请求校验失败或范围越权时不会写入任何记录。
      */
     @PutMapping
+    @PreAuthorize("hasRole('STALL_MANAGER')")
     @Audited(action = "PRODUCT_SPECIFICATION_REPLACE", targetType = "PRODUCT", targetId = "#productId")
     public ApiResponse<List<ProductSpecificationGroupVO>> replace(
             @AuthenticationPrincipal Jwt jwt, @PathVariable("productId") @Positive Long productId,

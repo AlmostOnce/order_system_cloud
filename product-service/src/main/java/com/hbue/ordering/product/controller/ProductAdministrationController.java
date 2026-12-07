@@ -23,7 +23,8 @@ import java.util.List;
 /**
  * 窗口、分类和菜品管理接口。
  *
- * <p>角色门禁只放行档口负责人与餐厅经理；技术角色 {@code SYSTEM_ADMIN}
+ * <p>角色门禁按操作区分：档口负责人可维护档口与菜单的全部字段；餐厅经理可维护档口资料、
+ * 启停与营业状态，菜单只读，且仅保留单品紧急下架权。技术角色 {@code SYSTEM_ADMIN}
  * 不参与业务数据管理。每个接口还会把当前操作者传给 Service，
  * 由 Service 完成数据范围校验（档口、菜单属公开资源，越权返回 403）。</p>
  *
@@ -34,7 +35,6 @@ import java.util.List;
 @RestController
 @Tag(name = "商品管理接口")
 @RequestMapping("/products/admin")
-@PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER')")
 public class ProductAdministrationController {
 
     /**
@@ -60,6 +60,7 @@ public class ProductAdministrationController {
      * @return 窗口列表
      */
     @GetMapping("/windows")
+    @PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER')")
     public ApiResponse<List<WindowAdminVO>> listWindows(
             @AuthenticationPrincipal Jwt jwt
     ) {
@@ -76,6 +77,7 @@ public class ProductAdministrationController {
      * @return 新建窗口
      */
     @PostMapping("/windows")
+    @PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER')")
     @Audited(action = "WINDOW_CREATE", targetType = "WINDOW")
     public ApiResponse<WindowAdminVO> createWindow(
             @AuthenticationPrincipal Jwt jwt,
@@ -98,6 +100,7 @@ public class ProductAdministrationController {
      * @return 更新后的窗口
      */
     @PutMapping("/windows/{windowId}")
+    @PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER')")
     @Audited(action = "WINDOW_UPDATE", targetType = "WINDOW", targetId = "#windowId")
     public ApiResponse<WindowAdminVO> updateWindow(
             @AuthenticationPrincipal Jwt jwt,
@@ -121,6 +124,7 @@ public class ProductAdministrationController {
      * @return 空成功响应
      */
     @DeleteMapping("/windows/{windowId}")
+    @PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER')")
     @Audited(action = "WINDOW_DISABLE", targetType = "WINDOW", targetId = "#windowId")
     public ApiResponse<Void> disableWindow(
             @AuthenticationPrincipal Jwt jwt,
@@ -138,6 +142,7 @@ public class ProductAdministrationController {
      * @return 分类列表
      */
     @GetMapping("/windows/{windowId}/categories")
+    @PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER')")
     public ApiResponse<List<ProductCategoryAdminVO>> listCategories(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("windowId") @Positive Long windowId
@@ -159,6 +164,7 @@ public class ProductAdministrationController {
      * @return 新建分类
      */
     @PostMapping("/windows/{windowId}/categories")
+    @PreAuthorize("hasRole('STALL_MANAGER')")
     @Audited(action = "CATEGORY_CREATE", targetType = "CATEGORY")
     public ApiResponse<ProductCategoryAdminVO> createCategory(
             @AuthenticationPrincipal Jwt jwt,
@@ -183,6 +189,7 @@ public class ProductAdministrationController {
      * @return 更新后的分类
      */
     @PutMapping("/categories/{categoryId}")
+    @PreAuthorize("hasRole('STALL_MANAGER')")
     @Audited(action = "CATEGORY_UPDATE", targetType = "CATEGORY", targetId = "#categoryId")
     public ApiResponse<ProductCategoryAdminVO> updateCategory(
             @AuthenticationPrincipal Jwt jwt,
@@ -206,6 +213,7 @@ public class ProductAdministrationController {
      * @return 空成功响应
      */
     @DeleteMapping("/categories/{categoryId}")
+    @PreAuthorize("hasRole('STALL_MANAGER')")
     @Audited(action = "CATEGORY_DISABLE", targetType = "CATEGORY", targetId = "#categoryId")
     public ApiResponse<Void> disableCategory(
             @AuthenticationPrincipal Jwt jwt,
@@ -226,6 +234,7 @@ public class ProductAdministrationController {
      * @return 菜品列表
      */
     @GetMapping("/windows/{windowId}/products")
+    @PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER')")
     public ApiResponse<List<ProductAdminVO>> listProducts(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("windowId") @Positive Long windowId
@@ -247,6 +256,7 @@ public class ProductAdministrationController {
      * @return 新建菜品
      */
     @PostMapping("/windows/{windowId}/products")
+    @PreAuthorize("hasRole('STALL_MANAGER')")
     @Audited(action = "PRODUCT_CREATE", targetType = "PRODUCT")
     public ApiResponse<ProductAdminVO> createProduct(
             @AuthenticationPrincipal Jwt jwt,
@@ -270,6 +280,7 @@ public class ProductAdministrationController {
      * @return 菜品详情
      */
     @GetMapping("/products/{productId}")
+    @PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER')")
     public ApiResponse<ProductAdminVO> getProduct(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable("productId") @Positive Long productId
@@ -291,6 +302,7 @@ public class ProductAdministrationController {
      * @return 更新后的菜品
      */
     @PutMapping("/products/{productId}")
+    @PreAuthorize("hasRole('STALL_MANAGER')")
     @Audited(action = "PRODUCT_UPDATE", targetType = "PRODUCT", targetId = "#productId")
     public ApiResponse<ProductAdminVO> updateProduct(
             @AuthenticationPrincipal Jwt jwt,
@@ -307,13 +319,18 @@ public class ProductAdministrationController {
     }
 
     /**
-     * 下架菜品。
+     * 下架菜品（软下架，不是物理删除）。
+     *
+     * <p>这是餐厅经理在菜单上唯一的写权限：发现违规或售罄菜品时可紧急下架。
+     * 记录保留、历史订单不受影响，重复调用幂等；上架仍只能由店主走
+     * {@code PUT /products/{productId}}，经理调用该接口会被 403 拒绝。</p>
      *
      * @param jwt       当前登录操作者 JWT
      * @param productId 菜品 ID
      * @return 空成功响应
      */
     @DeleteMapping("/products/{productId}")
+    @PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER')")
     @Audited(action = "PRODUCT_DISABLE", targetType = "PRODUCT", targetId = "#productId")
     public ApiResponse<Void> disableProduct(
             @AuthenticationPrincipal Jwt jwt,
