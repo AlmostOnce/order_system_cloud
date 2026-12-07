@@ -5,7 +5,7 @@ import com.hbue.ordering.order.dto.request.OrderPickupVerifyRequest;
 import com.hbue.ordering.order.service.OrderPickupService;
 import com.hbue.ordering.order.vo.OrderPickupCodeVO;
 import com.hbue.ordering.order.vo.OrderPickupQrCodeVO;
-import com.hbue.ordering.order.vo.OrderStatusVO;
+import com.hbue.ordering.order.vo.PickupVerifyVO;
 import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -41,9 +41,15 @@ public class OrderPickupController {
                 pickup.getOwnPickupQrCode(Long.valueOf(jwt.getSubject()), orderId)));
     }
 
+    /**
+     * 商家核销取餐码。
+     *
+     * <p>成功后返回订单号与菜品明细，供交付时当场核对；失败统一返回
+     * "取餐码无效或订单不可核销"，响应中不含任何订单内容。</p>
+     */
     @PostMapping("/pickup/verify")
     @PreAuthorize("hasAnyRole('STALL_MANAGER','RESTAURANT_MANAGER')")
-    public ApiResponse<OrderStatusVO> verify(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody OrderPickupVerifyRequest request) {
+    public ApiResponse<PickupVerifyVO> verify(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody OrderPickupVerifyRequest request) {
         return ApiResponse.success(pickup.verifyPickup(Long.valueOf(jwt.getSubject()), request.pickupCode()));
     }
 }
