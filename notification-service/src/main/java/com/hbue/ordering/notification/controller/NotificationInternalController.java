@@ -5,11 +5,13 @@ import com.hbue.ordering.common.web.security.InternalScopeTokenVerifier;
 import com.hbue.ordering.notification.dto.AdminReportNotificationRequest;
 import com.hbue.ordering.notification.dto.BroadcastNotificationRequest;
 import com.hbue.ordering.notification.dto.CouponExpiryNotificationRequest;
+import com.hbue.ordering.notification.dto.MerchantNotificationRequest;
 import com.hbue.ordering.notification.dto.ReviewDiscussionNotificationRequest;
 import com.hbue.ordering.notification.dto.SupportReplyNotificationRequest;
 import com.hbue.ordering.notification.dto.SupportStatusNotificationRequest;
 import com.hbue.ordering.notification.dto.ViolationWarningNotificationRequest;
 import com.hbue.ordering.notification.service.impl.AdminBroadcastNotificationService;
+import com.hbue.ordering.notification.service.impl.MerchantNotificationService;
 import com.hbue.ordering.notification.service.impl.AdminReportNotificationService;
 import com.hbue.ordering.notification.service.impl.CouponExpiryNotificationService;
 import com.hbue.ordering.notification.service.impl.ReviewDiscussionNotificationService;
@@ -72,6 +74,11 @@ public class NotificationInternalController {
     private final AdminBroadcastNotificationService adminBroadcastNotificationService;
 
     /**
+     * 商家待办通知业务服务。
+     */
+    private final MerchantNotificationService merchantNotificationService;
+
+    /**
      * 创建通知内部接口控制器。
      *
      * @param supportNotificationService           支持回复通知业务服务
@@ -81,6 +88,7 @@ public class NotificationInternalController {
      * @param violationNotificationService         平台治理警告通知业务服务
      * @param adminReportNotificationService       举报受理通知业务服务
      * @param adminBroadcastNotificationService    管理员群发站内信业务服务
+     * @param merchantNotificationService          商家待办通知业务服务
      */
     public NotificationInternalController(SupportNotificationService supportNotificationService,
                                           InternalScopeTokenVerifier internalScopeTokenVerifier,
@@ -88,7 +96,8 @@ public class NotificationInternalController {
                                           ReviewDiscussionNotificationService reviewDiscussionNotificationService,
                                           ViolationNotificationService violationNotificationService,
                                           AdminReportNotificationService adminReportNotificationService,
-                                          AdminBroadcastNotificationService adminBroadcastNotificationService) {
+                                          AdminBroadcastNotificationService adminBroadcastNotificationService,
+                                          MerchantNotificationService merchantNotificationService) {
         this.supportNotificationService = supportNotificationService;
         this.internalScopeTokenVerifier = internalScopeTokenVerifier;
         this.couponExpiryNotificationService = couponExpiryNotificationService;
@@ -96,6 +105,7 @@ public class NotificationInternalController {
         this.violationNotificationService = violationNotificationService;
         this.adminReportNotificationService = adminReportNotificationService;
         this.adminBroadcastNotificationService = adminBroadcastNotificationService;
+        this.merchantNotificationService = merchantNotificationService;
     }
 
     /**
@@ -226,5 +236,24 @@ public class NotificationInternalController {
             @RequestBody BroadcastNotificationRequest request) {
         internalScopeTokenVerifier.verify(internalToken);
         return ApiResponse.success(adminBroadcastNotificationService.send(request));
+    }
+
+    /**
+     * 写入一条商家待办站内信（新订单 / 退款待审批）。
+     *
+     * <p>收件人由订单服务按档口管理范围解析后逐人调用；事件标识必须稳定，
+     * 同一收件人的重复投递由通知表唯一键吸收。</p>
+     *
+     * @param internalToken 服务间共享密钥
+     * @param request       收件人、事件标识与订单摘要
+     * @return 处理成功响应
+     */
+    @PostMapping("/merchant")
+    public ApiResponse<Void> merchant(
+            @RequestHeader(value = "X-Internal-Token", required = false) String internalToken,
+            @RequestBody MerchantNotificationRequest request) {
+        internalScopeTokenVerifier.verify(internalToken);
+        merchantNotificationService.send(request);
+        return ApiResponse.success(null);
     }
 }

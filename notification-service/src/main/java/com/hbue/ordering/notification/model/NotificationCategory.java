@@ -6,8 +6,8 @@ package com.hbue.ordering.notification.model;
  * <p>编码同时写入 notification_preferences.category，并参与未读统计的 SQL 匹配：
  * ORDER 对应通知类型 ORDER_STATUS；SUPPORT 对应 SUPPORT_REPLY 与 SUPPORT_STATUS；
  * COUPON 对应 COUPON_EXPIRING；CHAT 对应商家聊天的未读角标与实时提示；
- * REVIEW 对应 REVIEW_DISCUSSION 评价评论提醒。编码一旦发布即被数据库记录引用，
- * 不得随意修改，新增分类时需同步补充通知类型映射。</p>
+ * REVIEW 对应 REVIEW_DISCUSSION 评价评论提醒；MERCHANT 对应商家新单与退款待审批。
+ * 编码一旦发布即被数据库记录引用，不得随意修改，新增分类时需同步补充通知类型映射。</p>
  *
  * <p>默认开启：数据库中缺少某分类记录时按开启处理，只有用户显式关闭才落库。
  * 关闭只抑制提醒（实时提示、未读角标），通知记录与聊天消息本身继续保留。</p>
@@ -49,6 +49,16 @@ public enum NotificationCategory {
      * 已写入的通知记录仍在消息中心保留。</p>
      */
     REVIEW("REVIEW", "评价互动提醒", "评价被评论、评论被回复时提醒"),
+
+    /**
+     * 商家待办提醒：新订单待接单、退款待审批等需要店主处理的事件。
+     *
+     * <p>与学生侧订单通知分开：{@code ORDER} 是"我的订单到哪了"，收件人是下单学生；
+     * {@code MERCHANT} 是"有事要处理"，收件人由 user-service 按档口管理范围反查。
+     * 只有商家角色会在设置页看到本分类；关闭只抑制实时提示与未读角标，
+     * 通知记录照常落库，可在消息中心查看。</p>
+     */
+    MERCHANT("MERCHANT", "商家待办提醒", "新订单、退款待审批等需要处理的事件"),
 
     /**
      * 平台治理通知：违规处罚警告等由平台管理动作产生的告知消息。
