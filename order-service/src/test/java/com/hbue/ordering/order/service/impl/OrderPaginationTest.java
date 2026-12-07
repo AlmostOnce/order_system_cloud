@@ -20,7 +20,9 @@ class OrderPaginationTest {
             mock(com.hbue.ordering.order.mapper.OrderItemMapper.class);
     private final com.hbue.ordering.common.core.scope.DataScopeService dataScopeService =
             mock(com.hbue.ordering.common.core.scope.DataScopeService.class);
-    private final OrderServiceImpl service = new OrderServiceImpl(null, null, null, null, null, null, null, null, "test");
+    private final OrderServiceImpl service = new OrderServiceImpl(
+            null, null, null, null, null, null, null, null, "test",
+            mock(com.hbue.ordering.order.service.MerchantNotificationPublisher.class));
 
     /**
      * 注入Mapper、明细查询与范围判定替身，避免启动Spring或访问其他业务服务。

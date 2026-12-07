@@ -35,7 +35,8 @@ class OrderRefundServiceTest {
     private final RefundActionMapper actions = mock(RefundActionMapper.class);
     private final DataScopeService scopes = mock(DataScopeService.class);
     private final PaymentRefundClient payments = mock(PaymentRefundClient.class);
-    private final OrderRefundServiceImpl service = new OrderRefundServiceImpl(orders, items, refunds, actions, scopes, payments, mock(OrderNotificationOutboxWriter.class), "internal-test", false, mock(RecommendationPurchaseOutboxWriter.class), mock(PlatformTransactionManager.class));
+    private final OrderRefundServiceImpl service = new OrderRefundServiceImpl(orders, items, refunds, actions, scopes, payments, mock(OrderNotificationOutboxWriter.class), "internal-test", false, mock(RecommendationPurchaseOutboxWriter.class), mock(PlatformTransactionManager.class),
+            mock(com.hbue.ordering.order.service.MerchantNotificationPublisher.class));
     private final RefundApplyRequest request = new RefundApplyRequest(12L, 1, "少一份");
 
     /**

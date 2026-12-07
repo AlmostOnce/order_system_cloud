@@ -18,6 +18,7 @@ import com.hbue.ordering.order.model.OrderRefundDO;
 import com.hbue.ordering.order.model.RefundActionDO;
 import com.hbue.ordering.order.notification.OrderNotificationEvent;
 import com.hbue.ordering.order.notification.OrderNotificationOutboxWriter;
+import com.hbue.ordering.order.service.MerchantNotificationPublisher;
 import com.hbue.ordering.order.service.OrderRefundService;
 import com.hbue.ordering.order.service.RecommendationPurchaseOutboxWriter;
 import com.hbue.ordering.order.util.RefundRules;
@@ -65,6 +66,9 @@ public class OrderRefundServiceImpl implements OrderRefundService {
      */
     private final TransactionTemplate transactions;
 
+    /** 商家待办通知投递器：只有需要商家审批的退款才推送。 */
+    private final MerchantNotificationPublisher merchantNotifications;
+
     /**
      * 注入订单本地事实、远程退款能力及Outbox；推荐写入失败会回滚本次订单确认，资金由原退款号幂等核对。
      *
@@ -73,7 +77,8 @@ public class OrderRefundServiceImpl implements OrderRefundService {
     public OrderRefundServiceImpl(OrderMapper orders, OrderItemMapper items, OrderRefundMapper refunds, RefundActionMapper actions,
                                   DataScopeService scopes, PaymentRefundClient payments, OrderNotificationOutboxWriter notifications,
                                   @Value("${internal.scope.token:}") String token, @Value("${notification.order-events.enabled:false}") boolean notifyEnabled,
-                                  RecommendationPurchaseOutboxWriter recommendationOutbox, PlatformTransactionManager manager) {
+                                  RecommendationPurchaseOutboxWriter recommendationOutbox, PlatformTransactionManager manager,
+                                  MerchantNotificationPublisher merchantNotifications) {
         this.orders = orders;
         this.items = items;
         this.refunds = refunds;
@@ -85,6 +90,7 @@ public class OrderRefundServiceImpl implements OrderRefundService {
         this.notifyEnabled = notifyEnabled;
         this.recommendationOutbox = recommendationOutbox;
         this.transactions = new TransactionTemplate(manager);
+        this.merchantNotifications = merchantNotifications;
     }
 
     /**
@@ -119,7 +125,12 @@ public class OrderRefundServiceImpl implements OrderRefundService {
                 || !"BALANCE".equals(fact.getData().channelCode()) || fact.getData().paidAmount() == null || fact.getData().paidAmount().compareTo(snapshotPayable) != 0)
             throw bad("实际支付记录尚未确认，暂不能申请退款");
         // 显式事务只包裹加锁后的本地校验与写入；lambda 抛出的业务异常会触发整体回滚。
-        return transactions.execute(status -> applyLocked(userId, orderId, key, request, snapshotPayable));
+        RefundVO result = transactions.execute(status -> applyLocked(userId, orderId, key, request, snapshotPayable));
+        // 未接单订单由平台自动同意，不产生商家待办；只有 PENDING 才需要店主审批。
+        if (result != null && "PENDING".equals(result.status())) {
+            merchantNotifications.refundPending(snapshot, result.amount());
+        }
+        return result;
     }
 
     /**

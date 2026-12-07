@@ -22,6 +22,7 @@ import com.hbue.ordering.order.model.OrderDO;
 import com.hbue.ordering.order.model.OrderItemDO;
 import com.hbue.ordering.order.notification.CancellationNotificationTcc;
 import com.hbue.ordering.order.recommendation.OrderSpecificationSnapshot;
+import com.hbue.ordering.order.service.MerchantNotificationPublisher;
 import com.hbue.ordering.order.service.OrderPersistenceService;
 import com.hbue.ordering.order.service.OrderService;
 import com.hbue.ordering.order.vo.OrderDetailVO;
@@ -143,6 +144,9 @@ public class OrderServiceImpl
      */
     private final String internalScopeToken;
 
+    /** 商家待办通知投递器；订单支付成功后提示店主接单。 */
+    private final MerchantNotificationPublisher merchantNotifications;
+
     private com.hbue.ordering.order.feign.PaymentCloseClient paymentClose;
 
     @Autowired
@@ -171,6 +175,7 @@ public class OrderServiceImpl
      * @param stockServiceClient      库存服务内部扣减客户端
      * @param couponServiceClient     优惠券服务内部锁定与释放客户端
      * @param internalScopeToken      服务间内部接口共享密钥
+     * @param merchantNotifications   商家待办通知投递器
      */
     public OrderServiceImpl(
             UserServiceClient userServiceClient,
@@ -181,7 +186,8 @@ public class OrderServiceImpl
             ManagementAuditLogger auditLogger,
             StockServiceClient stockServiceClient,
             CouponServiceClient couponServiceClient,
-            @Value("${internal.scope.token:}") String internalScopeToken
+            @Value("${internal.scope.token:}") String internalScopeToken,
+            MerchantNotificationPublisher merchantNotifications
     ) {
         this.userServiceClient = userServiceClient;
         this.productServiceClient = productServiceClient;
@@ -192,6 +198,7 @@ public class OrderServiceImpl
         this.stockServiceClient = stockServiceClient;
         this.couponServiceClient = couponServiceClient;
         this.internalScopeToken = internalScopeToken;
+        this.merchantNotifications = merchantNotifications;
     }
 
     /**
@@ -971,6 +978,8 @@ public class OrderServiceImpl
     private OrderStatusVO persistPaidTransition(OrderDO order, java.time.LocalDateTime paidAt) {
         boolean updated = orderPersistenceService.markPaidIfUnchanged(order.getOrderId(), order.getVersion(), paidAt);
         if (!updated) throw invalidStatusTransition();
+        // 只有条件更新赢家才发布商家待办；重复回调与并发输家不再通知。
+        merchantNotifications.newOrder(order);
         return OrderStatusVO.builder().orderId(order.getOrderId()).status(OrderStatus.PAID.getLabel()).build();
     }
 

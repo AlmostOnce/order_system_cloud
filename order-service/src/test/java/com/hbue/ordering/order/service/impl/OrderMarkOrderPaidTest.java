@@ -77,7 +77,8 @@ class OrderMarkOrderPaidTest {
                 auditLogger,
                 stockServiceClient,
                 null,
-                "test-internal-token"
+                "test-internal-token",
+                mock(com.hbue.ordering.order.service.MerchantNotificationPublisher.class)
         );
         ReflectionTestUtils.setField(orderService, "baseMapper", orderMapper);
     }

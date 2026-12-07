@@ -96,7 +96,8 @@ class OrderStatusServiceTest {
                 auditLogger,
                 stockServiceClient,
                 couponServiceClient,
-                "test-internal-token"
+                "test-internal-token",
+                mock(com.hbue.ordering.order.service.MerchantNotificationPublisher.class)
         );
         ReflectionTestUtils.setField(orderService, "baseMapper", orderMapper);
         orderService.setPaymentClose(paymentClose);

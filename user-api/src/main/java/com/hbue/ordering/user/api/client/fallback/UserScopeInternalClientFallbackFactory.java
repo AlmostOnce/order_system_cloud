@@ -4,6 +4,7 @@ import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessExceptions;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.user.api.client.UserScopeInternalClient;
+import com.hbue.ordering.user.api.vo.UserScopeVO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.cloud.openfeign.FallbackFactory;
@@ -45,9 +46,18 @@ public class UserScopeInternalClientFallbackFactory
         // 范围查询失败属于系统故障，记录异常便于排查。
         log.error("调用 user-service 查询数据范围失败", cause);
 
-        return (userId, internalToken) -> ApiResponse.failure(
-                CommonErrorCode.SERVICE_UNAVAILABLE,
-                "用户服务暂时不可用"
-        );
+        return new UserScopeInternalClient() {
+            @Override
+            public ApiResponse<UserScopeVO> getScopes(Long userId, String internalToken) {
+                return ApiResponse.failure(CommonErrorCode.SERVICE_UNAVAILABLE, "用户服务暂时不可用");
+            }
+
+            @Override
+            public ApiResponse<java.util.List<Long>> managersByWindow(
+                    Long windowId, Long restaurantId, String internalToken) {
+                // 收件人解析失败不能降级成「没有收件人」让订单流程继续，返回服务不可用由调用方跳过通知。
+                return ApiResponse.failure(CommonErrorCode.SERVICE_UNAVAILABLE, "用户服务暂时不可用");
+            }
+        };
     }
 }

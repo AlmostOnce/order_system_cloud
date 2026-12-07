@@ -7,6 +7,9 @@ import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
+
+import java.util.List;
 
 /**
  * 用户数据范围内部调用客户端。
@@ -36,6 +39,24 @@ public interface UserScopeInternalClient {
     @GetMapping("/internal/users/{userId}/scopes")
     ApiResponse<UserScopeVO> getScopes(
             @PathVariable("userId") Long userId,
+            @RequestHeader("X-Internal-Token") String internalToken
+    );
+
+    /**
+     * 反查能管理指定档口的店主与餐厅经理。
+     *
+     * <p>订单服务据此解析商家待办通知的收件人。角色与范围由 user-service 判定，
+     * 调用方不能把查询失败解释为空收件人后继续伪造授权。</p>
+     *
+     * @param windowId      档口 ID
+     * @param restaurantId  档口所属餐厅 ID
+     * @param internalToken 服务间共享密钥
+     * @return 收件人用户 ID 列表
+     */
+    @GetMapping("/internal/users/managers-by-window")
+    ApiResponse<List<Long>> managersByWindow(
+            @RequestParam("windowId") Long windowId,
+            @RequestParam("restaurantId") Long restaurantId,
             @RequestHeader("X-Internal-Token") String internalToken
     );
 }

@@ -93,7 +93,8 @@ class OrderServiceImplTest {
                 auditLogger,
                 stockServiceClient,
                 couponServiceClient,
-                "test-internal-token"
+                "test-internal-token",
+                mock(com.hbue.ordering.order.service.MerchantNotificationPublisher.class)
         );
         ReflectionTestUtils.setField(orderService, "baseMapper", orderMapper);
         // 默认库存扣减成功；不关心库存的用例不会因此产生多余打桩失败。
