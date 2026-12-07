@@ -34,7 +34,10 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 /**
  * 窗口、分类和菜品管理业务实现。
@@ -142,7 +145,7 @@ public class ProductAdministrationServiceImpl
         searchOutbox.recordWindow(windowId);
         evictActiveWindowsAfterCommit();
         evictWindowMenuAfterCommit(windowId);
-        return toWindowVO(requireWindow(windowId));
+        return withRestaurantName(toWindowVO(requireWindow(windowId)));
     }
 
     /**
@@ -159,7 +162,7 @@ public class ProductAdministrationServiceImpl
         searchOutbox.recordWindow(windowId);
         evictActiveWindowsAfterCommit();
         evictWindowMenuAfterCommit(windowId);
-        return toWindowVO(requireWindow(windowId));
+        return withRestaurantName(toWindowVO(requireWindow(windowId)));
     }
 
     /**
@@ -218,6 +221,8 @@ public class ProductAdministrationServiceImpl
                 results.add(toWindowVO(window));
             }
         }
+        // 餐厅名一次批量补齐：档口负责人没有餐厅接口权限，无法自行把 ID 换成名称。
+        fillRestaurantNames(results);
         return results;
     }
 
@@ -264,7 +269,7 @@ public class ProductAdministrationServiceImpl
         DiningWindowDO persistedWindow = diningWindowMapper.selectById(
                 window.getWindowId()
         );
-        return toWindowVO(persistedWindow == null ? window : persistedWindow);
+        return withRestaurantName(toWindowVO(persistedWindow == null ? window : persistedWindow));
     }
 
     /**
@@ -314,7 +319,7 @@ public class ProductAdministrationServiceImpl
         // 窗口信息变更后失效启用窗口列表缓存与窗口菜单缓存（均待事务提交后执行）。
         evictActiveWindowsAfterCommit();
         evictWindowMenuAfterCommit(windowId);
-        return toWindowVO(requireWindow(windowId));
+        return withRestaurantName(toWindowVO(requireWindow(windowId)));
     }
 
     /**
@@ -853,6 +858,49 @@ public class ProductAdministrationServiceImpl
      * @param window 窗口数据
      * @return 窗口管理视图
      */
+    /**
+     * 给单个档口补上所属餐厅名称，供详情、新建、修改等单条返回使用。
+     *
+     * @param window 待补齐的档口视图
+     * @return 同一个视图对象，便于链式返回
+     */
+    private WindowAdminVO withRestaurantName(WindowAdminVO window) {
+        fillRestaurantNames(List.of(window));
+        return window;
+    }
+
+    /**
+     * 批量补齐档口所属餐厅名称。
+     *
+     * <p>一页一次查询，不逐行回查；餐厅 ID 去重后查询，同一餐厅下的多个档口只查一次。
+     * 餐厅已删除或名称为空时保持 null，由前端显示占位，不让列表因为缺名称而报错。</p>
+     *
+     * @param windows 本页档口视图，可为空
+     */
+    private void fillRestaurantNames(List<WindowAdminVO> windows) {
+        if (windows.isEmpty()) {
+            return;
+        }
+        List<Long> restaurantIds = windows.stream()
+                .map(WindowAdminVO::getRestaurantId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (restaurantIds.isEmpty()) {
+            return;
+        }
+        Map<Long, String> names = new HashMap<>();
+        List<RestaurantDO> rows = restaurantMapper.selectNamesByIds(restaurantIds);
+        if (rows != null) {
+            for (RestaurantDO restaurant : rows) {
+                names.put(restaurant.getRestaurantId(), restaurant.getRestaurantName());
+            }
+        }
+        for (WindowAdminVO window : windows) {
+            window.setRestaurantName(names.get(window.getRestaurantId()));
+        }
+    }
+
     private WindowAdminVO toWindowVO(DiningWindowDO window) {
         WindowAdminVO result = new WindowAdminVO(
                 window.getWindowId(),

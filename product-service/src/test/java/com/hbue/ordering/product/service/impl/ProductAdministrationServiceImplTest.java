@@ -339,6 +339,36 @@ class ProductAdministrationServiceImplTest {
         verify(diningWindowMapper, never()).insert(any(DiningWindowDO.class));
     }
 
+    /**
+     * 档口列表一次批量补齐所属餐厅名称。
+     *
+     * <p>档口负责人只有档口范围、没有餐厅接口权限，无法自行把餐厅 ID 换成名称；
+     * 餐厅已被删除时名称为 null，由前端显示占位，不能让整页报错。</p>
+     */
+    @Test
+    void listWindowsFillsRestaurantNamesInOneQuery() {
+        DiningWindowDO first = window(1L, 1);
+        first.setRestaurantId(1L);
+        DiningWindowDO second = window(2L, 1);
+        second.setRestaurantId(2L);
+        when(diningWindowMapper.selectList(any())).thenReturn(java.util.List.of(first, second));
+        when(dataScopeService.loadScopes(OPERATOR_ID))
+                .thenReturn(new com.hbue.ordering.common.core.scope.UserScopeSnapshot(
+                        OPERATOR_ID, true, java.util.Set.of(), java.util.Set.of()));
+        RestaurantDO known = new RestaurantDO();
+        known.setRestaurantId(1L);
+        known.setRestaurantName("第一餐厅");
+        when(restaurantMapper.selectNamesByIds(java.util.List.of(1L, 2L)))
+                .thenReturn(java.util.List.of(known));
+
+        java.util.List<WindowAdminVO> result = service().listWindows(OPERATOR_ID);
+
+        assertEquals(2, result.size());
+        assertEquals("第一餐厅", result.get(0).getRestaurantName());
+        assertNull(result.get(1).getRestaurantName());
+        verify(restaurantMapper).selectNamesByIds(java.util.List.of(1L, 2L));
+    }
+
     private ProductAdministrationService service() {
         var images = org.mockito.Mockito.mock(com.hbue.ordering.common.web.media.ManagedImageClient.class);
         org.mockito.Mockito.lenient().when(images.requireImageKey(anyString(), anyLong(), anyString(), anyLong())).thenAnswer(a -> a.getArgument(0));

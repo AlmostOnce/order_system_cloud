@@ -30,6 +30,14 @@ public class WindowAdminVO {
     private Long restaurantId;
 
     /**
+     * 所属餐厅名称，随档口一起返回，管理端不必再查一次餐厅列表。
+     *
+     * <p>档口负责人只有档口范围，没有餐厅接口权限，无法自行把餐厅 ID 换成名称；
+     * 餐厅被删除或名称为空时为 null，由前端显示占位。</p>
+     */
+    private String restaurantName;
+
+    /**
      * 窗口编码。
      */
     private String windowCode;
