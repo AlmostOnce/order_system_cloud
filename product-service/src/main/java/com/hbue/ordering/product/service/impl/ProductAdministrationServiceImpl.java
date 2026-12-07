@@ -285,15 +285,23 @@ public class ProductAdministrationServiceImpl
         validateId(windowId, "窗口");
         requireRequest(request);
 
-        // 目标档口必须落在操作者范围内，改挂餐厅也不能越界。
+        // 目标档口必须落在操作者范围内。
         dataScopeService.checkWindowAccess(operatorId, windowId);
-        dataScopeService.checkRestaurantAccess(
-                operatorId,
+        DiningWindowDO existingWindow = requireWindow(windowId);
+        // 只有"改挂到别的餐厅"才需要餐厅范围。档口负责人持的是 WINDOW 范围，本身没有
+        // 餐厅范围，无条件校验会让保存自己档口、以及停用后重新启用一律 403。
+        boolean movesRestaurant = !Objects.equals(
+                existingWindow.getRestaurantId(),
                 request.getRestaurantId()
         );
+        if (movesRestaurant) {
+            dataScopeService.checkRestaurantAccess(
+                    operatorId,
+                    request.getRestaurantId()
+            );
+        }
         // 改挂或保持餐厅都必须满足"餐厅存在且启用"，避免把档口启用状态带回已停用餐厅。
         requireActiveRestaurant(request.getRestaurantId());
-        DiningWindowDO existingWindow = requireWindow(windowId);
         List<String> keys = requestedWindowImages(request, existingWindow, operatorId, windowId);
         // 省略图片字段的普通资料更新不能把较早读取的图片写回，避免覆盖并发完成的图片保存。
         boolean changesImages = request.getImageFileKeys() != null || request.getImageFileKey() != null;

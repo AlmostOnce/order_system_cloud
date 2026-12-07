@@ -369,6 +369,48 @@ class ProductAdministrationServiceImplTest {
         verify(restaurantMapper).selectNamesByIds(java.util.List.of(1L, 2L));
     }
 
+    /**
+     * 只有档口范围的负责人保存自己档口时不能被要求餐厅范围。
+     *
+     * <p>档口负责人持的是 WINDOW 范围，coversRestaurant 恒为 false；如果保存接口无条件
+     * 校验餐厅范围，保存资料、停用后重新启用都会 403，档口管理整页不可用。</p>
+     */
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void shouldAllowWindowScopedOwnerToSaveOwnWindow() {
+        DiningWindowDO existing = window(7L, 1);
+        existing.setRestaurantId(1L);
+        when(diningWindowMapper.selectById(7L)).thenReturn(existing);
+
+        service().updateWindow(OPERATOR_ID, 7L, windowRequest());
+
+        verify(dataScopeService, never()).checkRestaurantAccess(anyLong(), anyLong());
+        verify(diningWindowMapper).update(isNull(), any(UpdateWrapper.class));
+    }
+
+    /**
+     * 把档口改挂到别的餐厅属于跨餐厅操作，必须校验目标餐厅范围。
+     */
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void shouldRequireRestaurantScopeWhenWindowMovesToAnotherRestaurant() {
+        DiningWindowDO existing = window(7L, 1);
+        existing.setRestaurantId(1L);
+        when(diningWindowMapper.selectById(7L)).thenReturn(existing);
+        doThrow(new BusinessException(CommonErrorCode.FORBIDDEN, "没有管理该餐厅数据的权限"))
+                .when(dataScopeService).checkRestaurantAccess(OPERATOR_ID, 2L);
+        WindowSaveRequest request = windowRequest();
+        request.setRestaurantId(2L);
+
+        BusinessException exception = assertThrows(
+                BusinessException.class,
+                () -> service().updateWindow(OPERATOR_ID, 7L, request)
+        );
+
+        assertEquals(CommonErrorCode.FORBIDDEN.code(), exception.getErrorCode().code());
+        verify(diningWindowMapper, never()).update(isNull(), any(UpdateWrapper.class));
+    }
+
     private ProductAdministrationService service() {
         var images = org.mockito.Mockito.mock(com.hbue.ordering.common.web.media.ManagedImageClient.class);
         org.mockito.Mockito.lenient().when(images.requireImageKey(anyString(), anyLong(), anyString(), anyLong())).thenAnswer(a -> a.getArgument(0));
