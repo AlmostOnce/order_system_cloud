@@ -7,6 +7,7 @@ import com.hbue.ordering.common.core.error.ErrorCode;
 import com.hbue.ordering.common.response.ApiResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.cloud.gateway.filter.ratelimit.RateLimiter;
@@ -75,7 +76,7 @@ public class LoginRateLimitGlobalFilter implements GlobalFilter, Ordered {
      * @param objectMapper     JSON 序列化工具
      */
     public LoginRateLimitGlobalFilter(
-            RedisRateLimiter redisRateLimiter,
+            @Qualifier("loginRedisRateLimiter") RedisRateLimiter redisRateLimiter,
             ObjectMapper objectMapper
     ) {
         this.redisRateLimiter = redisRateLimiter;

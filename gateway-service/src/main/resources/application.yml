@@ -52,6 +52,17 @@ gateway:
       burst-capacity: 50
       # 每次登录请求消耗 10 个令牌：允许短时连续 5 次，之后平均每 10 秒 1 次。
       requested-tokens: 10
+    write:
+      # 普通写接口：每秒补 1 个、每次请求消耗 1 个，稳定速率 60 次/分钟；桶容量 60 允许短时突发。
+      replenish-rate: 1
+      burst-capacity: 60
+      requested-tokens: 1
+    interaction:
+      # 评论、聊天、工单：同样每秒补 1 个，但每次请求消耗 6 个，稳定速率约 10 次/分钟。
+      # 阈值是上线初期的保守值，需按真实用户规模标定后再调整。
+      replenish-rate: 1
+      burst-capacity: 60
+      requested-tokens: 6
 
 security:
   jwt:
