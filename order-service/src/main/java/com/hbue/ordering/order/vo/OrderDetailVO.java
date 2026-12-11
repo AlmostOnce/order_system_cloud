@@ -3,6 +3,7 @@ package com.hbue.ordering.order.vo;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.hbue.ordering.order.model.OrderDO;
 import com.hbue.ordering.order.model.OrderItemDO;
+import com.hbue.ordering.order.util.RefundRules;
 import com.hbue.ordering.user.api.vo.UserBasicVO;
 import lombok.Builder;
 import lombok.Getter;
@@ -113,6 +114,22 @@ public class OrderDetailVO {
     private LocalDateTime updatedAt;
 
     /**
+     * 售后申请截止时刻（业务时区本地时间，与 createdAt 同口径）。
+     *
+     * <p>只有「已完成」订单有值；已支付、制作中、待取货尚未开始计时，不可申请的状态也没有截止时间。
+     * 前端只用它展示"可在何时之前申请"，是否放行仍由 {@link #refundWindowClosed} 与服务端提交校验决定。</p>
+     */
+    private LocalDateTime refundableUntil;
+
+    /**
+     * 服务端判定的售后窗口是否已关闭。
+     *
+     * <p>前端据此隐藏或禁用申请表单，避免学生填完原因提交后才被告知超期。
+     * 判定规则只保留在 {@code RefundRules} 一处，接口展示与提交校验共用同一份逻辑。</p>
+     */
+    private Boolean refundWindowClosed;
+
+    /**
      * 下单时保存的菜品明细快照；列表摘要不查询此字段。
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -198,6 +215,10 @@ public class OrderDetailVO {
                 .remark(order.getRemark())
                 .createdAt(order.getCreatedAt())
                 .updatedAt(order.getUpdatedAt())
+                // 售后时限与提交校验共用 RefundRules，now 取与提交路径相同的 JVM 本地时钟，
+                // 避免展示口径与判定口径因时区不同而互相矛盾。
+                .refundableUntil(RefundRules.refundableUntil(order.getStatus(), order.getCompletedAt()))
+                .refundWindowClosed(RefundRules.isWindowClosed(order.getStatus(), order.getCompletedAt(), LocalDateTime.now()))
                 .items(items)
                 .build();
     }
