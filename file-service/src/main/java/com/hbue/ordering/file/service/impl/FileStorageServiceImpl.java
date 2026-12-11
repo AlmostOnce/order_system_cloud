@@ -12,6 +12,7 @@ import com.hbue.ordering.file.model.FileBlacklistDO;
 import com.hbue.ordering.file.model.FileObjectDO;
 import com.hbue.ordering.file.model.FileContent;
 import com.hbue.ordering.file.service.FileStorageService;
+import com.hbue.ordering.file.service.FileUploadQuota;
 import com.hbue.ordering.file.storage.DetectedFormat;
 import com.hbue.ordering.file.storage.FileStorage;
 import com.hbue.ordering.file.storage.FileTypeValidator;
@@ -161,6 +162,11 @@ public class FileStorageServiceImpl implements FileStorageService {
     private final String publicBaseUrl;
 
     /**
+     * 按用户与自然的上传配额，防止单个账号灌满磁盘。
+     */
+    private final FileUploadQuota uploadQuota;
+
+    /**
      * 创建文件存储服务。
      *
      * @param fileObjectMapper     文件元数据 Mapper
@@ -168,6 +174,7 @@ public class FileStorageServiceImpl implements FileStorageService {
      * @param fileStorage          文件存储介质
      * @param fileTypeValidator    文件类型校验器
      * @param filePolicyProperties 文件类型策略配置
+     * @param uploadQuota          上传配额校验器
      * @param publicBaseUrl        文件访问地址公共前缀
      */
     public FileStorageServiceImpl(
@@ -176,6 +183,7 @@ public class FileStorageServiceImpl implements FileStorageService {
             FileStorage fileStorage,
             FileTypeValidator fileTypeValidator,
             FilePolicyProperties filePolicyProperties,
+            FileUploadQuota uploadQuota,
             @Value("${file.public-base-url}") String publicBaseUrl
     ) {
         this.fileObjectMapper = fileObjectMapper;
@@ -183,6 +191,7 @@ public class FileStorageServiceImpl implements FileStorageService {
         this.fileStorage = fileStorage;
         this.fileTypeValidator = fileTypeValidator;
         this.filePolicyProperties = filePolicyProperties;
+        this.uploadQuota = uploadQuota;
         this.publicBaseUrl = publicBaseUrl;
     }
 
@@ -210,6 +219,9 @@ public class FileStorageServiceImpl implements FileStorageService {
 
         // 大小上限由类型组决定，且排在任何读取之前，避免把超限文件读进内存。
         requireSizeWithin(file, policy);
+
+        // 配额检查必须在读内容和写盘之前：超限请求不能产生任何磁盘写入。
+        uploadQuota.reserve(uploaderId, file.getSize());
 
         // 只读文件头做识别：现有格式的特征都在前 12 字节内，无需整份内容。
         DetectedFormat format = fileTypeValidator.detect(readHeader(file));
@@ -721,18 +733,24 @@ public class FileStorageServiceImpl implements FileStorageService {
     /**
      * 解析并校验业务类型。
      *
-     * <p>留空按 {@link FilePolicyProperties#DEFAULT_BIZ_TYPE} 处理以兼容不传 bizType 的旧客户端
-     * （该缺省值在启动校验中保证已登记）；非空但未登记的类型直接拒绝。
-     * 原实现对未知值照单全收，等于「随便传个字符串就能换一组规则」，这里必须收紧。</p>
+     * <p>必须显式声明业务类型。原实现留空时回落到 {@link FilePolicyProperties#DEFAULT_BIZ_TYPE}
+     * （OTHER），而 OTHER 属于 IMAGE 组，等于任何登录用户不传 bizType 就能上传图片；
+     * 文件读取又是匿名的，配合起来就是免费图床。学生端与管理端当前都已显式传值，
+     * 直接拒绝空值不会破坏现有调用。</p>
+     *
+     * <p>非空但未登记的类型同样拒绝：未登记类型没有组规则，不能靠猜测放行。</p>
      *
      * @param bizType 请求中的业务类型
      * @return 已登记的最终业务类型
-     * @throws BusinessException 业务类型未登记时抛出
+     * @throws BusinessException 业务类型为空或未登记时抛出
      */
     private String requireRegisteredBizType(String bizType) {
-        // 未传业务类型时使用缺省值。
+        // 空业务类型不再回落到 OTHER，直接拒绝，避免无归属图片无限上传。
         if (bizType == null || bizType.isBlank()) {
-            return FilePolicyProperties.DEFAULT_BIZ_TYPE;
+            throw new BusinessException(
+                    CommonErrorCode.BAD_REQUEST,
+                    "请指定上传业务类型"
+            );
         }
 
         // 去空白后按登记表校验，避免多余空格导致「已登记却被判未登记」。
