@@ -4,6 +4,10 @@ import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessExceptions;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.product.api.client.ProductServiceClient;
+import com.hbue.ordering.product.api.dto.ProductQuoteDiagnosticRequest;
+import com.hbue.ordering.product.api.dto.ProductQuoteDiagnosticResponse;
+import com.hbue.ordering.product.api.dto.ProductQuoteRequest;
+import com.hbue.ordering.product.api.dto.ProductQuoteResponse;
 import feign.FeignException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -46,14 +50,46 @@ public class ProductServiceClientFallbackFactory
             // 兜底分支：正常应由 RemoteErrorDecoder 把 400 转成业务异常并在此前抛出。
             // 保留它可在解码器未生效（如某服务自定义了 ErrorDecoder）时，
             // 仍把规格失效这类顾客可修正的问题表达为 400 而非 503。
-            return request -> ApiResponse.failure(
-                    CommonErrorCode.BAD_REQUEST,
-                    "规格选择无效，请刷新菜单后重试"
-            );
+            return new ProductServiceClient() {
+                @Override
+                public ApiResponse<ProductQuoteResponse> quote(ProductQuoteRequest request) {
+                    return ApiResponse.failure(CommonErrorCode.BAD_REQUEST, "规格选择无效，请刷新菜单后重试");
+                }
+
+                /**
+                 * 宽松核价失败时同样不能伪造"全部不可售"。
+                 *
+                 * <p>若在这里返回"每行都不可售"的成功响应，调用方会认为商品确实下架，
+                 * 把顾客的菜静默剔除；返回服务不可用才能让调用方中止并保留原购物车。</p>
+                 */
+                @Override
+                public ApiResponse<ProductQuoteDiagnosticResponse> diagnoseQuote(ProductQuoteDiagnosticRequest request) {
+                    return ApiResponse.failure(CommonErrorCode.SERVICE_UNAVAILABLE, "商品服务暂时不可用");
+                }
+
+                @Override
+                public ApiResponse<ProductQuoteDiagnosticResponse> diagnoseQuoteForRestore(
+                        ProductQuoteDiagnosticRequest request, String token) {
+                    return ApiResponse.failure(CommonErrorCode.SERVICE_UNAVAILABLE, "商品服务暂时不可用");
+                }
+            };
         }
-        return request -> ApiResponse.failure(
-                CommonErrorCode.SERVICE_UNAVAILABLE,
-                "商品服务暂时不可用"
-        );
+        return new ProductServiceClient() {
+            @Override
+            public ApiResponse<ProductQuoteResponse> quote(ProductQuoteRequest request) {
+                return ApiResponse.failure(CommonErrorCode.SERVICE_UNAVAILABLE, "商品服务暂时不可用");
+            }
+
+            @Override
+            public ApiResponse<ProductQuoteDiagnosticResponse> diagnoseQuote(ProductQuoteDiagnosticRequest request) {
+                return ApiResponse.failure(CommonErrorCode.SERVICE_UNAVAILABLE, "商品服务暂时不可用");
+            }
+
+            @Override
+            public ApiResponse<ProductQuoteDiagnosticResponse> diagnoseQuoteForRestore(
+                    ProductQuoteDiagnosticRequest request, String token) {
+                return ApiResponse.failure(CommonErrorCode.SERVICE_UNAVAILABLE, "商品服务暂时不可用");
+            }
+        };
     }
 }

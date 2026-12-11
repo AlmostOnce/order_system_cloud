@@ -2,6 +2,8 @@ package com.hbue.ordering.product.controller;
 
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.common.web.security.InternalScopeTokenVerifier;
+import com.hbue.ordering.product.api.dto.ProductQuoteDiagnosticRequest;
+import com.hbue.ordering.product.api.dto.ProductQuoteDiagnosticResponse;
 import com.hbue.ordering.product.api.dto.ProductQuoteRequest;
 import com.hbue.ordering.product.api.dto.ProductQuoteResponse;
 import com.hbue.ordering.product.api.dto.ProductSearchDocument;
@@ -57,6 +59,47 @@ public class ProductInternalController {
             @Valid @RequestBody ProductQuoteRequest request
     ) {
         return ApiResponse.success(productQuoteService.quote(request));
+    }
+
+    /**
+     * 宽松批量核价：逐行返回可售结论与不可售原因，不因单行非法整批拒绝。
+     *
+     * <p>用途受限，只给"需要逐项失败原因"的调用方（如再来一单还原购物车条目）。
+     * 下单前的核价仍必须走 {@link #quote(ProductQuoteRequest)}，那里用 400 拒绝非法规格。</p>
+     *
+     * <p>这里刻意不加 {@code @Valid}：若在控制器层就因单行字段非法抛 400，
+     * 整批失败，调用方将失去逐项提示的能力，也让"其他几道菜还能加"的信息丢失。
+     * 行内合法性由商品服务逐行判定并作为结论返回。</p>
+     *
+     * @param request 窗口及逐行菜品选项
+     * @return 窗口状态与逐行结论
+     */
+    @PostMapping("/quote/batch-diagnostic")
+    @PreAuthorize("hasRole('CUSTOMER')")
+    public ApiResponse<ProductQuoteDiagnosticResponse> diagnoseQuote(
+            @RequestBody ProductQuoteDiagnosticRequest request
+    ) {
+        return ApiResponse.success(productQuoteService.diagnose(request));
+    }
+
+    /**
+     * 服务间宽松核价：供超时关单后的购物车回灌调用。
+     *
+     * <p>与上面那个端点共用 {@code productQuoteService.diagnose}，核价规则完全一致；
+     * 差别只在鉴权。服务端补偿流程没有学生 Bearer Token，改用共享内部令牌，
+     * 因此不能复用 {@code @PreAuthorize("hasRole('CUSTOMER')")} 那条入口。</p>
+     *
+     * @param request 窗口及逐行菜品选项
+     * @param token   服务间共享内部令牌
+     * @return 窗口状态与逐行结论
+     */
+    @PostMapping("/quote/batch-diagnostic-internal")
+    public ApiResponse<ProductQuoteDiagnosticResponse> diagnoseQuoteForRestore(
+            @RequestBody ProductQuoteDiagnosticRequest request,
+            @RequestHeader(value = "X-Internal-Token", required = false) String token
+    ) {
+        internalTokenVerifier.verify(token);
+        return ApiResponse.success(productQuoteService.diagnose(request));
     }
 
     @GetMapping("/search/windows")

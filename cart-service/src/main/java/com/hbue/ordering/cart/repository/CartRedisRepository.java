@@ -59,6 +59,30 @@ public class CartRedisRepository {
      */
     private static final DefaultRedisScript<Long> CLEANUP_SCRIPT = cleanupScript();
     /**
+     * 再来一单的整窗替换脚本：删除本窗口旧行与写入新行在同一脚本内完成。
+     */
+    private static final DefaultRedisScript<Long> REPLACE_SCRIPT = replaceScript();
+    /**
+     * 替换脚本返回：删除后总行数超过种类上限。
+     */
+    private static final long REPLACE_CAPACITY_EXCEEDED = -2L;
+    /**
+     * 替换脚本返回：某行数量超过单项上限。
+     */
+    private static final long REPLACE_QUANTITY_EXCEEDED = -3L;
+    /**
+     * 替换脚本返回：目标窗口存在结构损坏的既有行。
+     */
+    private static final long REPLACE_CORRUPT = -4L;
+    /**
+     * 替换脚本返回：本次请求内出现同菜同规格重复行。
+     */
+    private static final long REPLACE_DUPLICATE_ROW = -5L;
+    /**
+     * 替换脚本返回：参数不合法（窗口或行字段非法）。
+     */
+    private static final long REPLACE_INVALID_ARGUMENT = -6L;
+    /**
      * 同步 Redis 模板，只在 Servlet 请求线程执行。
      */
     private final RedisOperationsService redis;
@@ -306,6 +330,78 @@ public class CartRedisRepository {
             log.error("修改购物车失败，userId={}", userId, exception);
             throw unavailable("购物车暂时不可用，请稍后重试");
         }
+    }
+
+    /**
+     * 用给定行整体替换某个窗口的购物车内容（再来一单）。
+     *
+     * <p>语义是替换，不是追加：脚本先删除该窗口前缀的全部旧行，再写入新行。
+     * 删除与写入在同一段 Lua 内完成，因此不存在"车是空的"可见中间态；
+     * 任何一行参数非法、或既有行结构损坏时整批不生效，旧车保持原样。</p>
+     *
+     * <p>容量判定按"现有总行数 - 将删除行数 + 新增行数"计算。这里不能用
+     * {@code HLEN >= maxItems} 直接判定：HLEN 统计的是该用户所有窗口的行，
+     * 直接用会把其他窗口的菜算进本窗口配额，导致误报"种类已满"。</p>
+     *
+     * <p>每行写入时 {@code checked=true}：替换语义下这些行是新写入的，
+     * 必须参与结算，不能继承任何旧勾选状态（旧行已被删除，也无从继承）。</p>
+     *
+     * @param userId   当前顾客 ID
+     * @param windowId 订单所属窗口，只替换该窗口分区
+     * @param rows     本次要写入的行；数量、规格键由调用方按商品服务结论填好
+     * @throws BusinessException 数量或容量超限返回 400、数据损坏或 Redis 故障返回 503
+     */
+    public void replaceWindow(Long userId, Long windowId, List<CartItemDO> rows) {
+        if (windowId == null || windowId < 1) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "窗口编号无效");
+        }
+        List<Object> args = new ArrayList<>();
+        args.add(windowId.toString());
+        args.add(String.valueOf(properties.timeToLive().toMillis()));
+        args.add(String.valueOf(properties.maxItems()));
+        args.add(String.valueOf(properties.maxQuantity()));
+        args.add(String.valueOf(rows.size()));
+        for (CartItemDO row : rows) {
+            String normalizedSelectionKey = CartSelectionKey.normalize(row.getSelectionKey());
+            // 每行独立版本号：任何后续删除重建都会产生新的 revision，旧的清理快照无法匹配到新行。
+            args.add(row.getProductId().toString());
+            args.add(normalizedSelectionKey);
+            args.add(String.valueOf(row.getQuantity()));
+            args.add(UUID.randomUUID().toString());
+            args.add(row.getProductNameSnapshot() == null ? "" : row.getProductNameSnapshot());
+            args.add(row.getProductCodeSnapshot() == null ? "" : row.getProductCodeSnapshot());
+            args.add(row.getSpecificationTextSnapshot() == null ? "" : row.getSpecificationTextSnapshot());
+        }
+        try {
+            Long result = redis.executeScript(REPLACE_SCRIPT, List.of(key(userId)), args.toArray());
+            if (result == null || result == REPLACE_CORRUPT) {
+                throw unavailable("购物车数据状态无法确认，请稍后重试");
+            }
+            if (result == REPLACE_CAPACITY_EXCEEDED) {
+                throw new BusinessException(CartErrorCode.CART_FULL);
+            }
+            if (result == REPLACE_QUANTITY_EXCEEDED) {
+                throw new BusinessException(CartErrorCode.QUANTITY_EXCEEDED);
+            }
+            if (result == REPLACE_DUPLICATE_ROW || result == REPLACE_INVALID_ARGUMENT) {
+                throw new BusinessException(CommonErrorCode.BAD_REQUEST, "购物车替换请求无效，请稍后重试");
+            }
+        } catch (DataAccessException exception) {
+            log.error("替换购物车失败，userId={}", userId, exception);
+            throw unavailable("购物车暂时不可用，请稍后重试");
+        }
+    }
+
+    /**
+     * 从类路径加载整窗替换脚本。
+     *
+     * @return 替换脚本，返回 1 或负错误码
+     */
+    private static DefaultRedisScript<Long> replaceScript() {
+        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
+        script.setLocation(new ClassPathResource("redis/cart-replace-window.lua"));
+        script.setResultType(Long.class);
+        return script;
     }
 
     /**

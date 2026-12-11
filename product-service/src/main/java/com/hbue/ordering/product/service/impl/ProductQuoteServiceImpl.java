@@ -4,10 +4,15 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
+import com.hbue.ordering.product.api.dto.ProductQuoteDiagnosticItem;
+import com.hbue.ordering.product.api.dto.ProductQuoteDiagnosticRequest;
+import com.hbue.ordering.product.api.dto.ProductQuoteDiagnosticResponse;
 import com.hbue.ordering.product.api.dto.ProductQuoteItemRequest;
 import com.hbue.ordering.product.api.dto.ProductQuoteRequest;
 import com.hbue.ordering.product.api.dto.ProductQuoteResponse;
+import com.hbue.ordering.product.api.vo.ProductQuoteDiagnosticLine;
 import com.hbue.ordering.product.api.vo.ProductQuoteVO;
+import com.hbue.ordering.product.api.vo.ProductUnavailableReason;
 import com.hbue.ordering.product.cache.ProductBloomFilterManager;
 import com.hbue.ordering.product.mapper.DiningWindowMapper;
 import com.hbue.ordering.product.mapper.ProductCategoryMapper;
@@ -208,6 +213,174 @@ public class ProductQuoteServiceImpl implements ProductQuoteService {
         }
 
         return new ProductQuoteResponse(true, quotes);
+    }
+
+    /**
+     * 宽松批量核价：逐行判定窗口、菜品、分类与规格，返回每行的可售结论与原因。
+     *
+     * <p>与 {@link #quote(ProductQuoteRequest)} 共用同一套判定，不做第二套规则；差别只在聚合方式：
+     * 严格核价遇到非法规格整批抛 400，宽松核价把问题收敛到该行。因此本方法不能用于下单前核价，
+     * 否则非法规格会以"该行不可售"的形式被静默跳过，而不是被拒绝。</p>
+     *
+     * <p>实现上的三点取舍：</p>
+     * <ul>
+     *   <li>不使用布隆过滤器：这里要区分"菜品不存在"与"菜品下架"，布隆只能回答"一定不存在"，
+     *       且会与真实查询结论不一致，反而让原因码不可信；</li>
+     *   <li>按窗口查全部菜品（不带 {@code sale_status} 条件），才能把"不在此窗口"与"已下架"分开；</li>
+     *   <li>规格判定直接复用 {@link #quoteSelection}，捕获它抛出的业务异常转为该行的
+     *       {@code SPEC_INVALID}，避免宽松与严格两条路各写一份规格规则而漂移。</li>
+     * </ul>
+     *
+     * @param request 窗口及逐行菜品选项
+     * @return 窗口状态与逐行结论
+     */
+    @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ProductQuoteDiagnosticResponse diagnose(ProductQuoteDiagnosticRequest request) {
+        if (request == null || request.getWindowId() == null || request.getWindowId() <= 0
+                || request.getItems() == null || request.getItems().isEmpty()) {
+            throw badRequest("核价请求参数无效");
+        }
+        List<ProductQuoteDiagnosticItem> items = request.getItems();
+        if (items.size() > ProductQuoteDiagnosticRequest.MAX_LINES) {
+            throw badRequest("核价最多100行");
+        }
+
+        DiningWindowDO window = diningWindowMapper.selectById(request.getWindowId());
+        if (window == null
+                || !Integer.valueOf(ACTIVE_STATUS).equals(window.getStatus())
+                || !Integer.valueOf(OPEN_STATUS).equals(window.getIsOpen())
+                || !restaurantActive(window.getRestaurantId())) {
+            // 窗口不可用时整批行都不可售，但仍逐行回填 productId 与选择键，
+            // 便于调用方与自己的购物车行对齐后整体提示"该窗口已停业"。
+            List<ProductQuoteDiagnosticLine> closed = new ArrayList<>();
+            for (ProductQuoteDiagnosticItem item : items) {
+                closed.add(unavailable(item.getProductId(), bestEffortSelectionKey(item),
+                        ProductUnavailableReason.WINDOW_INACTIVE, "该窗口已停业或不存在，请返回首页重新选择"));
+            }
+            return new ProductQuoteDiagnosticResponse(false, closed);
+        }
+
+        // 一次查出本窗口内的候选菜品（不含售卖状态条件），用于区分"不在此窗口"与"已下架"。
+        List<Long> candidateIds = items.stream()
+                .map(ProductQuoteDiagnosticItem::getProductId)
+                .filter(id -> id != null && id > 0)
+                .distinct()
+                .toList();
+        Map<Long, ProductDO> productsById = new HashMap<>();
+        if (!candidateIds.isEmpty()) {
+            for (ProductDO product : productMapper.selectList(
+                    new QueryWrapper<ProductDO>()
+                            .eq("window_id", request.getWindowId())
+                            .in("product_id", candidateIds))) {
+                productsById.put(product.getProductId(), product);
+            }
+        }
+
+        Set<Long> categoryIds = productsById.values().stream()
+                .map(ProductDO::getCategoryId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Set<Long> activeCategoryIds = new HashSet<>();
+        if (!categoryIds.isEmpty()) {
+            for (ProductCategoryDO category : productCategoryMapper.selectList(
+                    new QueryWrapper<ProductCategoryDO>()
+                            .eq("window_id", request.getWindowId())
+                            .eq("status", ACTIVE_STATUS)
+                            .in("category_id", categoryIds))) {
+                activeCategoryIds.add(category.getCategoryId());
+            }
+        }
+
+        // 规格快照与菜品读取在同一只读事务内，避免一次诊断混用规格替换前后的组和选项。
+        // 候选为空时不发起查询：空集合进入 IN 条件会生成非预期 SQL。
+        Map<Long, List<ProductSpecificationGroupVO>> configurations = productsById.isEmpty()
+                ? Map.of() : specifications.loadActive(productsById.keySet());
+
+        List<ProductQuoteDiagnosticLine> lines = new ArrayList<>();
+        for (ProductQuoteDiagnosticItem item : items) {
+            Long productId = item.getProductId();
+            // 行内字段非法先判：这类问题与商品库无关，不应占用后续查询结果。
+            if (productId == null || productId <= 0) {
+                lines.add(unavailable(productId, "", ProductUnavailableReason.INVALID_REQUEST,
+                        "菜品编号无效，请重新选择"));
+                continue;
+            }
+            List<Long> selectedIds = item.getSelectedOptionIds() == null
+                    ? List.of() : item.getSelectedOptionIds();
+            if (selectedIds.size() > 10
+                    || selectedIds.stream().anyMatch(id -> id == null || id <= 0)
+                    || new HashSet<>(selectedIds).size() != selectedIds.size()) {
+                lines.add(unavailable(productId, bestEffortSelectionKey(item),
+                        ProductUnavailableReason.INVALID_REQUEST,
+                        "菜品或规格编号无效、重复，或规格选择超过10项"));
+                continue;
+            }
+
+            ProductDO product = productsById.get(productId);
+            if (product == null) {
+                lines.add(unavailable(productId, selectionKey(new ArrayList<>(selectedIds)),
+                        ProductUnavailableReason.NOT_FOUND, "该菜品已下架或暂不可售，请刷新菜单"));
+                continue;
+            }
+            if (!Integer.valueOf(ON_SALE_STATUS).equals(product.getSaleStatus())) {
+                lines.add(unavailable(productId, selectionKey(new ArrayList<>(selectedIds)),
+                        ProductUnavailableReason.DELISTED, "该菜品已下架或暂不可售，请刷新菜单"));
+                continue;
+            }
+            if (product.getCategoryId() != null && !activeCategoryIds.contains(product.getCategoryId())) {
+                lines.add(unavailable(productId, selectionKey(new ArrayList<>(selectedIds)),
+                        ProductUnavailableReason.CATEGORY_DISABLED, "该菜品所属分类已停用，暂不可售"));
+                continue;
+            }
+            try {
+                ProductQuoteVO quote = quoteSelection(product, selectedIds,
+                        configurations.getOrDefault(productId, List.of()));
+                lines.add(new ProductQuoteDiagnosticLine(productId, quote.getSelectionKey(),
+                        true, null, null, quote));
+            } catch (BusinessException invalidSelection) {
+                // 规格问题只影响本行：把业务文案原样带出，调用方可直接展示给顾客。
+                lines.add(unavailable(productId, selectionKey(new ArrayList<>(selectedIds)),
+                        ProductUnavailableReason.SPEC_INVALID,
+                        invalidSelection.getMessage() == null
+                                ? "所选规格已失效，请重新选择" : invalidSelection.getMessage()));
+            }
+        }
+        return new ProductQuoteDiagnosticResponse(true, lines);
+    }
+
+    /**
+     * 构造一行"不可售"结论。
+     *
+     * @param productId    菜品 ID，可为空（请求行非法时）
+     * @param selectionKey 选择键，无法计算时为空字符串
+     * @param reason       稳定原因码
+     * @param reasonText   面向顾客的中文文案
+     * @return 不可售结论
+     */
+    private ProductQuoteDiagnosticLine unavailable(Long productId, String selectionKey,
+                                                   ProductUnavailableReason reason, String reasonText) {
+        return new ProductQuoteDiagnosticLine(productId, selectionKey, false, reason, reasonText, null);
+    }
+
+    /**
+     * 在请求行可能非法的情况下尽力计算选择键；无法计算时返回空字符串，绝不抛异常。
+     *
+     * <p>原因：诊断接口的契约是"每行都给结论"，一个坏行不应让整个响应失败。
+     * 空字符串表示"这个键算不出来"，调用方按 productId 对齐即可。</p>
+     *
+     * @param item 请求行
+     * @return 规范选择键或空字符串
+     */
+    private String bestEffortSelectionKey(ProductQuoteDiagnosticItem item) {
+        List<Long> selectedIds = item == null ? null : item.getSelectedOptionIds();
+        if (selectedIds == null) {
+            return "base";
+        }
+        if (selectedIds.stream().anyMatch(id -> id == null || id <= 0)) {
+            return "";
+        }
+        return selectionKey(new ArrayList<>(selectedIds));
     }
 
     /**

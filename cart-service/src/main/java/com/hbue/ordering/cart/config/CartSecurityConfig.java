@@ -58,6 +58,9 @@ public class CartSecurityConfig {
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers("/cart", "/cart/**").hasRole("CUSTOMER")
+                        // 订单服务超时关单后回灌购物车的内部接口：没有用户 JWT，
+                        // 安全由控制器内的 InternalScopeTokenVerifier 共享密钥校验保证。
+                        .requestMatchers("/internal/carts/**").permitAll()
                         // 新端点需显式纳入访问规则，避免误开放其它角色或内部入口。
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(oauth2 -> oauth2

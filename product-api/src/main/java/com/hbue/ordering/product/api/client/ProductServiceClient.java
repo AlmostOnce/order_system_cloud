@@ -2,11 +2,14 @@ package com.hbue.ordering.product.api.client;
 
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.product.api.client.fallback.ProductServiceClientFallbackFactory;
+import com.hbue.ordering.product.api.dto.ProductQuoteDiagnosticRequest;
+import com.hbue.ordering.product.api.dto.ProductQuoteDiagnosticResponse;
 import com.hbue.ordering.product.api.dto.ProductQuoteRequest;
 import com.hbue.ordering.product.api.dto.ProductQuoteResponse;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 
 /**
  * 订单等后端服务调用商品服务的核价契约。
@@ -39,5 +42,43 @@ public interface ProductServiceClient {
     @PostMapping("/internal/products/quote")
     ApiResponse<ProductQuoteResponse> quote(
             @RequestBody ProductQuoteRequest request
+    );
+
+    /**
+     * 宽松批量核价：允许部分行不可售，逐行给出结论与原因。
+     *
+     * <p>与 {@link #quote(ProductQuoteRequest)} 的分工必须守住：</p>
+     * <ul>
+     *   <li>下单链路只用严格核价——它用 400 拒绝非法规格，这是订单正确性的一部分；</li>
+     *   <li>宽松核价只用于"需要逐项失败原因"的场景（如再来一单），
+     *       调用方拿到不可售行后跳过该行，绝不能用它替代下单前的严格核价。</li>
+     * </ul>
+     *
+     * <p>两者共用同一份商品库与同一套规格判定，不做第二套规则；
+     * 宽松只在"聚合方式"上不同（逐行结论 vs 整批 400）。</p>
+     *
+     * @param request 窗口及逐行菜品选项；行数与字段合法性由商品服务逐行判定
+     * @return 窗口状态与逐行结论
+     */
+    @PostMapping("/internal/products/quote/batch-diagnostic")
+    ApiResponse<ProductQuoteDiagnosticResponse> diagnoseQuote(
+            @RequestBody ProductQuoteDiagnosticRequest request
+    );
+
+    /**
+     * 宽松核价的服务间版本，供没有学生会话的服务端补偿流程使用。
+     *
+     * <p>与 {@link #diagnoseQuote(ProductQuoteDiagnosticRequest)} 共用同一份核价实现与判定规则，
+     * 差别只在鉴权方式：服务端发起的超时回灌没有用户 Bearer Token，只能用共享内部令牌。
+     * 调用方不得用它替代下单前的严格核价。</p>
+     *
+     * @param request 窗口及逐行菜品选项
+     * @param token   服务间共享内部令牌
+     * @return 窗口状态与逐行结论
+     */
+    @PostMapping("/internal/products/quote/batch-diagnostic-internal")
+    ApiResponse<ProductQuoteDiagnosticResponse> diagnoseQuoteForRestore(
+            @RequestBody ProductQuoteDiagnosticRequest request,
+            @RequestHeader("X-Internal-Token") String token
     );
 }

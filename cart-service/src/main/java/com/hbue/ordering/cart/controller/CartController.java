@@ -3,7 +3,10 @@ package com.hbue.ordering.cart.controller;
 import com.hbue.ordering.cart.dto.request.CartItemAddRequest;
 import com.hbue.ordering.cart.dto.request.CartItemCheckedRequest;
 import com.hbue.ordering.cart.dto.request.CartItemQuantityRequest;
+import com.hbue.ordering.cart.dto.request.CartReorderRequest;
+import com.hbue.ordering.cart.service.CartReorderService;
 import com.hbue.ordering.cart.service.CartService;
+import com.hbue.ordering.cart.vo.CartReorderVO;
 import com.hbue.ordering.cart.vo.CartVO;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
@@ -34,12 +37,19 @@ public class CartController {
     private final CartService cartService;
 
     /**
+     * 再来一单业务服务；与购物车主服务分离，避免替换语义混进累加语义。
+     */
+    private final CartReorderService cartReorderService;
+
+    /**
      * 创建购物车控制器。
      *
-     * @param cartService 购物车业务服务
+     * @param cartService        购物车业务服务
+     * @param cartReorderService 再来一单业务服务
      */
-    public CartController(CartService cartService) {
+    public CartController(CartService cartService, CartReorderService cartReorderService) {
         this.cartService = cartService;
+        this.cartReorderService = cartReorderService;
     }
 
     /**
@@ -197,6 +207,32 @@ public class CartController {
                                          @PathVariable("windowId") Long windowId) {
         cartService.clearWindow(userId(jwt), windowId);
         return ApiResponse.success(null);
+    }
+
+    /**
+     * 再来一单：用订单快照里的菜品整体替换订单所属窗口的购物车。
+     *
+     * <p>接口只接收 {@code requestId} 与 {@code confirmed}，菜品、数量与规格全部由服务端从
+     * 订单快照读取，客户端无法借这个入口往购物车塞入订单里没有的菜。</p>
+     *
+     * <p>三种非 200 结果都是正常的业务流程，不是故障：</p>
+     * <ul>
+     *   <li>{@code CART_409_06}：本窗口购物车已有商品，需确认替换；文案里带条数，
+     *       前端直接展示并让顾客选择"取消/替换"；</li>
+     *   <li>{@code CART_409_07}：订单待支付，不支持再来一单；</li>
+     *   <li>{@code CART_409_02}：窗口已停业，整批中止且购物车未被清空。</li>
+     * </ul>
+     *
+     * @param jwt     当前顾客令牌
+     * @param orderId 当前顾客自己的订单 ID
+     * @param request 动作标识与替换确认
+     * @return 写入与失败明细
+     */
+    @PostMapping("/orders/{orderId}/reorder")
+    public ApiResponse<CartReorderVO> reorder(@AuthenticationPrincipal Jwt jwt,
+                                              @PathVariable("orderId") Long orderId,
+                                              @Valid @RequestBody CartReorderRequest request) {
+        return ApiResponse.success(cartReorderService.reorder(userId(jwt), orderId, request));
     }
 
     /**
