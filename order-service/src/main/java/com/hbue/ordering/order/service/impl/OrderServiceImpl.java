@@ -727,10 +727,20 @@ public class OrderServiceImpl
      * <p>补偿发生在订单取消失败路径上，不能因为补偿本身失败而掩盖原始异常，因此只记录告警。
      * 若补偿未生效，支付入口会保持关闭直至订单超时自动取消；该情况会留下可检索的告警日志。</p>
      *
+     * <p>并发前置判断：MQ 延迟消息与数据库兜底扫描会同时命中同一笔超时订单，两方都走到这里时，
+     * 只有真正失败的一方需要撤销关闭意图。若订单已被另一方成功取消（或已被支付推进），
+     * 重新开放支付入口会让一笔库存已回补的已取消订单再次可付，属于资金风险，因此先复核状态。</p>
+     *
      * @param orderId 取消失败的订单主键
      */
     private void reopenPaymentGate(Long orderId) {
         try {
+            // 回读当前状态：读失败按"无法确认"处理，宁可保持关闭也不误开放支付。
+            OrderDO current = getById(orderId);
+            if (current != null && !OrderStatus.PENDING_PAYMENT.getLabel().equals(current.getStatus())) {
+                log.info("订单已不在待支付状态，跳过撤销支付关闭意图：订单 {}，当前状态 {}", orderId, current.getStatus());
+                return;
+            }
             ApiResponse<Void> response = paymentClose.reopen(orderId, internalScopeToken);
             if (response == null || !CommonErrorCode.SUCCESS.code().equals(response.getCode()))
                 log.warn("撤销支付入口关闭意图未确认：订单 {}", orderId);

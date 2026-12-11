@@ -295,4 +295,25 @@ public interface OrderMapper extends BaseMapper<OrderDO> {
             WHERE user_id = #{userId} AND status IN ('待支付','已支付','制作中','待取货')
             """)
     long countUnfinishedForAccountDeletion(@Param("userId") Long userId);
+
+    /**
+     * 读取已过支付截止时间但仍停留在待支付的订单主键，供数据库兜底扫描使用。
+     *
+     * <p>这是 MQ 延迟消息之外的第二条关单入口：Outbox 只保证事件不丢，不能保证消费成功，
+     * 死信之后需要一条不依赖消息中间件的收敛路径。查询条件与消息消费端完全一致
+     * （状态 + 截止时间），因此两条链路可以安全地重复触发同一订单。</p>
+     *
+     * <p>按 {@code expires_at} 升序取有限条：最该处理的订单排在最前，积压时单批也不会
+     * 拉全表。走 {@code idx_order_status_expires} 索引，避免全表扫描。</p>
+     *
+     * @param limit 单批最大条数
+     * @return 超时未支付订单主键，按截止时间升序
+     */
+    @Select("""
+            SELECT order_id FROM orders
+            WHERE status = '待支付' AND expires_at IS NOT NULL AND expires_at < CURRENT_TIMESTAMP
+            ORDER BY expires_at ASC
+            LIMIT #{limit}
+            """)
+    List<Long> selectExpiredPendingIds(@Param("limit") int limit);
 }

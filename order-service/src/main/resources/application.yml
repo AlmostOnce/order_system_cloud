@@ -131,6 +131,17 @@ internal:
     # 数据范围相关内部接口的共享密钥，与 user-service / product-service 保持一致。
     token: ${INTERNAL_SCOPE_TOKEN}
 
+order:
+  payment-timeout:
+    # 数据库兜底扫描：与 RocketMQ 延迟消息并存，两者都按「状态 + 截止时间」判断，
+    # 消息进入死信或 Broker 不可用时仍能把超时订单收敛为已取消。
+    # 关闭后只剩 MQ 一条链路，仅建议在压测或故障演练时临时关闭。
+    scan-enabled: ${ORDER_TIMEOUT_SCAN_ENABLED:true}
+    # 扫描间隔：一分钟一次足够覆盖 15 分钟支付窗口，又不会给订单表造成持续压力。
+    scan-delay-ms: 60000
+    # 单批上限：积压时按截止时间升序分批处理，避免一次拉全表产生长事务。
+    scan-batch-size: 200
+
 seata:
   # 下单扣库存使用 Seata AT 模式：order-service 既是全局事务发起者，也是订单库本地分支。
   enabled: true
