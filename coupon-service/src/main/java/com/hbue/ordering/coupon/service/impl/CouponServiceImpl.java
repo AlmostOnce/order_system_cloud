@@ -183,6 +183,99 @@ public class CouponServiceImpl implements CouponService {
     }
 
     /**
+     * 修改草稿模板的展示与规则配置。
+     *
+     * <p>只允许 DRAFT：已发布或停止领取的模板可能已有用户持券，改动面额、门槛或时间窗
+     * 会让同一模板下的券适用不同规则。状态条件更新同时承担并发保护：编辑期间若模板被
+     * 其他请求发布，更新影响行数为 0，直接返回冲突而不是覆盖新状态。</p>
+     *
+     * <p>适用范围先删后插，与模板字段更新处于同一事务；任一步失败都会整体回滚，
+     * 不会留下"字段已改、窗口关系只改一半"的中间态。</p>
+     */
+    @Override
+    @Transactional
+    public CouponTemplateVO updateTemplate(
+            Long operatorId,
+            Long templateId,
+            CouponTemplateCreateRequest request
+    ) {
+        authorizationService.requirePlatformScope(operatorId);
+        validateTemplateRequest(request);
+        List<Long> windowIds = normalizedWindowIds(request.getWindowIds());
+        authorizationService.requireExistingWindows(windowIds);
+        CouponTemplateDO template = requireTemplateForUpdate(templateId);
+        if (!CouponTemplateStatus.DRAFT.name().equals(template.getStatus())) {
+            throw conflict("只有草稿状态的优惠券可以编辑");
+        }
+        long claimed = template.getClaimedQuantity() == null ? 0L : template.getClaimedQuantity();
+        if (request.getTotalQuantity() < claimed) {
+            throw conflict("发行数量不能小于已领取数量");
+        }
+        String scopeType = windowIds.isEmpty() ? "CAMPUS" : "WINDOWS";
+        int changed = templateMapper.update(null, new UpdateWrapper<CouponTemplateDO>()
+                .eq("coupon_template_id", templateId)
+                .eq("status", CouponTemplateStatus.DRAFT.name())
+                .set("title", request.getTitle().trim())
+                .set("min_spend", request.getMinSpend())
+                .set("discount_amount", request.getDiscountAmount())
+                .set("total_quantity", request.getTotalQuantity())
+                .set("claim_start_at", request.getClaimStartAt())
+                .set("claim_end_at", request.getClaimEndAt())
+                .set("valid_from", request.getValidFrom())
+                .set("valid_until", request.getValidUntil())
+                .set("scope_type", scopeType)
+                .set("updated_at", LocalDateTime.now()));
+        if (changed != 1) {
+            throw conflict("优惠券状态已变化，请刷新后重试");
+        }
+        // 草稿尚未发放，替换适用范围不会影响任何已领取的券。
+        templateWindowMapper.deleteWindows(templateId);
+        if (!windowIds.isEmpty()) {
+            templateWindowMapper.insertWindows(templateId, windowIds);
+        }
+        recordAdminAction(
+                templateId, operatorId, "UPDATE",
+                CouponTemplateStatus.DRAFT.name(), CouponTemplateStatus.DRAFT.name()
+        );
+        CouponTemplateDO updated = templateMapper.selectById(templateId);
+        if (updated == null) {
+            throw conflict("优惠券模板已变化，请刷新后重试");
+        }
+        long remaining = Math.max(0L,
+                updated.getTotalQuantity() - (updated.getClaimedQuantity() == null ? 0L : updated.getClaimedQuantity()));
+        return toTemplateVO(updated, windowIds, remaining);
+    }
+
+    /**
+     * 删除草稿或从未被领取的已停止模板。
+     *
+     * <p>存在领取记录时拒绝物理删除：用户券与使用流水都以模板编号为来源，
+     * 删除会让持券记录无法再解释。草稿与零领取的停止模板可以删除，用于清理
+     * 配错的模板；有领取记录的模板只能保留并停止使用。</p>
+     */
+    @Override
+    @Transactional
+    public void deleteTemplate(Long operatorId, Long templateId) {
+        authorizationService.requirePlatformScope(operatorId);
+        CouponTemplateDO template = requireTemplateForUpdate(templateId);
+        String status = template.getStatus();
+        if (!CouponTemplateStatus.DRAFT.name().equals(status)
+                && !CouponTemplateStatus.STOPPED.name().equals(status)) {
+            throw conflict("只有草稿或已停止使用的优惠券可以删除");
+        }
+        long claimed = template.getClaimedQuantity() == null ? 0L : template.getClaimedQuantity();
+        if (claimed > 0) {
+            throw conflict("已有用户领取该优惠券，不能删除");
+        }
+        // 先清理适用范围关系，再删除模板本体；同一事务内失败会一并回滚。
+        templateWindowMapper.deleteWindows(templateId);
+        if (templateMapper.deleteById(templateId) != 1) {
+            throw conflict("优惠券模板已变化，请刷新后重试");
+        }
+        recordAdminAction(templateId, operatorId, "DELETE", status, "DELETED");
+    }
+
+    /**
      * 只允许从草稿发布；发布、审计写入在一个本地事务内完成。
      */
     @Override

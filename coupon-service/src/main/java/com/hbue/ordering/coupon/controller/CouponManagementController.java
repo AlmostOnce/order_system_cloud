@@ -60,6 +60,48 @@ public class CouponManagementController {
     }
 
     /**
+     * 修改草稿模板。
+     *
+     * <p>仅 DRAFT 可修改；发布后模板已有固定的领取与成本口径，改动面额或门槛会让
+     * 已发放的券与新规则不一致，服务层会按状态拒绝。</p>
+     *
+     * @param jwt        当前登录总经理
+     * @param templateId 模板编号
+     * @param request    新的模板配置
+     * @return 修改后的模板视图
+     */
+    @PutMapping("/{templateId}")
+    @Audited(action = "COUPON_TEMPLATE_UPDATE", targetType = "COUPON_TEMPLATE", targetId = "#templateId")
+    public ApiResponse<CouponTemplateVO> updateTemplate(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable("templateId") @Positive Long templateId,
+            @Valid @RequestBody CouponTemplateCreateRequest request
+    ) {
+        return ApiResponse.success(
+                couponService.updateTemplate(operatorId(jwt), templateId, request)
+        );
+    }
+
+    /**
+     * 删除草稿或从未被领取的已停止模板。
+     *
+     * <p>有用户领取记录时服务层拒绝删除，避免持券与核销流水失去来源。</p>
+     *
+     * @param jwt        当前登录总经理
+     * @param templateId 模板编号
+     * @return 删除成功响应
+     */
+    @DeleteMapping("/{templateId}")
+    @Audited(action = "COUPON_TEMPLATE_DELETE", targetType = "COUPON_TEMPLATE", targetId = "#templateId")
+    public ApiResponse<Void> deleteTemplate(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable("templateId") @Positive Long templateId
+    ) {
+        couponService.deleteTemplate(operatorId(jwt), templateId);
+        return ApiResponse.success(null);
+    }
+
+    /**
      * 发布草稿，领取是否开放仍受模板时间窗和总量限制。
      */
     @PostMapping("/{templateId}/publish")

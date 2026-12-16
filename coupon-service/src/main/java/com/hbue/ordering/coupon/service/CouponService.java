@@ -39,6 +39,30 @@ public interface CouponService {
     CouponTemplateVO createTemplate(Long operatorId, CouponTemplateCreateRequest request);
 
     /**
+     * 修改草稿模板的展示与规则配置。
+     *
+     * <p>只有 DRAFT 状态允许修改；发布后模板已有固定的领取与成本口径，
+     * 改动面额或门槛会让已发放的券与新规则不一致，因此必须先停止使用再重建。</p>
+     *
+     * @param operatorId 总经理用户编号
+     * @param templateId 模板编号
+     * @param request    新的标题、金额、数量、时间窗与适用范围
+     * @return 修改后的模板视图
+     */
+    CouponTemplateVO updateTemplate(Long operatorId, Long templateId, CouponTemplateCreateRequest request);
+
+    /**
+     * 删除草稿或从未被领取的已停止模板。
+     *
+     * <p>存在用户领取记录时禁止删除：用户券与使用流水仍引用该模板，
+     * 物理删除会让持券与核销失去来源。</p>
+     *
+     * @param operatorId 总经理用户编号
+     * @param templateId 模板编号
+     */
+    void deleteTemplate(Long operatorId, Long templateId);
+
+    /**
      * 发布已创建模板；领取时间到达后学生即可看到并领取。
      */
     void publishTemplate(Long operatorId, Long templateId);

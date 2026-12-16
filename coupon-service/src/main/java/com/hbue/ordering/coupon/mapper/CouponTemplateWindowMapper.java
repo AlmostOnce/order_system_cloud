@@ -1,5 +1,6 @@
 package com.hbue.ordering.coupon.mapper;
 
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -32,6 +33,18 @@ public interface CouponTemplateWindowMapper {
             @Param("templateId") Long templateId,
             @Param("windowIds") List<Long> windowIds
     );
+
+    /**
+     * 删除模板的全部适用窗口关系。
+     *
+     * <p>编辑草稿时先删后插，避免逐条比对差异；删除模板时同步清理关系，
+     * 不留下指向已不存在模板的孤立记录。调用方必须在同一事务内完成重建。</p>
+     *
+     * @param templateId 模板编号
+     * @return 删除的关系行数，允许为 0
+     */
+    @Delete("DELETE FROM coupon_template_window WHERE coupon_template_id = #{templateId}")
+    int deleteWindows(@Param("templateId") Long templateId);
 
     /**
      * 校验订单所属窗口确实在本券的适用范围内。

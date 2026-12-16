@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.coupon.api.dto.CouponLockRequest;
 import com.hbue.ordering.coupon.api.dto.CouponPaidEvent;
+import com.hbue.ordering.coupon.dto.CouponTemplateCreateRequest;
 import com.hbue.ordering.coupon.enums.CouponTemplateStatus;
 import com.hbue.ordering.coupon.enums.UserCouponStatus;
 import com.hbue.ordering.coupon.mapper.*;
@@ -23,6 +24,7 @@ import org.springframework.dao.DuplicateKeyException;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -410,6 +412,105 @@ class CouponServiceImplTest {
         assertTrue(setsValue(update.getValue(), CouponTemplateStatus.CLAIM_STOPPED.name()));
         // 停止领取不是停止使用：不得撤销任何已领取的券。
         verify(userCouponMapper, never()).revokeAvailable(any());
+    }
+
+    /**
+     * 编辑草稿：状态条件更新成功后才替换适用范围，并写入 UPDATE 审计。
+     */
+    @Test
+    void updateTemplateReplacesWindowsAndRecordsAudit() {
+        CouponTemplateDO draft = activeCampusTemplate();
+        draft.setCouponTemplateId(3L);
+        draft.setStatus(CouponTemplateStatus.DRAFT.name());
+        draft.setTotalQuantity(100L);
+        draft.setClaimedQuantity(0L);
+        CouponTemplateDO updated = activeCampusTemplate();
+        updated.setCouponTemplateId(3L);
+        updated.setStatus(CouponTemplateStatus.DRAFT.name());
+        updated.setTitle("满 40 减 10");
+        updated.setTotalQuantity(100L);
+        updated.setClaimedQuantity(0L);
+        when(templateMapper.findByIdForUpdate(3L)).thenReturn(draft);
+        when(templateMapper.update(isNull(), any(Wrapper.class))).thenReturn(1);
+        when(templateMapper.selectById(3L)).thenReturn(updated);
+
+        var view = service.updateTemplate(77L, 3L, draftRequest(List.of(5L, 6L)));
+
+        assertEquals("满 40 减 10", view.getTitle());
+        verify(templateWindowMapper).deleteWindows(3L);
+        verify(templateWindowMapper).insertWindows(eq(3L), eq(List.of(5L, 6L)));
+        ArgumentCaptor<CouponAdminActionDO> audit = ArgumentCaptor.forClass(CouponAdminActionDO.class);
+        verify(adminActionMapper).insert(audit.capture());
+        assertEquals("UPDATE", audit.getValue().getActionType());
+    }
+
+    /**
+     * 已发布模板不允许编辑：状态检查必须在任何字段更新之前拒绝。
+     */
+    @Test
+    void updateTemplateRejectsPublishedTemplate() {
+        when(templateMapper.findByIdForUpdate(3L)).thenReturn(activeCampusTemplate());
+
+        assertThrows(BusinessException.class,
+                () -> service.updateTemplate(77L, 3L, draftRequest(List.of())));
+
+        verify(templateMapper, never()).update(isNull(), any(Wrapper.class));
+        verify(templateWindowMapper, never()).deleteWindows(any());
+    }
+
+    /**
+     * 删除零领取的停止模板：同步清理适用范围并写入 DELETE 审计。
+     */
+    @Test
+    void deleteTemplateRemovesWindowsAndRecordsAudit() {
+        CouponTemplateDO stopped = activeCampusTemplate();
+        stopped.setStatus(CouponTemplateStatus.STOPPED.name());
+        stopped.setClaimedQuantity(0L);
+        when(templateMapper.findByIdForUpdate(3L)).thenReturn(stopped);
+        when(templateMapper.deleteById(3L)).thenReturn(1);
+
+        service.deleteTemplate(77L, 3L);
+
+        verify(templateWindowMapper).deleteWindows(3L);
+        verify(templateMapper).deleteById(3L);
+        ArgumentCaptor<CouponAdminActionDO> audit = ArgumentCaptor.forClass(CouponAdminActionDO.class);
+        verify(adminActionMapper).insert(audit.capture());
+        assertEquals("DELETE", audit.getValue().getActionType());
+        assertEquals("DELETED", audit.getValue().getNewStatus());
+    }
+
+    /**
+     * 已有用户领取的模板不得删除，避免用户券失去来源。
+     */
+    @Test
+    void deleteTemplateRejectsTemplateWithClaimedCoupons() {
+        CouponTemplateDO stopped = activeCampusTemplate();
+        stopped.setStatus(CouponTemplateStatus.STOPPED.name());
+        stopped.setClaimedQuantity(5L);
+        when(templateMapper.findByIdForUpdate(3L)).thenReturn(stopped);
+
+        assertThrows(BusinessException.class, () -> service.deleteTemplate(77L, 3L));
+
+        verify(templateMapper, never()).deleteById(3L);
+        verify(templateWindowMapper, never()).deleteWindows(any());
+    }
+
+    /**
+     * 建立一份字段合法的草稿请求，用于编辑路径。
+     */
+    private CouponTemplateCreateRequest draftRequest(List<Long> windowIds) {
+        CouponTemplateCreateRequest request = new CouponTemplateCreateRequest();
+        request.setTitle("满 40 减 10");
+        request.setMinSpend(new BigDecimal("40.00"));
+        request.setDiscountAmount(new BigDecimal("10.00"));
+        request.setTotalQuantity(100L);
+        request.setWindowIds(windowIds);
+        LocalDateTime now = LocalDateTime.now();
+        request.setClaimStartAt(now.minusHours(1));
+        request.setClaimEndAt(now.plusDays(7));
+        request.setValidFrom(now.minusHours(1));
+        request.setValidUntil(now.plusDays(30));
+        return request;
     }
 
     /**
