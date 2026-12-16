@@ -3,7 +3,7 @@ package com.hbue.ordering.audit.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.audit.mapper.ManagementAuditLogMapper;
 import com.hbue.ordering.audit.model.AuditLogQuery;
 import com.hbue.ordering.audit.model.ManagementAuditLogDO;

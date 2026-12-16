@@ -23,8 +23,7 @@
         <!-- 工单表读写使用 MyBatis 注解 SQL；排除 HikariCP，统一使用 Druid 连接池。 -->
         <dependency>
             <groupId>com.baomidou</groupId>
-            <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
-            <version>3.5.8</version>
+            <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
             <exclusions>
                 <exclusion>
                     <groupId>com.zaxxer</groupId>
@@ -35,7 +34,7 @@
         <!-- JDBC 连接池实现，版本由根项目管理。 -->
         <dependency>
             <groupId>com.alibaba</groupId>
-            <artifactId>druid-spring-boot-3-starter</artifactId>
+            <artifactId>druid-spring-boot-4-starter</artifactId>
         </dependency>
         <!-- 实体与 VO 的样板访问器，编译期生成，不进入运行时依赖。 -->
         <dependency>
@@ -57,7 +56,7 @@
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

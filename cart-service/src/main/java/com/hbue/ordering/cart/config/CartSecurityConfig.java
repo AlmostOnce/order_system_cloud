@@ -8,6 +8,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.converter.RsaKeyConverters;
 import org.springframework.security.oauth2.jwt.*;
@@ -30,6 +31,10 @@ import java.util.Objects;
  * @date 2026-10-17
  */
 @Configuration
+// Boot 4.2 的 @WebMvcTest 切片不再隐式导入 ServletWebSecurityAutoConfiguration，
+// 未显式启用时切片上下文不会注册 HttpSecurity；显式声明与认证服务一致，
+// 同时保证服务独立运行时不依赖自动配置补齐安全基础设施。
+@EnableWebSecurity
 public class CartSecurityConfig {
 
     /**
@@ -58,6 +63,9 @@ public class CartSecurityConfig {
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers("/cart", "/cart/**").hasRole("CUSTOMER")
+                        // 订单服务超时关单后回灌购物车的内部接口：没有用户 JWT，
+                        // 安全由控制器内的 InternalScopeTokenVerifier 共享密钥校验保证。
+                        .requestMatchers("/internal/carts/**").permitAll()
                         // 新端点需显式纳入访问规则，避免误开放其它角色或内部入口。
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(oauth2 -> oauth2

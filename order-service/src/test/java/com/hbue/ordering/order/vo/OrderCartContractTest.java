@@ -1,7 +1,8 @@
 package com.hbue.ordering.order.vo;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.order.api.vo.OrderCartSnapshotVO;
 import com.hbue.ordering.order.model.OrderDO;
@@ -38,7 +39,7 @@ class OrderCartContractTest {
         item.setProductNameSnapshot("鸡肉饭");
         item.setUnitPriceSnapshot(new BigDecimal("18.50"));
 
-        ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+        ObjectMapper mapper = JsonMapper.builder().findAndAddModules().build();
         String json = mapper.writeValueAsString(ApiResponse.success(OrderDetailVO.from(order, List.of(item))));
         ApiResponse<OrderCartSnapshotVO> response = mapper.readValue(json, new TypeReference<>() {
         });

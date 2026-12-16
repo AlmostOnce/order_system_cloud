@@ -20,26 +20,15 @@
         <!-- JDBC 连接池实现，版本由根项目管理。 -->
         <dependency>
             <groupId>com.alibaba</groupId>
-            <artifactId>druid-spring-boot-3-starter</artifactId>
+            <artifactId>druid-spring-boot-4-starter</artifactId>
         </dependency>
         <!-- 排行榜投影重建与 MQ 消费共用分布式锁；common-redis 的 Redisson 为 optional。 -->
         <dependency>
             <groupId>org.redisson</groupId>
             <artifactId>redisson-spring-boot-starter</artifactId>
             <version>${redisson.version}</version>
-            <exclusions>
-                <exclusion>
-                    <groupId>org.redisson</groupId>
-                    <artifactId>redisson-spring-data-41</artifactId>
-                </exclusion>
-            </exclusions>
         </dependency>
-        <dependency>
-            <groupId>org.redisson</groupId>
-            <artifactId>redisson-spring-data-35</artifactId>
-            <version>${redisson.version}</version>
-        </dependency>
-        <!-- 复用根 BOM 管理的 2025.0.0.0 Binder，与现有 SCA 版本一致。 -->
+        <!-- 复用根 BOM 管理的 2025.1.0.0 Binder，与现有 SCA 版本一致。 -->
         <dependency>
             <groupId>com.alibaba.cloud</groupId>
             <artifactId>spring-cloud-starter-stream-rocketmq</artifactId>
@@ -111,7 +100,7 @@
         <!-- Web 接口 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
         </dependency>
 
         <!-- Nacos 服务注册 -->
@@ -143,8 +132,7 @@
         <!-- MyBatis-Plus -->
         <dependency>
             <groupId>com.baomidou</groupId>
-            <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
-            <version>3.5.8</version>
+            <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
             <exclusions>
                 <exclusion>
                     <groupId>com.zaxxer</groupId>

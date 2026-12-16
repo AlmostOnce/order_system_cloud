@@ -1,7 +1,7 @@
 package com.hbue.ordering.statistics.service.impl;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.redis.DistributedLockService;
@@ -194,11 +194,13 @@ public class SalesRankingCacheServiceImpl implements SalesRankingCacheService {
             }
             Long result = redis.executeScript(APPLY, KEYS, args.toArray());
             if (result == null || result < 0) throw unavailable();
+            // Jackson 3 的 JacksonException 是 RuntimeException 子类，必须先于 RuntimeException 捕获，
+            // 才能在下方向调用方区分「元数据编码失败」与「基础设施/幂等重试异常」。
+        } catch (JacksonException exception) {
+            throw new IllegalStateException("销量榜元数据编码失败", exception);
         } catch (RuntimeException exception) {
             // 让 RocketMQ 重投；MySQL 已提交时事件幂等会阻止重复增加，Redis Lua 负责补齐遗漏更新。
             throw exception;
-        } catch (JsonProcessingException exception) {
-            throw new IllegalStateException("销量榜元数据编码失败", exception);
         }
     }
 
@@ -221,7 +223,7 @@ public class SalesRankingCacheServiceImpl implements SalesRankingCacheService {
     /**
      * 在已经持有分布式锁的条件下，以 MySQL 事实重建完整 ZSet、元数据、去重集合和缓存版本。
      */
-    private void rebuildUnderLock(long version) throws JsonProcessingException {
+    private void rebuildUnderLock(long version) throws JacksonException {
         List<SalesProductTotalDO> rows = projection.selectAllTimeProductTotals();
         List<Long> orderIds = projection.selectAllEventOrderIds();
         if (rows == null || orderIds == null) throw unavailable();
@@ -247,7 +249,7 @@ public class SalesRankingCacheServiceImpl implements SalesRankingCacheService {
     /**
      * 使用 Lua 一次读取榜单、元数据与分数；版本不匹配或元数据缺失时让调用方触发重建。
      */
-    private SalesRankingVO read(int limit, long version) throws JsonProcessingException {
+    private SalesRankingVO read(int limit, long version) throws JacksonException {
         List<?> values = redis.executeScript(READ, KEYS, Integer.toString(limit), Long.toString(version));
         if (values == null || values.isEmpty()) return null;
         if ((values.size() - 1) % 2 != 0) throw unavailable();
@@ -290,14 +292,14 @@ public class SalesRankingCacheServiceImpl implements SalesRankingCacheService {
     /**
      * 元数据前缀记录最新订单明细 ID，乱序消费时 Lua 可避免旧菜名覆盖新快照。
      */
-    private String metadata(Long productId, Long windowId, OrderPaidSalesSnapshotVO.Item item) throws JsonProcessingException {
+    private String metadata(Long productId, Long windowId, OrderPaidSalesSnapshotVO.Item item) throws JacksonException {
         return metadata(productId, windowId, item.productName(), item.itemId());
     }
 
     /**
      * 将固定宽度版本前缀与响应 JSON 放在同一 Hash 值中，供 Lua 原子比较及读取。
      */
-    private String metadata(Long productId, Long windowId, String productName, Long itemId) throws JsonProcessingException {
+    private String metadata(Long productId, Long windowId, String productName, Long itemId) throws JacksonException {
         SalesRankingVO.Item item = new SalesRankingVO.Item(0, productId, windowId, productName, 0);
         return String.format(Locale.ROOT, "%020d:", itemId) + json.writeValueAsString(item);
     }

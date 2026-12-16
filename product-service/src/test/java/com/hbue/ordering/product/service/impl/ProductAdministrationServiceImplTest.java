@@ -339,6 +339,78 @@ class ProductAdministrationServiceImplTest {
         verify(diningWindowMapper, never()).insert(any(DiningWindowDO.class));
     }
 
+    /**
+     * 档口列表一次批量补齐所属餐厅名称。
+     *
+     * <p>档口负责人只有档口范围、没有餐厅接口权限，无法自行把餐厅 ID 换成名称；
+     * 餐厅已被删除时名称为 null，由前端显示占位，不能让整页报错。</p>
+     */
+    @Test
+    void listWindowsFillsRestaurantNamesInOneQuery() {
+        DiningWindowDO first = window(1L, 1);
+        first.setRestaurantId(1L);
+        DiningWindowDO second = window(2L, 1);
+        second.setRestaurantId(2L);
+        when(diningWindowMapper.selectList(any())).thenReturn(java.util.List.of(first, second));
+        when(dataScopeService.loadScopes(OPERATOR_ID))
+                .thenReturn(new com.hbue.ordering.common.core.scope.UserScopeSnapshot(
+                        OPERATOR_ID, true, java.util.Set.of(), java.util.Set.of()));
+        RestaurantDO known = new RestaurantDO();
+        known.setRestaurantId(1L);
+        known.setRestaurantName("第一餐厅");
+        when(restaurantMapper.selectNamesByIds(java.util.List.of(1L, 2L)))
+                .thenReturn(java.util.List.of(known));
+
+        java.util.List<WindowAdminVO> result = service().listWindows(OPERATOR_ID);
+
+        assertEquals(2, result.size());
+        assertEquals("第一餐厅", result.get(0).getRestaurantName());
+        assertNull(result.get(1).getRestaurantName());
+        verify(restaurantMapper).selectNamesByIds(java.util.List.of(1L, 2L));
+    }
+
+    /**
+     * 只有档口范围的负责人保存自己档口时不能被要求餐厅范围。
+     *
+     * <p>档口负责人持的是 WINDOW 范围，coversRestaurant 恒为 false；如果保存接口无条件
+     * 校验餐厅范围，保存资料、停用后重新启用都会 403，档口管理整页不可用。</p>
+     */
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void shouldAllowWindowScopedOwnerToSaveOwnWindow() {
+        DiningWindowDO existing = window(7L, 1);
+        existing.setRestaurantId(1L);
+        when(diningWindowMapper.selectById(7L)).thenReturn(existing);
+
+        service().updateWindow(OPERATOR_ID, 7L, windowRequest());
+
+        verify(dataScopeService, never()).checkRestaurantAccess(anyLong(), anyLong());
+        verify(diningWindowMapper).update(isNull(), any(UpdateWrapper.class));
+    }
+
+    /**
+     * 把档口改挂到别的餐厅属于跨餐厅操作，必须校验目标餐厅范围。
+     */
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void shouldRequireRestaurantScopeWhenWindowMovesToAnotherRestaurant() {
+        DiningWindowDO existing = window(7L, 1);
+        existing.setRestaurantId(1L);
+        when(diningWindowMapper.selectById(7L)).thenReturn(existing);
+        doThrow(new BusinessException(CommonErrorCode.FORBIDDEN, "没有管理该餐厅数据的权限"))
+                .when(dataScopeService).checkRestaurantAccess(OPERATOR_ID, 2L);
+        WindowSaveRequest request = windowRequest();
+        request.setRestaurantId(2L);
+
+        BusinessException exception = assertThrows(
+                BusinessException.class,
+                () -> service().updateWindow(OPERATOR_ID, 7L, request)
+        );
+
+        assertEquals(CommonErrorCode.FORBIDDEN.code(), exception.getErrorCode().code());
+        verify(diningWindowMapper, never()).update(isNull(), any(UpdateWrapper.class));
+    }
+
     private ProductAdministrationService service() {
         var images = org.mockito.Mockito.mock(com.hbue.ordering.common.web.media.ManagedImageClient.class);
         org.mockito.Mockito.lenient().when(images.requireImageKey(anyString(), anyLong(), anyString(), anyLong())).thenAnswer(a -> a.getArgument(0));

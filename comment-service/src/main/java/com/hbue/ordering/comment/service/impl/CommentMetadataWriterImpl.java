@@ -1,7 +1,7 @@
 package com.hbue.ordering.comment.service.impl;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.comment.api.ProductRatingChangedEvent;
 import com.hbue.ordering.comment.api.error.CommentErrorCode;
 import com.hbue.ordering.comment.mapper.CommentWriteMapper;
@@ -161,7 +161,7 @@ public class CommentMetadataWriterImpl implements CommentMetadataWriter {
                 snapshot.revision(), snapshot.reviewCount(), snapshot.scoreTotal());
         try {
             mapper.insertOutbox(event.eventId(), event.productId(), event.revision(), json.writeValueAsString(event));
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("评分事件编码失败", exception);
         }
     }

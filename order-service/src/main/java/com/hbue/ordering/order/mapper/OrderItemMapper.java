@@ -51,6 +51,27 @@ public interface OrderItemMapper extends BaseMapper<OrderItemDO> {
     );
 
     /**
+     * 按订单 ID 批量查询明细，供商家订单队列一页一次装配，避免逐单查询。
+     *
+     * <p>返回全部列（含菜品名称、规格与金额快照），调用方按 {@code orderId} 分组即可；
+     * 订单明细属于订单快照，不再回查商品服务。空集合由服务层提前返回，禁止拼出
+     * {@code IN ()} 这类非法 SQL。</p>
+     *
+     * @param orderIds 本页订单主键，调用方保证非空
+     * @return 明细列表，按订单与明细主键升序
+     */
+    @Select("""
+            <script>
+            SELECT *
+            FROM order_items
+            WHERE order_id IN
+              <foreach collection="orderIds" item="orderId" open="(" separator="," close=")">#{orderId}</foreach>
+            ORDER BY order_id ASC, item_id ASC
+            </script>
+            """)
+    List<OrderItemDO> selectByOrderIds(@Param("orderIds") List<Long> orderIds);
+
+    /**
      * 将券优惠分摊写入指定订单明细；原价、订单归属和金额守恒条件均由 SQL 再次核对。
      */
     @Update("""

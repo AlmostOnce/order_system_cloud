@@ -12,6 +12,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * 本人系统通知HTTP接口。查询、标记已读和通知偏好均使用JWT解析后的用户编号，不接受接收人参数。
@@ -19,6 +20,12 @@ import java.util.List;
 @RestController
 @RequestMapping("/notifications")
 public class NotificationController {
+    /** 实际会收到商家待办的角色；只有这些角色需要看到 MERCHANT 开关。 */
+    private static final Set<String> MERCHANT_ROLES = Set.of("STALL_MANAGER", "RESTAURANT_MANAGER");
+
+    /** 商家待办偏好分类编码，与 NotificationCategory.MERCHANT 保持一致。 */
+    private static final String MERCHANT_CATEGORY = "MERCHANT";
+
     private final NotificationService service;
 
     /**
@@ -88,7 +95,7 @@ public class NotificationController {
      */
     @GetMapping("/preferences")
     public ApiResponse<List<NotificationPreferenceVO>> preferences(@AuthenticationPrincipal Jwt jwt) {
-        return ApiResponse.success(preferences.list(Long.parseLong(jwt.getSubject())));
+        return ApiResponse.success(visiblePreferences(jwt, preferences.list(Long.parseLong(jwt.getSubject()))));
     }
 
     /**
@@ -102,6 +109,24 @@ public class NotificationController {
             @AuthenticationPrincipal Jwt jwt,
             @RequestBody NotificationPreferenceUpdateRequest body
     ) {
-        return ApiResponse.success(preferences.update(Long.parseLong(jwt.getSubject()), body));
+        return ApiResponse.success(visiblePreferences(
+                jwt, preferences.update(Long.parseLong(jwt.getSubject()), body)));
+    }
+
+    /**
+     * 过滤当前角色看不到的分类。
+     *
+     * <p>MERCHANT 只对店主与餐厅经理有意义；学生、总经理和系统管理员既不会收到
+     * 这类站内信，也不应在设置页看到一个永远没有内容的开关。服务端统一过滤，
+     * 避免只靠某一个客户端隐藏而其他客户端仍展示。</p>
+     */
+    private List<NotificationPreferenceVO> visiblePreferences(
+            Jwt jwt, List<NotificationPreferenceVO> items) {
+        List<String> roles = jwt.getClaimAsStringList("roles");
+        boolean merchant = roles != null && roles.stream().anyMatch(MERCHANT_ROLES::contains);
+        if (merchant) return items;
+        return items.stream()
+                .filter(item -> !MERCHANT_CATEGORY.equals(item.category()))
+                .toList();
     }
 }

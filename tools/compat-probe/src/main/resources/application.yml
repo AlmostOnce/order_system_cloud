@@ -1,0 +1,100 @@
+# Spring Boot 4.x 兼容性探针 —— 默认配置（最小启动模式）
+#
+# 设计原则：
+# 1. 默认关闭 Nacos / Sentinel / Seata，让探针不依赖任何外部基础设施就能启动，
+#    先回答「Boot 4.2.0 + 全部 starter 类路径 + Jackson 3 + Spring AI 2.1.0 能否起得来」。
+# 2. 需要验证基础设施的项使用 infra profile（application-infra.yml）逐项打开。
+# 3. Ollama 模型：升级方案文档示例为 qwen3:8b + bge-m3；本机当前只有
+#    qwen2.5:1.5b（聊天）与 nomic-embed-text（向量，768 维），故先用现有模型验证通路。
+#    模型差异只影响回答质量与向量维度，不影响框架兼容性结论；后续可仅改配置切回原模型。
+
+server:
+  port: 9199
+
+spring:
+  application:
+    name: compat-probe
+  cloud:
+    # 4.2.0 与 Cloud 2026.0.0 为官方配套组合，保持版本校验器默认开启，确认启动时不会被拦截。
+    compatibility-verifier:
+      enabled: true
+    nacos:
+      discovery:
+        enabled: false
+        server-addr: 127.0.0.1:9097
+      config:
+        enabled: false
+        server-addr: 127.0.0.1:9097
+        # 关闭配置导入强制检查：默认模式不接 Nacos，但 starter 在类路径上仍可能校验 spring.config.import
+        import-check:
+          enabled: false
+    sentinel:
+      enabled: false
+  data:
+    redis:
+      host: 127.0.0.1
+      port: 9096
+      # 与主项目一致的本地开发密码（见根 .env 的 REDIS_PASSWORD），
+      # 不配置会触发 NOAUTH，无法验证 Jackson 3 序列化器与真实连接
+      password: ${REDIS_PASSWORD:order_redis_dev_2026}
+  ai:
+    # Spring AI 2.x 用该选择器决定启用哪个模型实现：
+    # Ollama 自动配置按 spring.ai.model.chat/embedding 判断；
+    # SAA DashScope 的其余能力（TTS/ASR/图像/视频/重排/多模态向量）各自按
+    # spring.ai.model.* 判断且 matchIfMissing=true，不设为 none 会在无 API Key 时装配失败。
+    # 默认模式只启用 Ollama 的对话与向量，其余全部关闭。
+    model:
+      chat: ollama
+      embedding: ollama
+      embedding.text: none
+      embedding.multimodal: none
+      image: none
+      video: none
+      audio:
+        speech: none
+        transcription: none
+      rerank: none
+    ollama:
+      base-url: http://localhost:11434
+      init:
+        # 不在启动时拉取模型，避免因模型缺失导致探针长时间阻塞
+        pull-model-strategy: never
+      chat:
+        options:
+          model: qwen2.5:1.5b
+      embedding:
+        options:
+          model: nomic-embed-text
+    dashscope:
+      # 未设置环境变量时为空串：/probe/ai/cloud 会返回 skipped 而不发起外网请求
+      api-key: ${AI_DASHSCOPE_API_KEY:}
+      chat:
+        options:
+          model: qwen-plus
+
+# Seata 默认关闭；application-infra.yml 或启动参数可打开
+seata:
+  enabled: false
+  application-id: compat-probe
+  tx-service-group: order-system-tx-group
+  service:
+    vgroup-mapping:
+      order-system-tx-group: default
+    grouplist:
+      default: 127.0.0.1:9109
+  registry:
+    type: file
+  config:
+    type: file
+
+probe:
+  seata:
+    # Boot 4 不再读取 Seata 2.5.0 的 spring.factories，默认不桥接，观察真实装配结果
+    bridge:
+      enabled: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

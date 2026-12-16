@@ -60,11 +60,53 @@ public final class RefundRules {
     public static void requireApplicable(String status, LocalDateTime completedAt, LocalDateTime now) {
         if (!APPLICABLE_STATUSES.contains(status))
             throw new BusinessException(OrderErrorCode.ORDER_NOT_REFUNDABLE);
-        if (OrderStatus.COMPLETED.getLabel().equals(status)
-                && (completedAt == null || !now.isBefore(completedAt.plusHours(REFUND_WINDOW_HOURS))))
+        if (isWindowClosed(status, completedAt, now))
             // 超期是确定性拒绝，重试永远不会成功；用独立码让前端收起售后入口，
             // 而不是让学生反复提交申请再收到同一句提示。
             throw new BusinessException(OrderErrorCode.REFUND_WINDOW_EXPIRED);
+    }
+
+    /**
+     * 计算售后申请的截止时刻，供接口把"何时不能申请"直接告知前端。
+     *
+     * <p>只有「已完成」订单存在固定时限：截止时刻 = 完成时刻 + 72 小时。
+     * 已支付、制作中、待取货尚未完成，窗口还没开始，没有截止时刻；
+     * 不可申请的状态（待支付、已取消、已退款）同样返回 {@code null}。</p>
+     *
+     * <p>完成时刻缺失属于数据异常，此时也不返回伪造的截止时间，由
+     * {@link #isWindowClosed(String, LocalDateTime, LocalDateTime)} 判定为已关闭。</p>
+     *
+     * @param status      订单当前中文状态
+     * @param completedAt 订单完成时刻
+     * @return 截止时刻；无固定时限或数据异常时为 {@code null}
+     */
+    public static LocalDateTime refundableUntil(String status, LocalDateTime completedAt) {
+        if (!APPLICABLE_STATUSES.contains(status)) return null;
+        if (!OrderStatus.COMPLETED.getLabel().equals(status) || completedAt == null) return null;
+        return completedAt.plusHours(REFUND_WINDOW_HOURS);
+    }
+
+    /**
+     * 判定售后窗口是否已经关闭。
+     *
+     * <p>与 {@link #requireApplicable} 使用同一份规则，保证"接口返回可否申请"和
+     * "提交时是否放行"不会出现两个结论。前端只用这个布尔值决定是否展示申请表单，
+     * 不需要自己保存 72 小时常量，也不需要做时间减法。</p>
+     *
+     * <p>边界与提交校验保持一致：恰好满 72 小时即视为关闭。</p>
+     *
+     * @param status      订单当前中文状态
+     * @param completedAt 订单完成时刻
+     * @param now         当前时刻
+     * @return 已关闭返回 true
+     */
+    public static boolean isWindowClosed(String status, LocalDateTime completedAt, LocalDateTime now) {
+        if (!APPLICABLE_STATUSES.contains(status)) return true;
+        // 未完成订单没有时限，任何时刻都可申请，窗口不存在"关闭"。
+        if (!OrderStatus.COMPLETED.getLabel().equals(status)) return false;
+        LocalDateTime deadline = refundableUntil(status, completedAt);
+        // 完成时刻缺失时规则无法证明仍在窗口内，按关闭处理，与提交时的拒绝口径一致。
+        return deadline == null || !now.isBefore(deadline);
     }
 
     /**

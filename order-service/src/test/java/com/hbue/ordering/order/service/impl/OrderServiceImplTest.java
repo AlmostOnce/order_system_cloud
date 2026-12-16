@@ -93,7 +93,8 @@ class OrderServiceImplTest {
                 auditLogger,
                 stockServiceClient,
                 couponServiceClient,
-                "test-internal-token"
+                "test-internal-token",
+                mock(com.hbue.ordering.order.service.MerchantNotificationPublisher.class)
         );
         ReflectionTestUtils.setField(orderService, "baseMapper", orderMapper);
         // 默认库存扣减成功；不关心库存的用例不会因此产生多余打桩失败。
@@ -371,6 +372,9 @@ class OrderServiceImplTest {
         winnerOrder.setUserId(USER_ID);
         winnerOrder.setWindowId(3L);
         winnerOrder.setTotalAmount(new BigDecimal("5.25"));
+        // OrderDetailVO.from 会调 RefundRules 计算售后窗口，status 为 null 会触发
+        // Set.contains(null) 的 NPE；新建订单的初始状态是「待支付」。
+        winnerOrder.setStatus("待支付");
         winnerOrder.setIdempotencyKey(IDEMPOTENCY_KEY);
         winnerOrder.setRequestHash(ReflectionTestUtils.invokeMethod(
                 orderService,

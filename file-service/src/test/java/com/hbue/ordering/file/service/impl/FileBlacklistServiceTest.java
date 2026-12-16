@@ -64,7 +64,7 @@ class FileBlacklistServiceTest {
         FileStorage storage = mock(FileStorage.class);
         FileStorageServiceImpl service = new FileStorageServiceImpl(
                 mapper, bannedBlacklist(), storage, validator("png"),
-                new FileStorageServiceImplTest().properties(), "http://localhost:8080");
+                new FileStorageServiceImplTest().properties(), mock(com.hbue.ordering.file.service.FileUploadQuota.class), "http://localhost:8080");
         byte[] content = {(byte) 0x89, 'P', 'N', 'G', 1, 2, 3};
         MultipartFile file = file(content, "avatar.png");
 
@@ -88,7 +88,7 @@ class FileBlacklistServiceTest {
         FileStorage storage = mock(FileStorage.class);
         FileStorageServiceImpl service = new FileStorageServiceImpl(
                 mapper, blacklist, storage, validator("png"),
-                new FileStorageServiceImplTest().properties(), "http://localhost:8080");
+                new FileStorageServiceImplTest().properties(), mock(com.hbue.ordering.file.service.FileUploadQuota.class), "http://localhost:8080");
 
         FileObjectDO fileObject = new FileObjectDO();
         fileObject.setFileId(9L);
@@ -130,7 +130,7 @@ class FileBlacklistServiceTest {
         FileStorage storage = mock(FileStorage.class);
         FileStorageServiceImpl service = new FileStorageServiceImpl(
                 mapper, blacklist, storage, validator("png"),
-                new FileStorageServiceImplTest().properties(), "http://localhost:8080");
+                new FileStorageServiceImplTest().properties(), mock(com.hbue.ordering.file.service.FileUploadQuota.class), "http://localhost:8080");
 
         FileObjectDO fileObject = new FileObjectDO();
         fileObject.setFileKey("fk-1");
@@ -160,7 +160,7 @@ class FileBlacklistServiceTest {
         FileStorage storage = mock(FileStorage.class);
         FileStorageServiceImpl service = new FileStorageServiceImpl(
                 mapper, cleanBlacklist(), storage, validator("png"),
-                new FileStorageServiceImplTest().properties(), "http://localhost:8080");
+                new FileStorageServiceImplTest().properties(), mock(com.hbue.ordering.file.service.FileUploadQuota.class), "http://localhost:8080");
         byte[] content = {(byte) 0x89, 'P', 'N', 'G', 1, 2, 3};
 
         service.upload(file(content, "avatar.png"), "USER_AVATAR", null, 5L, java.util.List.of("CUSTOMER"));

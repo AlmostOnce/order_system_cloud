@@ -60,6 +60,8 @@ public interface NotificationMapper extends BaseMapper<NotificationDO> {
                         WHEN 'SUPPORT_STATUS' THEN 'SUPPORT'
                         WHEN 'COUPON_EXPIRING' THEN 'COUPON'
                         WHEN 'REVIEW_DISCUSSION' THEN 'REVIEW'
+                        WHEN 'MERCHANT_ORDER_NEW' THEN 'MERCHANT'
+                        WHEN 'MERCHANT_REFUND_PENDING' THEN 'MERCHANT'
                         ELSE '' END)
             """)
     long unreadCount(@Param("userId") long userId);

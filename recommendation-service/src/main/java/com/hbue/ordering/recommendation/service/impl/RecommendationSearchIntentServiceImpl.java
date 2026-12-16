@@ -1,6 +1,6 @@
 package com.hbue.ordering.recommendation.service.impl;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.recommendation.dto.SearchIntentRequest;
 import com.hbue.ordering.recommendation.mapper.RecommendationSearchIntentMapper;
 import com.hbue.ordering.recommendation.model.RecommendationSearchIntentDO;

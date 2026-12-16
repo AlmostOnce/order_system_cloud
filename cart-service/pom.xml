@@ -71,6 +71,12 @@
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- Boot 4 起 @WebMvcTest 测试切片拆到独立模块，需显式引入 webmvc 测试 starter。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
         <!-- 审计事件经 RocketMQ 投递；本服务此前没有消息依赖，仅为审计补上。 -->
         <dependency>
             <groupId>com.alibaba.cloud</groupId>

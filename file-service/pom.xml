@@ -20,7 +20,7 @@
         <!-- JDBC 连接池实现，版本由根项目管理。 -->
         <dependency>
             <groupId>com.alibaba</groupId>
-            <artifactId>druid-spring-boot-3-starter</artifactId>
+            <artifactId>druid-spring-boot-4-starter</artifactId>
         </dependency>
         <!-- 统一异常和 HTTP 响应处理。 -->
         <dependency>
@@ -46,7 +46,7 @@
         <!-- 提供文件服务的 Spring Boot Web 运行环境。 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
         </dependency>
 
         <!-- 保护文件接口并校验 JWT。 -->
@@ -80,8 +80,7 @@
         <!-- 文件元数据持久化。 -->
         <dependency>
             <groupId>com.baomidou</groupId>
-            <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
-            <version>3.5.8</version>
+            <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
             <exclusions>
                 <exclusion>
                     <groupId>com.zaxxer</groupId>

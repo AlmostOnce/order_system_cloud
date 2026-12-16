@@ -1,7 +1,7 @@
 package com.hbue.ordering.comment.service.impl;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.comment.client.CommentOrderClient;
 import com.hbue.ordering.comment.dto.CreateWindowReviewRequest;
 import com.hbue.ordering.comment.dto.UpdateWindowReviewRequest;
@@ -163,7 +163,7 @@ public class WindowReviewServiceImpl implements WindowReviewService {
                 throw new BusinessException(CommentErrorCode.ALREADY_REVIEWED, "该订单已经评价过店铺");
             }
             return view(row);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+        } catch (tools.jackson.core.JacksonException e) {
             throw new IllegalStateException("评价内容编码失败", e);
         }
     }
@@ -498,7 +498,7 @@ public class WindowReviewServiceImpl implements WindowReviewService {
     private String writeList(List<String> values) {
         try {
             return json.writeValueAsString(values);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+        } catch (tools.jackson.core.JacksonException e) {
             throw new IllegalStateException("评价内容编码失败", e);
         }
     }

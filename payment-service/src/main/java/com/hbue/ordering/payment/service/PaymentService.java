@@ -1,6 +1,6 @@
 package com.hbue.ordering.payment.service;
 
-import com.baomidou.mybatisplus.extension.service.IService;
+import com.baomidou.mybatisplus.spring.service.IService;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.payment.dto.request.ChannelNotifyRequest;
 import com.hbue.ordering.payment.dto.request.MockPayRequest;

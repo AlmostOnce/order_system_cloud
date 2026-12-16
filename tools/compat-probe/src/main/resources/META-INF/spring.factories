@@ -1,0 +1,5 @@
+# 探针专用：Boot 4.2 的 EnvironmentPostProcessor 以新接口全限定名为注册键。
+# Seata 2.7.0 仍注册在旧键 org.springframework.boot.env.EnvironmentPostProcessor 下，
+# 这里注册桥接类，验证补齐注册变化后 Seata 是否仍能在 Boot 4.2 上启动。
+org.springframework.boot.EnvironmentPostProcessor=\
+com.hbue.ordering.probe.SeataBoot42EnvironmentPostProcessorBridge

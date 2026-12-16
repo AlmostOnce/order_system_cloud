@@ -1,0 +1,17 @@
+# 兼容性探针 —— dashscope profile（验证 SAA DashScope 装配与云端调用）
+#
+# 使用条件：设置环境变量 AI_DASHSCOPE_API_KEY。
+# 背景：application.yml 默认把 spring.ai.model.chat / embedding 固定为 ollama，
+# SAA 的 DashScope 自动配置因 @ConditionalOnProperty(havingValue="dashscope") 不会生效。
+# 本 profile 切换为 dashscope，用于验证 SAA 2.0.3.0 在 Boot 4.1.3 下能否装配并完成一次千问调用。
+
+spring:
+  config:
+    activate:
+      on-profile: dashscope
+  ai:
+    model:
+      chat: dashscope
+      # 关闭 Ollama 两个实现，改由 SAA DashScope 接管；embedding.text 是 DashScope 文本向量开关
+      embedding: none
+      embedding.text: dashscope

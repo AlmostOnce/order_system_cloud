@@ -1,7 +1,7 @@
 package com.hbue.ordering.common.web.feign;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.common.core.error.RemoteErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import feign.Response;

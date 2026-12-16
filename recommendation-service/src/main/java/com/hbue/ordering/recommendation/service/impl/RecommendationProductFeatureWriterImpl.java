@@ -1,6 +1,6 @@
 package com.hbue.ordering.recommendation.service.impl;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.product.api.dto.ProductRecommendationDocument;
 import com.hbue.ordering.recommendation.mapper.RecommendationProductFeatureMapper;
 import com.hbue.ordering.recommendation.model.RecommendationProductFeatureDO;

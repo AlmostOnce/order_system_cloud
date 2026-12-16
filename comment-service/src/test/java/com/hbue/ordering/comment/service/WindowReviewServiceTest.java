@@ -1,6 +1,6 @@
 package com.hbue.ordering.comment.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.comment.client.CommentOrderClient;
 import com.hbue.ordering.comment.dto.CreateWindowReviewRequest;
 import com.hbue.ordering.comment.dto.UpdateWindowReviewRequest;

@@ -1,6 +1,6 @@
 package com.hbue.ordering.order.service;
 
-import com.hbue.ordering.order.vo.OrderStatusVO;
+import com.hbue.ordering.order.vo.PickupVerifyVO;
 
 /**
  * 取餐码的生成与核销。
@@ -40,9 +40,12 @@ public interface OrderPickupService {
     /**
      * 商家核销取餐码，把订单从待取货推进到已完成。
      *
+     * <p>成功响应带回订单号与菜品快照，供交付时当场核对；失败一律按
+     * "取餐码无效或订单不可核销"返回，不带任何明细，避免用错误响应泄露订单内容。</p>
+     *
      * @param operatorId 核销操作者编号
      * @param pickupCode 六位数字取餐码
-     * @return 核销后的订单状态
+     * @return 核销结果，含订单号、状态与菜品明细
      */
-    OrderStatusVO verifyPickup(Long operatorId, String pickupCode);
+    PickupVerifyVO verifyPickup(Long operatorId, String pickupCode);
 }

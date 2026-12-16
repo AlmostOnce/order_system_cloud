@@ -1,6 +1,6 @@
 package com.hbue.ordering.cart.repository;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.cart.config.CartProperties;
 import com.hbue.ordering.cart.dto.request.CartSubmittedItemRequest;
 import com.hbue.ordering.common.core.error.CommonErrorCode;

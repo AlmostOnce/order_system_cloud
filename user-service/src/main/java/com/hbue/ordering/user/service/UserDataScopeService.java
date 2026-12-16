@@ -1,6 +1,6 @@
 package com.hbue.ordering.user.service;
 
-import com.baomidou.mybatisplus.extension.service.IService;
+import com.baomidou.mybatisplus.spring.service.IService;
 import com.hbue.ordering.common.core.scope.UserScopeSnapshot;
 import com.hbue.ordering.user.model.UserDataScopeDO;
 
@@ -33,6 +33,18 @@ public interface UserDataScopeService extends IService<UserDataScopeDO> {
      * @return 范围快照；用户无任何范围时返回空快照
      */
     UserScopeSnapshot loadSnapshot(Long userId);
+
+    /**
+     * 反查能管理指定档口的店主与餐厅经理。
+     *
+     * <p>供订单服务在产生商家待办事件时确定收件人。角色与范围由本服务给出，
+     * 调用方不得自行推导；参数无效时返回空列表，不影响已经发生的订单事实。</p>
+     *
+     * @param windowId     档口 ID
+     * @param restaurantId 档口所属餐厅 ID
+     * @return 收件人用户 ID，去重升序
+     */
+    List<Long> listManagerIdsByWindow(Long windowId, Long restaurantId);
 
     /**
      * 覆盖式替换指定用户的全部数据范围。

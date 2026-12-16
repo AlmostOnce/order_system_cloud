@@ -286,8 +286,11 @@ class OrderPersistenceServiceTest {
         order.setOrderId(81L);
         order.setPickupCode("012345");
         order.setCreatedAt(java.time.LocalDateTime.of(2026, 11, 6, 10, 0));
+        // OrderDetailVO.from 会调 RefundRules 计算售后窗口，status 为 null 会触发
+        // Set.contains(null) 的 NPE；取餐场景下订单处于「待取货」状态。
+        order.setStatus("待取货");
         // 与Spring Boot实际序列化保持一致，注册Java时间模块。
-        var json = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
+        var json = tools.jackson.databind.json.JsonMapper.builder().findAndAddModules().build();
         assertFalse(json.writeValueAsString(order).contains("012345"));
         assertFalse(json.writeValueAsString(com.hbue.ordering.order.vo.OrderDetailVO.from(order)).contains("012345"));
         assertFalse(order.toString().contains("012345"));

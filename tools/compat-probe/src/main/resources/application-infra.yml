@@ -1,0 +1,61 @@
+# 兼容性探针 —— infra profile（需要外部基础设施）
+#
+# 使用前提（缺一不可，逐个项验证时也应逐项开启）：
+# - Nacos        127.0.0.1:9097（控制台 9098）
+# - Redis        127.0.0.1:9096
+# - Seata TC     127.0.0.1:9109
+# - Sentinel     127.0.0.1:9099（控制台；未启动不影响 SphU 本地链路）
+# - Ollama       127.0.0.1:11434
+#
+# 用途：在默认最小启动通过后，验证 SCA 的 Nacos 注册、配置拉取、Sentinel 与 Seata 初始化。
+
+spring:
+  config:
+    activate:
+      on-profile: infra
+    # SCA 配置拉取入口；当前环境若未发布 compat-probe.yaml 可保持注释。
+    # 验证配置拉取时取消注释，并在 Nacos 控制台 / 配置管理创建 compat-probe.yaml，
+    # 写入 probe.nacos.sample=loaded，再访问 /probe/nacos 检查 sampleKeyPresent=true。
+    # import: optional:nacos:compat-probe.yaml
+  cloud:
+    nacos:
+      discovery:
+        enabled: true
+        server-addr: 127.0.0.1:9097
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:root}
+        # 注册失败不让应用起不来，便于一次启动观测多个验证项
+        fail-fast: false
+      config:
+        enabled: true
+        server-addr: 127.0.0.1:9097
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:root}
+        import-check:
+          enabled: false
+    sentinel:
+      enabled: true
+      eager: true
+      transport:
+        dashboard: 127.0.0.1:9099
+        port: 9200
+
+seata:
+  enabled: true
+  application-id: compat-probe
+  tx-service-group: order-system-tx-group
+  service:
+    vgroup-mapping:
+      order-system-tx-group: default
+    grouplist:
+      default: 127.0.0.1:9109
+  registry:
+    type: file
+
+probe:
+  seata:
+    # Seata 2.5.0 核心自动配置只注册在 spring.factories，Boot 4 不再读取它。
+    # 先保持 false 观察「GlobalTransactionScanner 未装配」的事实；
+    # 第二步再以 --probe.seata.bridge.enabled=true 启动，验证显式导入后核心类能否在 Boot 4 上实例化。
+    bridge:
+      enabled: false

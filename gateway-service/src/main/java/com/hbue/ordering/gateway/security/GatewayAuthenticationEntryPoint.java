@@ -1,7 +1,7 @@
 package com.hbue.ordering.gateway.security;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 
 import com.hbue.ordering.common.core.error.CommonErrorCode;
@@ -101,7 +101,7 @@ public class GatewayAuthenticationEntryPoint
                                     .wrap(responseBytes)
                     )
             );
-        } catch (JsonProcessingException jsonException) {
+        } catch (JacksonException jsonException) {
             // JSON 序列化失败时终止当前响应。
             return Mono.error(jsonException);
         }

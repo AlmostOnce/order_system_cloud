@@ -1,6 +1,6 @@
 package com.hbue.ordering.order.service.impl;
 
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.error.RemoteErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
@@ -22,6 +22,7 @@ import com.hbue.ordering.order.model.OrderDO;
 import com.hbue.ordering.order.model.OrderItemDO;
 import com.hbue.ordering.order.notification.CancellationNotificationTcc;
 import com.hbue.ordering.order.recommendation.OrderSpecificationSnapshot;
+import com.hbue.ordering.order.service.MerchantNotificationPublisher;
 import com.hbue.ordering.order.service.OrderPersistenceService;
 import com.hbue.ordering.order.service.OrderService;
 import com.hbue.ordering.order.vo.OrderDetailVO;
@@ -143,6 +144,9 @@ public class OrderServiceImpl
      */
     private final String internalScopeToken;
 
+    /** 商家待办通知投递器；订单支付成功后提示店主接单。 */
+    private final MerchantNotificationPublisher merchantNotifications;
+
     private com.hbue.ordering.order.feign.PaymentCloseClient paymentClose;
 
     @Autowired
@@ -171,6 +175,7 @@ public class OrderServiceImpl
      * @param stockServiceClient      库存服务内部扣减客户端
      * @param couponServiceClient     优惠券服务内部锁定与释放客户端
      * @param internalScopeToken      服务间内部接口共享密钥
+     * @param merchantNotifications   商家待办通知投递器
      */
     public OrderServiceImpl(
             UserServiceClient userServiceClient,
@@ -181,7 +186,8 @@ public class OrderServiceImpl
             ManagementAuditLogger auditLogger,
             StockServiceClient stockServiceClient,
             CouponServiceClient couponServiceClient,
-            @Value("${internal.scope.token:}") String internalScopeToken
+            @Value("${internal.scope.token:}") String internalScopeToken,
+            MerchantNotificationPublisher merchantNotifications
     ) {
         this.userServiceClient = userServiceClient;
         this.productServiceClient = productServiceClient;
@@ -192,6 +198,7 @@ public class OrderServiceImpl
         this.stockServiceClient = stockServiceClient;
         this.couponServiceClient = couponServiceClient;
         this.internalScopeToken = internalScopeToken;
+        this.merchantNotifications = merchantNotifications;
     }
 
     /**
@@ -720,10 +727,20 @@ public class OrderServiceImpl
      * <p>补偿发生在订单取消失败路径上，不能因为补偿本身失败而掩盖原始异常，因此只记录告警。
      * 若补偿未生效，支付入口会保持关闭直至订单超时自动取消；该情况会留下可检索的告警日志。</p>
      *
+     * <p>并发前置判断：MQ 延迟消息与数据库兜底扫描会同时命中同一笔超时订单，两方都走到这里时，
+     * 只有真正失败的一方需要撤销关闭意图。若订单已被另一方成功取消（或已被支付推进），
+     * 重新开放支付入口会让一笔库存已回补的已取消订单再次可付，属于资金风险，因此先复核状态。</p>
+     *
      * @param orderId 取消失败的订单主键
      */
     private void reopenPaymentGate(Long orderId) {
         try {
+            // 回读当前状态：读失败按"无法确认"处理，宁可保持关闭也不误开放支付。
+            OrderDO current = getById(orderId);
+            if (current != null && !OrderStatus.PENDING_PAYMENT.getLabel().equals(current.getStatus())) {
+                log.info("订单已不在待支付状态，跳过撤销支付关闭意图：订单 {}，当前状态 {}", orderId, current.getStatus());
+                return;
+            }
             ApiResponse<Void> response = paymentClose.reopen(orderId, internalScopeToken);
             if (response == null || !CommonErrorCode.SUCCESS.code().equals(response.getCode()))
                 log.warn("撤销支付入口关闭意图未确认：订单 {}", orderId);
@@ -971,6 +988,8 @@ public class OrderServiceImpl
     private OrderStatusVO persistPaidTransition(OrderDO order, java.time.LocalDateTime paidAt) {
         boolean updated = orderPersistenceService.markPaidIfUnchanged(order.getOrderId(), order.getVersion(), paidAt);
         if (!updated) throw invalidStatusTransition();
+        // 只有条件更新赢家才发布商家待办；重复回调与并发输家不再通知。
+        merchantNotifications.newOrder(order);
         return OrderStatusVO.builder().orderId(order.getOrderId()).status(OrderStatus.PAID.getLabel()).build();
     }
 
@@ -1465,8 +1484,43 @@ public class OrderServiceImpl
         }
         List<OrderDO> rows = baseMapper.selectWindowPage(windowId, statuses, beforeId, limit + 1);
         boolean hasMore = rows.size() > limit;
-        List<OrderDetailVO> items = rows.stream().limit(limit).map(OrderDetailVO::from).toList();
-        String nextCursor = hasMore ? Long.toString(items.getLast().getOrderId()) : null;
-        return new OrderPageVO(items, nextCursor, hasMore);
+        // 多取的一条只用于判断 hasMore，不进入响应，也不进入明细查询。
+        List<OrderDO> pageRows = rows.stream().limit(limit).toList();
+        // 商家出餐必须知道做什么菜，队列因此按页批量装配明细；顾客分页保持摘要口径不变。
+        Map<Long, List<OrderItemDO>> itemsByOrder = loadItemsByOrder(pageRows);
+        List<OrderDetailVO> orders = pageRows.stream()
+                .map(row -> OrderDetailVO.from(
+                        row,
+                        null,
+                        itemsByOrder.getOrDefault(row.getOrderId(), List.of())))
+                .toList();
+        String nextCursor = hasMore ? Long.toString(orders.getLast().getOrderId()) : null;
+        return new OrderPageVO(orders, nextCursor, hasMore);
+    }
+
+    /**
+     * 按本页订单批量装载菜品明细。
+     *
+     * <p>一次 {@code IN} 查询覆盖整页（服务端上限 50 条），不逐单回查，避免出餐高峰把
+     * 队列页变成 N+1。空页直接返回空映射，不生成非法 SQL。明细来自订单快照，
+     * 只用于展示菜品与份数，不参与金额重算。</p>
+     *
+     * @param orders 本页订单，可为空
+     * @return 订单主键到明细列表的映射；无明细的订单不出现在映射中
+     */
+    private Map<Long, List<OrderItemDO>> loadItemsByOrder(List<OrderDO> orders) {
+        if (orders.isEmpty()) {
+            return Map.of();
+        }
+        List<Long> orderIds = orders.stream().map(OrderDO::getOrderId).toList();
+        List<OrderItemDO> rows = orderItemMapper.selectByOrderIds(orderIds);
+        if (rows == null || rows.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, List<OrderItemDO>> grouped = new HashMap<>();
+        for (OrderItemDO row : rows) {
+            grouped.computeIfAbsent(row.getOrderId(), key -> new ArrayList<>()).add(row);
+        }
+        return grouped;
     }
 }

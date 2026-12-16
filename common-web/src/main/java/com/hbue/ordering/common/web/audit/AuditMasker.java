@@ -1,10 +1,10 @@
 package com.hbue.ordering.common.web.audit;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -97,7 +97,9 @@ public class AuditMasker {
             String json = objectMapper.writeValueAsString(node);
             // 超长时截断成字符串：审计库的 JSON 列有长度约束，宁可丢掉尾部也不能整条写不进去。
             return json.length() <= maxLength ? node : json.substring(0, maxLength);
-        } catch (RuntimeException | JsonProcessingException ex) {
+            // Jackson 3 的 JacksonException 是 RuntimeException 子类，合并为一个捕获分支即可。
+            // 序列化失败（如循环引用）时返回 null，避免异常向上冒泡导致业务请求失败。
+        } catch (RuntimeException ex) {
             return null;
         }
     }
@@ -122,7 +124,7 @@ public class AuditMasker {
             JsonNode node = objectMapper.readTree(json);
             maskNode(node);
             return objectMapper.writeValueAsString(node);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             return null;
         }
     }
@@ -136,8 +138,8 @@ public class AuditMasker {
      */
     private void maskNode(JsonNode node) {
         if (node instanceof ObjectNode object) {
-            List<String> names = new ArrayList<>();
-            object.fieldNames().forEachRemaining(names::add);
+            // Jackson 3 用 propertyNames() 取代 Jackson 2 的 fieldNames()。
+            List<String> names = new ArrayList<>(object.propertyNames());
             for (String name : names) {
                 if (sensitive(name)) {
                     object.put(name, MASK);

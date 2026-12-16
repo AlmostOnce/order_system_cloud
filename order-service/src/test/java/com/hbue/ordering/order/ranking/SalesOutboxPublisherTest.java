@@ -1,6 +1,6 @@
 package com.hbue.ordering.order.ranking;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.order.mapper.SalesOutboxMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.cloud.stream.function.StreamBridge;

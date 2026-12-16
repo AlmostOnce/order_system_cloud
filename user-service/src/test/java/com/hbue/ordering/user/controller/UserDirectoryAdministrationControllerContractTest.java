@@ -21,12 +21,15 @@ class UserDirectoryAdministrationControllerContractTest {
 
     /**
      * 账号目录只允许系统管理员访问。
+     *
+     * <p>directory 签名在处置功能迭代中新增了 userUuid 精确查询参数（6 参 → 7 参），
+     * 反射查找必须使用最新签名。</p>
      */
     @Test
     void shouldRequireSystemAdminForDirectory() throws NoSuchMethodException {
         assertEquals("hasRole('SYSTEM_ADMIN')", UserDirectoryAdministrationController.class
                 .getMethod("directory", Jwt.class, String.class, String.class,
-                        Integer.class, String.class, int.class)
+                        String.class, Integer.class, String.class, int.class)
                 .getAnnotation(PreAuthorize.class).value());
     }
 
@@ -49,21 +52,23 @@ class UserDirectoryAdministrationControllerContractTest {
     void shouldDeclareQueryParameterNames() throws NoSuchMethodException {
         var directoryParameters = UserDirectoryAdministrationController.class
                 .getMethod("directory", Jwt.class, String.class, String.class,
-                        Integer.class, String.class, int.class)
+                        String.class, Integer.class, String.class, int.class)
                 .getParameters();
         assertEquals("keyword", directoryParameters[1]
                 .getAnnotation(RequestParam.class).name());
         assertEquals(false, directoryParameters[1]
                 .getAnnotation(RequestParam.class).required());
-        assertEquals("roleCode", directoryParameters[2]
+        assertEquals("userUuid", directoryParameters[2]
                 .getAnnotation(RequestParam.class).name());
-        assertEquals("status", directoryParameters[3]
+        assertEquals("roleCode", directoryParameters[3]
                 .getAnnotation(RequestParam.class).name());
-        assertEquals("cursor", directoryParameters[4]
+        assertEquals("status", directoryParameters[4]
                 .getAnnotation(RequestParam.class).name());
-        assertEquals("size", directoryParameters[5]
+        assertEquals("cursor", directoryParameters[5]
                 .getAnnotation(RequestParam.class).name());
-        assertEquals("20", directoryParameters[5]
+        assertEquals("size", directoryParameters[6]
+                .getAnnotation(RequestParam.class).name());
+        assertEquals("20", directoryParameters[6]
                 .getAnnotation(RequestParam.class).defaultValue());
 
         var candidateParameters = UserDirectoryAdministrationController.class

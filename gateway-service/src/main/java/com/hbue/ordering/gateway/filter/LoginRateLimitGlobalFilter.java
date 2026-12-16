@@ -1,12 +1,13 @@
 package com.hbue.ordering.gateway.filter;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.error.ErrorCode;
 import com.hbue.ordering.common.response.ApiResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.cloud.gateway.filter.ratelimit.RateLimiter;
@@ -75,7 +76,7 @@ public class LoginRateLimitGlobalFilter implements GlobalFilter, Ordered {
      * @param objectMapper     JSON 序列化工具
      */
     public LoginRateLimitGlobalFilter(
-            RedisRateLimiter redisRateLimiter,
+            @Qualifier("loginRedisRateLimiter") RedisRateLimiter redisRateLimiter,
             ObjectMapper objectMapper
     ) {
         this.redisRateLimiter = redisRateLimiter;
@@ -315,7 +316,7 @@ public class LoginRateLimitGlobalFilter implements GlobalFilter, Ordered {
             return response.writeWith(Mono.just(
                     response.bufferFactory().wrap(responseBytes)
             ));
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             // 序列化失败不能静默吞掉，交由 WebFlux 错误处理机制处理。
             return Mono.error(exception);
         }

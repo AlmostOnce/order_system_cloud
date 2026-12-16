@@ -1,6 +1,6 @@
 package com.hbue.ordering.payment.channel;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.payment.config.PaymentChannelProperties;
 import com.hbue.ordering.payment.dto.request.ChannelNotifyRequest;
 import com.hbue.ordering.payment.util.NotifySignatureUtils;

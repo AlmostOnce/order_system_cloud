@@ -7,6 +7,7 @@ import com.hbue.ordering.file.config.FilePolicyProperties;
 import com.hbue.ordering.file.mapper.FileObjectMapper;
 import com.hbue.ordering.file.model.FileContent;
 import com.hbue.ordering.file.model.FileObjectDO;
+import com.hbue.ordering.file.service.FileUploadQuota;
 import com.hbue.ordering.file.storage.DetectedFormat;
 import com.hbue.ordering.file.storage.FileStorage;
 import com.hbue.ordering.file.storage.FileTypeValidator;
@@ -107,18 +108,22 @@ class FileStorageServiceImplTest {
     }
 
     /**
-     * 业务类型留空时按 OTHER 处理，保持对旧客户端的兼容。
+     * 业务类型留空必须拒绝：旧实现回落到 OTHER（IMAGE 组），
+     * 等于任何登录用户不传 bizType 就能上传匿名可读的图片。
      */
     @Test
-    void uploadFallsBackToOtherBizTypeWhenNotProvided() throws Exception {
+    void shouldRejectBlankBizType() throws Exception {
         FileObjectMapper mapper = mock(FileObjectMapper.class);
-        FileStorageServiceImpl service = service(mapper, mock(FileStorage.class), validator("png"));
+        FileStorage storage = mock(FileStorage.class);
+        FileStorageServiceImpl service = service(mapper, storage, validator("png"));
 
-        service.upload(file(new byte[]{1, 2, 3}, "photo.png"), "  ", null, 5L, CUSTOMER);
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.upload(file(new byte[]{1, 2, 3}, "photo.png"), "  ", null, 5L, CUSTOMER));
 
-        ArgumentCaptor<FileObjectDO> captor = ArgumentCaptor.forClass(FileObjectDO.class);
-        verify(mapper).insert(captor.capture());
-        assertEquals("OTHER", captor.getValue().getBizType());
+        assertEquals(CommonErrorCode.BAD_REQUEST, error.getErrorCode());
+        assertEquals("请指定上传业务类型", error.getMessage());
+        verifyNoInteractions(mapper);
+        verifyNoInteractions(storage);
     }
 
     /**
@@ -409,8 +414,9 @@ class FileStorageServiceImplTest {
             FileTypeValidator validator,
             com.hbue.ordering.file.mapper.FileBlacklistMapper blacklist
     ) {
+        // 配额校验用替身：本测试类只验证上传规则本身，配额行为由配额组件单独负责。
         return new FileStorageServiceImpl(
-                mapper, blacklist, storage, validator, properties(), "http://localhost:8080");
+                mapper, blacklist, storage, validator, properties(), mock(FileUploadQuota.class), "http://localhost:8080");
     }
 
     /**

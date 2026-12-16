@@ -1,6 +1,6 @@
 package com.hbue.ordering.order.coupon;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.order.api.dto.CouponConsumeConfirmationRequest;
 import com.hbue.ordering.order.mapper.CouponConsumeOutboxMapper;

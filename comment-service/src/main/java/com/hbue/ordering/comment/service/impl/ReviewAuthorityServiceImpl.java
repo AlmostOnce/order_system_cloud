@@ -1,6 +1,6 @@
 package com.hbue.ordering.comment.service.impl;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.comment.client.CommentScopeClient;
 import com.hbue.ordering.comment.client.CommentWindowClient;
 import com.hbue.ordering.comment.client.vo.CommentUserScopeVO;
@@ -19,7 +19,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import java.io.IOException;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -224,7 +223,7 @@ public class ReviewAuthorityServiceImpl implements ReviewAuthorityService {
                 return null;
             }
             return json.readValue(cached, CommentUserScopeVO.class);
-        } catch (RuntimeException | IOException exception) {
+        } catch (RuntimeException exception) {
             // 缓存故障不应阻断鉴权，回退到实时查询。
             log.warn("读取用户数据范围缓存失败，回退实时查询：key={}", cacheKey);
             return null;
@@ -240,7 +239,7 @@ public class ReviewAuthorityServiceImpl implements ReviewAuthorityService {
     private void writeCache(String cacheKey, CommentUserScopeVO scope) {
         try {
             redis.setValue(cacheKey, json.writeValueAsString(scope), AuthzCacheKeys.USER_SCOPE_TTL);
-        } catch (RuntimeException | IOException exception) {
+        } catch (RuntimeException exception) {
             // 写入失败只影响下次是否回源，不影响本次判定结果。
             log.warn("写入用户数据范围缓存失败：key={}", cacheKey);
         }

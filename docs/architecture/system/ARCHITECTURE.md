@@ -67,7 +67,7 @@
 | 8  | `cart-service`         | 9103     | 仅 Redis（AOF + 数据卷）       | B，已有实现                               | Hash、Lua、TTL、实时核价和下单后快照清理；仅登录顾客使用                                                                                                                   |
 | 9  | `comment-service`      | 9105     | `comment_db` + MongoDB + Redis | B，首期及学生端接入已实现                 | 店铺/逐菜独立评价、仅评分、分页、评分聚合、MQ 投影、订单评价状态与作者当前头像                                                                                             |
 | 10 | `file-service`         | 9102     | `file_db` + 文件存储           | B，已有实现                               | 上传校验、存储抽象、fileKey 引用；头像/窗口/菜品/评价图片复用                                                                                                              |
-| 11 | `notification-service` | 9107     | `notification_db` + Redis      | C，第一阶段及学生端接入已实现             | MQ 幂等落库、游标分页、已读/未读、一次性票据 WebSocket、断线补查；聊天未实现                                                                                               |
+| 11 | `notification-service` | 9107     | `notification_db` + Redis      | C，订单通知与学生端接入已实现             | MQ 幂等落库、游标分页、已读/未读、一次性票据 WebSocket、断线补查、订单/商家待办通知；聊天源码已落地，运行期仍需验收                                                           |
 | 12 | `search-service`       | 9106     | Elasticsearch + Redis 同步锁   | C，首期及学生端接入已实现                 | 中文搜索、店内筛选、单菜品增量/窗口刷新、别名切换全量重建、定时对账                                                                                                        |
 | 13 | `statistics-service`   | 9111     | `statistics_db` + Redis        | C，首期代码与开发库迁移已完成，待运行验收 | 学生端累计菜品榜、窗口与菜品月售；管理端经营报表按档口聚合销售额/订单数/份数；MySQL 读模型为重建来源，Redis ZSet 为榜单缓存 |
 | 14 | `recommendation-service` | 9112   | `recommendation_db`            | 首期源码已落地；数据库迁移与运行验收待做 | 订单、收藏和商品投影；学生首页推荐                                                                                                                                        |
@@ -156,7 +156,7 @@
 |--------------|--------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------|
 | 消息队列     | RocketMQ 5.3.2 + Spring Cloud Stream | 已有销量、库存快照失效、菜品评分、搜索索引、订单通知的生产/消费源码及 Topic 初始化配置；可靠发布主要使用本地 outbox，不等同于已实现半消息事务 |
 | 分布式事务   | Seata 2.5.0                          | 订单 × 库存使用 AT；取消通知使用 TCC Confirm 后写 outbox；不是待引入                                                                          |
-| 搜索引擎     | Elasticsearch 8.19.4                 | 搜索服务已有索引、查询、增量同步及重建；新同步策略待完整运行验收                                                                              |
+| 搜索引擎     | Elasticsearch 9.5.7                  | 搜索服务已有索引、查询、增量同步及重建；新同步策略待完整运行验收                                                                              |
 | 文档库       | MongoDB 7.0                          | 菜品评价正文/图片文件键/标签；MySQL 仍保存关系与评分，店铺评价单独存 MySQL                                                                    |
 | 注册/配置    | Nacos 3.0.3                          | 服务发现与配置；本地 Seata 客户端直连规则见 8.1                                                                                               |
 | 熔断限流     | Sentinel                             | 现有 HTTP/Feign 防护；不是分布式事务组件，也不等于各新服务防护全部完成                                                                        |
@@ -217,7 +217,7 @@ JWT。
 | Seata Server        | `apache/seata-server:2.5.0`                            | **9109 TC、9108 控制台**                 | 9108 不是可用的统计服务端口                       |
 | RocketMQ NameServer | `apache/rocketmq:5.3.2`                                | 9876                                     | `mq` profile                                      |
 | RocketMQ Broker     | 同上                                                   | 10911、10909、10912                      | 初始化器配置 5 类业务 Topic；当前未配置 Dashboard |
-| Elasticsearch       | `docker.elastic.co/elasticsearch/elasticsearch:8.19.4` | 9200                                     | `search` profile                                  |
+| Elasticsearch       | `docker.elastic.co/elasticsearch/elasticsearch:9.5.7` | 9200                                     | `search` profile                                  |
 | MongoDB             | `mongo:7.0`                                            | 127.0.0.1:27017                          | `comment` profile，应用账号限定评论库             |
 | Nginx               | `nginx:1.27-alpine`                                    | 8088 → 8080                              | `edge` profile，静态 Web、HTTP/WS 代理            |
 

@@ -1,8 +1,8 @@
 package com.hbue.ordering.product.util;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.web.media.FileReferences;
@@ -89,7 +89,7 @@ public final class WindowImageGallery {
                 keys.add(value.textValue());
             }
             return validate(keys);
-        } catch (JsonProcessingException error) {
+        } catch (JacksonException error) {
             // 损坏数据不能当空列表覆盖，必须交给统一异常处理并排查数据来源。
             throw new IllegalStateException("店铺图片数据无法读取", error);
         }
@@ -147,7 +147,7 @@ public final class WindowImageGallery {
     public static String json(List<String> keys) {
         try {
             return JSON.writeValueAsString(validate(keys));
-        } catch (JsonProcessingException error) {
+        } catch (JacksonException error) {
             throw new IllegalStateException("店铺图片无法保存", error);
         }
     }

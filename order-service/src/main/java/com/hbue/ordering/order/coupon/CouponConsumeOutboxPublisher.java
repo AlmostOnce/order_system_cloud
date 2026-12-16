@@ -1,6 +1,6 @@
 package com.hbue.ordering.order.coupon;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.order.mapper.CouponConsumeOutboxMapper;
 import com.hbue.ordering.order.model.CouponConsumeOutboxRow;
 import org.slf4j.Logger;

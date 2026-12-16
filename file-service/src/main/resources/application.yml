@@ -87,6 +87,12 @@ file:
   # 拼接对外访问地址的公共前缀，指向网关。
   public-base-url: ${FILE_PUBLIC_BASE_URL:http://localhost:9090/api}
 
+  # 每用户每日上传配额；计数按东八区自然日归零，TTL 在首次写入时设置。
+  # 单文件上限由类型组控制（图片 5MB），这里限制的是单账号的累计消耗。
+  upload-quota:
+    max-files-per-day: ${FILE_UPLOAD_MAX_FILES:100}
+    max-bytes-per-day: ${FILE_UPLOAD_MAX_BYTES:52428800}
+
   # 类型组：决定「能传什么格式、多大、怎么下载」，不决定「谁能传」。
   # extensions 统一按小写比对；max-size 支持 KB/MB/GB 写法；inline=false 时强制下载。
   groups:

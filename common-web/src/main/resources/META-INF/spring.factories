@@ -1,0 +1,4 @@
+# Seata 兼容桥注册项：Boot 4.2 以 org.springframework.boot.EnvironmentPostProcessor 为新注册键。
+# 仅当类路径存在 Seata 时桥才执行，未引入 Seata 的服务不会受影响。
+org.springframework.boot.EnvironmentPostProcessor=\
+com.hbue.ordering.common.web.seata.SeataBoot42EnvironmentPostProcessorBridge
