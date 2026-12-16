@@ -63,6 +63,9 @@ vibe_images/
 # 本地数据库备份（含用户数据，禁止入库）
 backup/*.sql
 
+# 本地搜索引擎导出备份（ES 升级前的索引快照，可随时由 rebuild 再生，禁止入库）
+backup/*.json
+
 # 审计归档冷备（含全量审计流水与用户标识，禁止入库）
 backup/audit-archive/
 

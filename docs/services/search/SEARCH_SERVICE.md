@@ -2,7 +2,7 @@
 
 ## 首期范围
 
-`search-service`（端口 9106）以 Elasticsearch 8.x 保存可重建的当前可售菜品索引。商品服务仍是数据事实源：目录管理事务写入
+`search-service`（端口 9106）以 Elasticsearch 9.x 保存可重建的当前可售菜品索引。商品服务仍是数据事实源：目录管理事务写入
 `product_search_outbox`，发布器通过 RocketMQ `product-search-refresh-v1` 可靠重试；搜索服务按消息中的菜品 ID
 读取单菜品最新快照并更新或删除文档。窗口、分类及食堂关联信息变化时刷新受影响窗口；旧版只有窗口 ID 的消息仍按窗口刷新。
 

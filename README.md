@@ -19,7 +19,7 @@
 | 缓存 | Redis 7 + Redisson + Lua | 购物车、榜单缓存、令牌状态、分布式锁、原子脚本 |
 | 消息 | RocketMQ 5 + Spring Cloud Stream | 事件驱动投影，Outbox 模式可靠发布 |
 | 分布式事务 | Seata AT（+ 取消通知 TCC） | 下单/取消跨服务事务 |
-| 检索 | Elasticsearch 8 | 菜品全文搜索 |
+| 检索 | Elasticsearch 9 | 菜品全文搜索 |
 | 文档数据 | MongoDB 7 | 评价正文/图片/标签 |
 | 链路追踪 | SkyWalking + BanyanDB | 跨服务 Trace 与拓扑 |
 | 文档 | springdoc-openapi | 网关聚合各服务 OpenAPI |
