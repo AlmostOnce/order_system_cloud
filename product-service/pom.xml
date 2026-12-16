@@ -20,7 +20,7 @@
         <!-- JDBC 连接池实现，版本由根项目管理。 -->
         <dependency>
             <groupId>com.alibaba</groupId>
-            <artifactId>druid-spring-boot-3-starter</artifactId>
+            <artifactId>druid-spring-boot-4-starter</artifactId>
         </dependency>
         <dependency>
             <groupId>com.hbue.ordering</groupId>
@@ -81,29 +81,19 @@
         <!--
             缓存防护所需的 Redisson 客户端（分布式锁 + 布隆过滤器）。
             common-redis 中以 optional 声明，需由本服务显式引入才能启用；
-            Spring Boot 3.5 需排除 redisson-spring-data-41 并固定 redisson-spring-data-35。
+            Redisson 4.9.0 的 starter 自带与 Boot 4.2 配套的 redisson-spring-data-42，
+            无需排除或额外引入适配模块。
         -->
         <dependency>
             <groupId>org.redisson</groupId>
             <artifactId>redisson-spring-boot-starter</artifactId>
-            <version>${redisson.version}</version>
-            <exclusions>
-                <exclusion>
-                    <groupId>org.redisson</groupId>
-                    <artifactId>redisson-spring-data-41</artifactId>
-                </exclusion>
-            </exclusions>
-        </dependency>
-        <dependency>
-            <groupId>org.redisson</groupId>
-            <artifactId>redisson-spring-data-35</artifactId>
             <version>${redisson.version}</version>
         </dependency>
 
         <!-- 提供商品服务的 Spring Boot Web 运行环境。 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
         </dependency>
 
         <!-- 保护内部核价接口并校验 JWT。 -->
@@ -155,8 +145,7 @@
         <!-- 商品、窗口和分类数据持久化。 -->
         <dependency>
             <groupId>com.baomidou</groupId>
-            <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
-            <version>3.5.8</version>
+            <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
             <exclusions>
                 <exclusion>
                     <groupId>com.zaxxer</groupId>

@@ -128,7 +128,7 @@ public class NotificationSocketHandler extends TextWebSocketHandler implements S
     }
 
     private com.hbue.ordering.notification.service.ChatService chats;
-    private com.fasterxml.jackson.databind.ObjectMapper json;
+    private tools.jackson.databind.ObjectMapper json;
     private boolean chatEnabled;
 
     /**
@@ -136,7 +136,7 @@ public class NotificationSocketHandler extends TextWebSocketHandler implements S
      */
     @org.springframework.beans.factory.annotation.Autowired
     void configureChat(com.hbue.ordering.notification.service.ChatService chats,
-                       com.fasterxml.jackson.databind.ObjectMapper json, @Value("${notification.chat.enabled:false}") boolean enabled) {
+                       tools.jackson.databind.ObjectMapper json, @Value("${notification.chat.enabled:false}") boolean enabled) {
         this.chats = chats;
         this.json = json;
         this.chatEnabled = enabled;

@@ -1,7 +1,7 @@
 package com.hbue.ordering.order.ranking;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.order.mapper.OrderItemMapper;
@@ -61,7 +61,7 @@ public class SalesOutboxWriter {
             if (mapper.insert(event.eventId(), orderId, json.writeValueAsString(event)) != 1) {
                 throw new IllegalStateException("支付销量事件保存失败");
             }
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("支付销量事件编码失败", exception);
         }
     }

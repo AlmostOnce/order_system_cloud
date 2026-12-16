@@ -1,7 +1,7 @@
 package com.hbue.ordering.user.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.scope.DataScopeType;
 import com.hbue.ordering.common.core.scope.UserScopeSnapshot;
 import com.hbue.ordering.common.redis.AuthzCacheKeys;

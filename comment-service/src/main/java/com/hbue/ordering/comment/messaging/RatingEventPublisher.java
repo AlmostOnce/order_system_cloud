@@ -1,6 +1,6 @@
 package com.hbue.ordering.comment.messaging;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.comment.api.ProductRatingChangedEvent;
 import com.hbue.ordering.comment.mapper.CommentWriteMapper;
 import org.slf4j.Logger;

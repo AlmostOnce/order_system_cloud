@@ -1,7 +1,7 @@
 package com.hbue.ordering.order.recommendation;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -57,7 +57,7 @@ public final class OrderSpecificationSnapshot {
                     .collect(Collectors.joining("-"));
             if (!expected.equals(key)) throw invalid();
             return value;
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalArgumentException("结构化规格快照不是有效JSON", exception);
         }
     }

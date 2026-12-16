@@ -1,7 +1,7 @@
 package com.hbue.ordering.order.service.impl;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.order.api.recommendation.RecommendationPurchaseSnapshotEvent;
 import com.hbue.ordering.order.mapper.OrderItemMapper;
 import com.hbue.ordering.order.mapper.OrderMapper;
@@ -61,7 +61,7 @@ public class RecommendationPurchaseOutboxWriterImpl implements RecommendationPur
                     || !event.equals(json.readValue(saved.getPayload(), RecommendationPurchaseSnapshotEvent.class))) {
                 throw new IllegalStateException("同一订单版本的推荐快照发生冲突");
             }
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("推荐购买事件编码或回读失败", exception);
         }
     }

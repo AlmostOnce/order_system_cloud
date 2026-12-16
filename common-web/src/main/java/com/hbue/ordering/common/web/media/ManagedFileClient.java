@@ -1,6 +1,6 @@
 package com.hbue.ordering.common.web.media;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import org.slf4j.Logger;

@@ -1,7 +1,7 @@
 package com.hbue.ordering.comment.service.impl;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.comment.dto.CreateCommentRequest;
 import com.hbue.ordering.comment.dto.UpdateCommentRequest;
 import com.hbue.ordering.comment.mapper.CommentMapper;
@@ -457,7 +457,7 @@ public class CommentServiceImpl implements CommentService {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                     .digest(json.writeValueAsBytes(body)));
-        } catch (java.security.NoSuchAlgorithmException | JsonProcessingException exception) {
+        } catch (java.security.NoSuchAlgorithmException | JacksonException exception) {
             throw new IllegalStateException(exception);
         }
     }

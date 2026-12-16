@@ -1,6 +1,6 @@
 package com.hbue.ordering.order.service.impl;
 
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.error.RemoteErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;

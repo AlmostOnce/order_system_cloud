@@ -1,6 +1,6 @@
 package com.hbue.ordering.order.recommendation;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.order.api.recommendation.RecommendationPurchaseSnapshotEvent;
 import com.hbue.ordering.order.mapper.RecommendationPurchaseOutboxMapper;
 import org.slf4j.Logger;

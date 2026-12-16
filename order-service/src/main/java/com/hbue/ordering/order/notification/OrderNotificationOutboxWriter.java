@@ -1,7 +1,7 @@
 package com.hbue.ordering.order.notification;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.order.mapper.OrderNotificationOutboxMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -22,7 +22,7 @@ public class OrderNotificationOutboxWriter {
         try {
             if (outbox.insert(event.eventId(), event.orderId(), event.orderVersion(), json.writeValueAsString(event)) != 1)
                 throw new IllegalStateException("订单通知事件保存失败");
-        } catch (JsonProcessingException error) {
+        } catch (JacksonException error) {
             throw new IllegalStateException("订单通知事件编码失败", error);
         }
     }

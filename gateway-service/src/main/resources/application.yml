@@ -19,6 +19,19 @@ spring:
     import: optional:nacos:gateway-service.yaml
 
   cloud:
+    # Spring Cloud Gateway 5.x（Boot 4.2）将网关配置前缀由 spring.cloud.gateway 迁至
+    # spring.cloud.gateway.server.webflux，Nacos 中的路由配置已使用新前缀。
+    gateway:
+      server:
+        webflux:
+          filter:
+            # 关闭内置 request-rate-limiter 过滤器工厂：Gateway 5.x 的 GatewayAutoConfiguration
+            # 创建该工厂时直接注入单个 RateLimiter，而本服务按接口类型定义了三个独立的
+            # RedisRateLimiter（登录、普通写、互动写），自定义全局过滤器通过 @Qualifier 精确注入，
+            # 并不使用内置 RequestRateLimiter 过滤器。保持开启会导致网关启动时报 RateLimiter 不唯一。
+            request-rate-limiter:
+              enabled: false
+
     nacos:
       username: ${NACOS_USERNAME:nacos}
       password: ${NACOS_PASSWORD:root}

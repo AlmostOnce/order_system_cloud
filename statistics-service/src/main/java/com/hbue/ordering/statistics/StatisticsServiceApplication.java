@@ -1,8 +1,11 @@
 package com.hbue.ordering.statistics;
 
+import com.hbue.ordering.product.api.client.fallback.WindowInternalClientFallbackFactory;
+import com.hbue.ordering.user.api.client.fallback.UserScopeInternalClientFallbackFactory;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.cloud.openfeign.EnableFeignClients;
+import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
@@ -18,6 +21,10 @@ import org.springframework.scheduling.annotation.EnableScheduling;
         com.hbue.ordering.user.api.client.UserScopeInternalClient.class,
         com.hbue.ordering.product.api.client.WindowInternalClient.class
 })
+// Feign 客户端位于 user-api / product-api 包下，而本服务只扫描 statistics 与 common 包，
+// 不会被组件扫描发现的降级工厂必须显式导入；否则启用 Sentinel Feign 时上下文缺少
+// FallbackFactory Bean，客户端创建阶段即启动失败。OrderSalesInternalClient 未声明降级工厂。
+@Import({UserScopeInternalClientFallbackFactory.class, WindowInternalClientFallbackFactory.class})
 @EnableScheduling
 public class StatisticsServiceApplication {
     /**

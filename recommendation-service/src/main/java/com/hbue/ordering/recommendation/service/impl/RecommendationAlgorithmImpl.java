@@ -1,7 +1,7 @@
 package com.hbue.ordering.recommendation.service.impl;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.recommendation.algorithm.SpecificationPreferenceNormalizer;
 import com.hbue.ordering.recommendation.model.*;
 import com.hbue.ordering.recommendation.service.RecommendationAlgorithm;

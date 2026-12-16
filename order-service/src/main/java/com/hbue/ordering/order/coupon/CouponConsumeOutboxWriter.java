@@ -1,7 +1,7 @@
 package com.hbue.ordering.order.coupon;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.order.api.dto.CouponConsumeConfirmationRequest;
@@ -85,7 +85,7 @@ public class CouponConsumeOutboxWriter {
                     json.writeValueAsString(event)) != 1) {
                 throw new IllegalStateException("优惠券核销事件保存失败");
             }
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("优惠券核销事件编码失败", exception);
         }
     }

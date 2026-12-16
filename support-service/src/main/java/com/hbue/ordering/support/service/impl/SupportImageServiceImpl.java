@@ -1,8 +1,8 @@
 package com.hbue.ordering.support.service.impl;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.web.media.FileGroup;
@@ -102,7 +102,7 @@ public class SupportImageServiceImpl implements SupportImageService {
     public String toJson(List<String> keys) {
         try {
             return objectMapper.writeValueAsString(keys == null ? List.of() : keys);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             // 文件键均为简单字符串，序列化失败说明运行环境异常，不能静默写入空数组。
             throw new IllegalStateException("序列化工单图片文件键失败", exception);
         }
@@ -123,7 +123,7 @@ public class SupportImageServiceImpl implements SupportImageService {
             List<String> keys = objectMapper.readValue(json, new TypeReference<List<String>>() {
             });
             return keys == null ? List.of() : keys;
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             log.warn("工单图片文件键解析失败，按无图片处理，原始内容长度={}", json.length(), exception);
             return List.of();
         }

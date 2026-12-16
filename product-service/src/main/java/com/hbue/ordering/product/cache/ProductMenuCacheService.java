@@ -1,6 +1,6 @@
 package com.hbue.ordering.product.cache;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.common.redis.DistributedLockService;
 import com.hbue.ordering.common.redis.RedisOperationsService;
 import com.hbue.ordering.product.vo.WindowMenuVO;

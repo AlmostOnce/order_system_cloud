@@ -8,6 +8,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.converter.RsaKeyConverters;
 import org.springframework.security.oauth2.jwt.*;
@@ -30,6 +31,10 @@ import java.util.Objects;
  * @date 2026-10-17
  */
 @Configuration
+// Boot 4.2 的 @WebMvcTest 切片不再隐式导入 ServletWebSecurityAutoConfiguration，
+// 未显式启用时切片上下文不会注册 HttpSecurity；显式声明与认证服务一致，
+// 同时保证服务独立运行时不依赖自动配置补齐安全基础设施。
+@EnableWebSecurity
 public class CartSecurityConfig {
 
     /**

@@ -1,6 +1,6 @@
 package com.hbue.ordering.comment.service.impl;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.comment.api.ProductRatingVO;
 import com.hbue.ordering.comment.mapper.CommentMapper;
 import com.hbue.ordering.comment.service.RatingSummaryService;

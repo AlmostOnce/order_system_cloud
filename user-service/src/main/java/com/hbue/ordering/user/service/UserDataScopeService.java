@@ -1,6 +1,6 @@
 package com.hbue.ordering.user.service;
 
-import com.baomidou.mybatisplus.extension.service.IService;
+import com.baomidou.mybatisplus.spring.service.IService;
 import com.hbue.ordering.common.core.scope.UserScopeSnapshot;
 import com.hbue.ordering.user.model.UserDataScopeDO;
 

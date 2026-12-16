@@ -1,6 +1,6 @@
 package com.hbue.ordering.audit.security;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.response.ApiResponse;
 import jakarta.servlet.http.HttpServletRequest;

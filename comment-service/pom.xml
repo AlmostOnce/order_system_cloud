@@ -22,8 +22,7 @@
         </dependency>
         <dependency>
             <groupId>com.baomidou</groupId>
-            <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
-            <version>3.5.8</version>
+            <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
             <exclusions>
                 <exclusion>
                     <groupId>com.zaxxer</groupId>
@@ -34,7 +33,7 @@
         <!-- JDBC 连接池实现，版本由根项目管理。 -->
         <dependency>
             <groupId>com.alibaba</groupId>
-            <artifactId>druid-spring-boot-3-starter</artifactId>
+            <artifactId>druid-spring-boot-4-starter</artifactId>
         </dependency>
         <dependency>
             <groupId>com.hbue.ordering</groupId>
@@ -51,23 +50,12 @@
             DiscussionGuard 依赖 common-redis 的 DistributedLockService，而该组件仅在
             运行期存在 RedissonClient 时才会被 RedissonInfrastructureConfig 注册；
             common-redis 将 Redisson 声明为 optional 不会传递，因此这里必须显式引入。
-            Spring Boot 3.5 需排除 redisson-spring-data-41，改用 redisson-spring-data-35，
-            避免与 Spring Data Redis 3.5 的自动装配版本冲突。
+            Redisson 4.9.0 的 starter 自带与 Boot 4.2 配套的 redisson-spring-data-42，
+            无需排除或额外引入适配模块，避免与 Spring Data Redis 4.2 的自动装配版本冲突。
         -->
         <dependency>
             <groupId>org.redisson</groupId>
             <artifactId>redisson-spring-boot-starter</artifactId>
-            <version>${redisson.version}</version>
-            <exclusions>
-                <exclusion>
-                    <groupId>org.redisson</groupId>
-                    <artifactId>redisson-spring-data-41</artifactId>
-                </exclusion>
-            </exclusions>
-        </dependency>
-        <dependency>
-            <groupId>org.redisson</groupId>
-            <artifactId>redisson-spring-data-35</artifactId>
             <version>${redisson.version}</version>
         </dependency>
         <dependency>
@@ -82,7 +70,7 @@
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

@@ -1,7 +1,7 @@
 package com.hbue.ordering.cart.repository;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.cart.config.CartProperties;
 import com.hbue.ordering.cart.dto.request.CartSubmittedItemRequest;
 import com.hbue.ordering.cart.error.CartErrorCode;
@@ -141,7 +141,7 @@ public class CartRedisRepository {
             items.sort(Comparator.comparing(CartItemDO::getWindowId).thenComparing(CartItemDO::getProductId)
                     .thenComparing(CartItemDO::getSelectionKey));
             return items;
-        } catch (DataAccessException | JsonProcessingException exception) {
+        } catch (DataAccessException | JacksonException exception) {
             log.error("读取购物车失败，userId={}", userId, exception);
             throw unavailable("购物车暂时不可用，请稍后重试");
         } catch (IllegalArgumentException exception) {
@@ -274,7 +274,7 @@ public class CartRedisRepository {
                 throw unavailable("购物车清理状态无法确认，请保留原始快照重试");
             }
             return removed;
-        } catch (DataAccessException | JsonProcessingException exception) {
+        } catch (DataAccessException | JacksonException exception) {
             log.error("清理已下单购物车失败，userId={}", userId, exception);
             throw unavailable("购物车暂时无法清理，请保留原始快照重试，不要重复下单");
         }

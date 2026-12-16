@@ -1,7 +1,7 @@
 package com.hbue.ordering.gateway.filter;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.error.ErrorCode;
 import com.hbue.ordering.common.response.ApiResponse;
@@ -316,7 +316,7 @@ public class LoginRateLimitGlobalFilter implements GlobalFilter, Ordered {
             return response.writeWith(Mono.just(
                     response.bufferFactory().wrap(responseBytes)
             ));
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             // 序列化失败不能静默吞掉，交由 WebFlux 错误处理机制处理。
             return Mono.error(exception);
         }

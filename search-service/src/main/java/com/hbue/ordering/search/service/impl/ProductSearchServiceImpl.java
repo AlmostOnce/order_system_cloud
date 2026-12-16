@@ -1,8 +1,8 @@
 package com.hbue.ordering.search.service.impl;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.redis.RedisOperationsService;
 import com.hbue.ordering.common.response.ApiResponse;
@@ -80,7 +80,7 @@ public class ProductSearchServiceImpl implements ProductSearchService {
         String q;
         try {
             q = json.writeValueAsString(keyword.trim());
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalArgumentException("搜索词无法编码", ex);
         }
         StringBuilder query = new StringBuilder("{\"bool\":{\"must\":[{\"multi_match\":{\"query\":")
@@ -121,7 +121,8 @@ public class ProductSearchServiceImpl implements ProductSearchService {
         try {
             String cached = redis.getValue(cacheKey);
             if (cached != null) return json.readValue(cached, new TypeReference<List<String>>() { });
-        } catch (JsonProcessingException | RuntimeException ignored) {
+            // Jackson 3 的 JacksonException 继承 RuntimeException，缓存异常统一按 RuntimeException 捕获。
+        } catch (RuntimeException ignored) {
             // 缓存只是加速手段，读失败不影响本次联想。
         }
 
@@ -131,7 +132,8 @@ public class ProductSearchServiceImpl implements ProductSearchService {
         try {
             redis.setValue(cacheKey, json.writeValueAsString(suggestions),
                     Duration.ofSeconds(SUGGEST_CACHE_TTL_SECONDS));
-        } catch (JsonProcessingException | RuntimeException ignored) {
+            // 同上：Jackson 3 序列化异常已是 RuntimeException 子类，无需单独列出。
+        } catch (RuntimeException ignored) {
             // 缓存写入失败不影响本次返回。
         }
         return suggestions;
@@ -149,7 +151,7 @@ public class ProductSearchServiceImpl implements ProductSearchService {
         try {
             // 关键词通过 JSON 序列化转义后拼入 DSL，业务值不直接参与字符串拼接。
             quoted = json.writeValueAsString(keyword);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             // 与搜索保持一致：无法编码时视为参数错误，由上层统一错误处理。
             throw new IllegalArgumentException("联想词无法编码", ex);
         }

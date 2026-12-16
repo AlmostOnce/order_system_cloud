@@ -1,7 +1,7 @@
 package com.hbue.ordering.cart.service.impl;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.cart.config.CartProperties;
 import com.hbue.ordering.cart.dto.request.CartReorderRequest;
 import com.hbue.ordering.cart.error.CartErrorCode;
@@ -792,7 +792,7 @@ public class CartReorderServiceImpl implements CartReorderService {
         }
         try {
             return objectMapper.readValue(cached, CartReorderVO.class);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             // 缓存内容坏了不影响正确性：当作没有缓存，由上层返回"处理中"或让客户端重试。
             log.warn("再来一单结果缓存无法解析，resultKey={}", resultKey, exception);
             return null;
@@ -808,7 +808,7 @@ public class CartReorderServiceImpl implements CartReorderService {
     private void writeCachedResult(String resultKey, CartReorderVO result) {
         try {
             redis.setValue(resultKey, objectMapper.writeValueAsString(result), ACTION_TTL);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             // 缓存失败只影响"重复提交拿回同一结果"，不影响本次已完成的替换，因此不向上抛。
             log.warn("再来一单结果缓存失败，resultKey={}", resultKey, exception);
         } catch (RuntimeException exception) {
@@ -863,6 +863,16 @@ public class CartReorderServiceImpl implements CartReorderService {
      *
      * @return 服务不可用异常
      */
+    /**
+     * 构造基础设施不可用异常：Redis 租约或状态无法确认时使用，提示客户端稍后重试。
+     *
+     * @param message 面向客户端的提示
+     * @return HTTP 503 对应业务异常
+     */
+    private BusinessException unavailable(String message) {
+        return new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, message);
+    }
+
     private BusinessException productUnavailable() {
         return new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "商品服务暂时不可用，请稍后重试");
     }

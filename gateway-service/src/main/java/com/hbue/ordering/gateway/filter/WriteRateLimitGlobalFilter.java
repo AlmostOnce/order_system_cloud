@@ -1,7 +1,7 @@
 package com.hbue.ordering.gateway.filter;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.error.ErrorCode;
 import com.hbue.ordering.common.response.ApiResponse;
@@ -232,7 +232,7 @@ public class WriteRateLimitGlobalFilter implements GlobalFilter, Ordered {
         try {
             byte[] body = objectMapper.writeValueAsBytes(ApiResponse.failure(errorCode, message));
             return response.writeWith(Mono.just(response.bufferFactory().wrap(body)));
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             return Mono.error(exception);
         }
     }
