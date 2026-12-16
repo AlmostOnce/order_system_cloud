@@ -51,11 +51,34 @@ public class WindowReviewController {
     }
 
     /**
+     * 全平台评价流。
+     *
+     * <p>仅总经理可访问：该视图不限定档口，用来跨店查看最新评价与讨论。总经理对评价
+     * 只有回复与隐藏讨论能力，本接口只读，不提供改删入口；改删已在控制器层对总经理关闭。</p>
+     *
+     * @param cursor    游标，为空表示第一页
+     * @param limit     每页条数
+     * @param score     评分筛选
+     * @param hasImages 是否只看带图
+     * @return 跨档口评价分页，条目携带所属档口编号
+     */
+    @GetMapping("/admin/platform")
+    @PreAuthorize("hasRole('GENERAL_MANAGER')")
+    public ApiResponse<WindowReviewPageVO> platform(
+            @RequestParam(name = "cursor", required = false) String cursor,
+            @RequestParam(name = "limit", defaultValue = "20") int limit,
+            @RequestParam(name = "score", required = false) Integer score,
+            @RequestParam(name = "hasImages", required = false) Boolean hasImages) {
+        return ApiResponse.success(reviews.platformPage(cursor, limit, score, hasImages));
+    }
+
+    /**
      * 修改店铺评价。
      *
-     * <p>角色注解只放行"可能管理评价"的四类角色；是否能改这一条由服务层判定：
-     * 作者本人，或数据范围覆盖该档口的业务管理角色。系统管理员自 2026-12-04 起
-     * 退出评价管理，不再出现在角色表达式中，避免"接口能调、页面无入口"的隐性权限。</p>
+     * <p>角色注解只放行"可能管理评价"的三类角色；是否能改这一条由服务层判定：
+     * 作者本人，或数据范围覆盖该档口的餐厅经理/档口负责人。系统管理员自 2026-12-04 起、
+     * 总经理自 2026-12-05 起相继退出评价改删，避免"接口能调、页面无入口"的隐性权限；
+     * 两者仍可回复与隐藏讨论，但修改/删除不再属于其内容治理能力。</p>
      *
      * @param jwt      当前用户令牌
      * @param reviewId 公开评价标识
@@ -63,8 +86,8 @@ public class WindowReviewController {
      * @return 修改后的评价视图
      */
     @PutMapping("/{reviewId}")
-    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER')")
-    @Audited(action = "REVIEW_UPDATE", targetType = "REVIEW", targetId = "#reviewId", roles = {"STALL_MANAGER", "RESTAURANT_MANAGER", "GENERAL_MANAGER"})
+    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER')")
+    @Audited(action = "REVIEW_UPDATE", targetType = "REVIEW", targetId = "#reviewId", roles = {"STALL_MANAGER", "RESTAURANT_MANAGER"})
     public ApiResponse<WindowReviewVO> revise(@AuthenticationPrincipal Jwt jwt,
                                               @PathVariable("reviewId") String reviewId,
                                               @Valid @RequestBody UpdateWindowReviewRequest body) {
@@ -74,15 +97,16 @@ public class WindowReviewController {
     /**
      * 删除店铺评价（软删除）。
      *
-     * <p>鉴权口径与修改一致；删除后评价立即从列表、评分与汇总中消失，记录保留用于追责。</p>
+     * <p>鉴权口径与修改一致；删除后评价立即从列表、评分与汇总中消失，记录保留用于追责。
+     * 总经理与系统管理员不在角色表达式中，调用会直接 403，不能通过接口绕过页面收口。</p>
      *
      * @param jwt      当前用户令牌
      * @param reviewId 公开评价标识
      * @return 删除成功响应
      */
     @DeleteMapping("/{reviewId}")
-    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER','GENERAL_MANAGER')")
-    @Audited(action = "REVIEW_DELETE", targetType = "REVIEW", targetId = "#reviewId", roles = {"STALL_MANAGER", "RESTAURANT_MANAGER", "GENERAL_MANAGER"})
+    @PreAuthorize("hasAnyRole('CUSTOMER','STALL_MANAGER','RESTAURANT_MANAGER')")
+    @Audited(action = "REVIEW_DELETE", targetType = "REVIEW", targetId = "#reviewId", roles = {"STALL_MANAGER", "RESTAURANT_MANAGER"})
     public ApiResponse<Void> remove(@AuthenticationPrincipal Jwt jwt,
                                     @PathVariable("reviewId") String reviewId) {
         reviews.remove(Long.valueOf(jwt.getSubject()), roles(jwt), reviewId);

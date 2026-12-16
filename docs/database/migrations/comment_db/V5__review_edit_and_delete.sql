@@ -7,6 +7,8 @@
 --   3. updated_at 只记录最后一次修改时间，未修改过保持 NULL，不用创建时间兜底，
 --      这样客户端与服务端都能区分"从未编辑"和"改回原内容"。
 -- 全部语句按 information_schema 判断后再执行，重复执行不会报错。
+SET NAMES utf8mb4;
+
 USE comment_db;
 
 -- comments：新增最后修改时间。

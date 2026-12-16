@@ -116,11 +116,13 @@ class ReviewAuthorityServiceImplTest {
     }
 
     /**
-     * 总经理按角色定位覆盖全平台，不受档口范围限制，也不触发范围查询。
+     * 总经理自 2026-12-05 起退出评价改删：即使传入该角色也按越权拒绝，
+     * 且不触发远程范围查询。总经理仍可回复评价与隐藏讨论，但不再能改删他人评价。
      */
     @Test
-    void generalManagerCanManageAnyReview() {
-        assertDoesNotThrow(() -> authority.requireManageable(9L, List.of("GENERAL_MANAGER"), 10L, 2L));
+    void generalManagerCannotManageOthersReview() {
+        assertThrows(BusinessException.class,
+                () -> authority.requireManageable(9L, List.of("GENERAL_MANAGER"), 10L, 2L));
         verifyNoInteractions(scopeClient, windowClient, redis);
     }
 

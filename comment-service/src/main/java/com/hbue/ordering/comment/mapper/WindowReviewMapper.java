@@ -147,6 +147,61 @@ public interface WindowReviewMapper {
                            @Param("hasImages") Boolean hasImages);
 
     /**
+     * 全平台评价流：不限定档口，供总经理跨店查看最新评价。
+     *
+     * <p>游标、评分与图片筛选语义与档口分页完全一致；这里只去掉 window_id 条件，
+     * 仍只返回未删除评价，并按自增主键倒序保证翻页稳定。</p>
+     *
+     * @param cursor    游标（评价公开标识），为空表示第一页
+     * @param limit     每页条数，调用方传入 limit + 1 用于判断是否还有下一页
+     * @param score     评分筛选，可空
+     * @param hasImages 是否只看带图，可空
+     * @return 评价行列表
+     */
+    @Select("""
+            SELECT review_id, user_id, author_name, order_id, window_id, score,
+                   content, image_file_keys, tags, request_key, request_hash, created_at, anonymous
+            FROM window_reviews
+            WHERE status = 1
+              AND (#{score} IS NULL OR score = #{score})
+              AND (#{hasImages} IS NULL OR has_images = 1)
+              AND (#{cursor} IS NULL OR id < (
+                  SELECT cursor_row.id
+                  FROM window_reviews cursor_row
+                  WHERE cursor_row.review_id = #{cursor}
+                    AND cursor_row.status = 1
+                    AND (#{score} IS NULL OR cursor_row.score = #{score})
+                    AND (#{hasImages} IS NULL OR cursor_row.has_images = 1)
+              ))
+            ORDER BY id DESC
+            LIMIT #{limit}
+            """)
+    List<Row> pagePlatform(@Param("cursor") String cursor, @Param("limit") int limit,
+                           @Param("score") Integer score, @Param("hasImages") Boolean hasImages);
+
+    /**
+     * 校验全平台评价流的游标是否仍属于当前筛选条件。
+     *
+     * <p>与档口分页同理：切换评分或图片筛选后沿用旧游标会让子查询取不到 ID，
+     * 分页 SQL 会静默返回空页；先按同一组条件回读游标，返回 0 时提示重新加载。</p>
+     *
+     * @param cursor    游标（评价公开标识）
+     * @param score     评分筛选，可空
+     * @param hasImages 是否只看带图，可空
+     * @return 命中条数，0 表示游标与当前筛选不匹配或已删除
+     */
+    @Select("""
+            SELECT COUNT(*)
+            FROM window_reviews
+            WHERE review_id = #{cursor}
+              AND status = 1
+              AND (#{score} IS NULL OR score = #{score})
+              AND (#{hasImages} IS NULL OR has_images = 1)
+            """)
+    int countPlatformCursor(@Param("cursor") String cursor, @Param("score") Integer score,
+                            @Param("hasImages") Boolean hasImages);
+
+    /**
      * 校验分页游标是否仍属于当前查询范围与筛选条件。
      *
      * <p>分页 SQL 的游标子查询同样带范围与筛选条件；切换评分或图片筛选后沿用旧游标会让

@@ -13,7 +13,7 @@ import java.util.List;
  * <p>创建前必须验证"确实买过"：用调用方原始 Bearer 凭据向订单服务确认该用户在该店铺有已完成订单，
  * 评论服务不自行判定消费资格。幂等键由客户端提供并做长度与字符集校验，同键不同内容不会被静默覆盖。</p>
  *
- * <p>修改与删除在服务层做细粒度鉴权：作者本人、系统管理员，或数据范围覆盖该档口的管理角色。
+ * <p>修改与删除在服务层做细粒度鉴权：作者本人，或数据范围覆盖该档口的餐厅经理/档口负责人。
  * 删除为软删除，记录保留但不再出现在列表、评分与汇总中。</p>
  *
  * <p>列表使用有界游标分页，评分筛选只允许 1 或 5（前端只提供好评/差评两档），
@@ -57,6 +57,20 @@ public interface WindowReviewService {
      * @return 评价分页结果
      */
     WindowReviewPageVO page(Long userId, Long windowId, String cursor, int limit, Integer score, Boolean hasImages);
+
+    /**
+     * 全平台评价流：不限定档口，按发布时间倒序跨店分页。
+     *
+     * <p>仅总经理使用，Controller 层已限定角色；服务层不重复判断角色，
+     * 但仍执行与档口分页相同的评分、图片与游标校验，避免两套分页口径分叉。</p>
+     *
+     * @param cursor    游标，为空表示第一页
+     * @param limit     每页条数
+     * @param score     评分筛选
+     * @param hasImages 是否只看带图
+     * @return 评价分页结果，条目携带所属档口编号
+     */
+    WindowReviewPageVO platformPage(String cursor, int limit, Integer score, Boolean hasImages);
 
     /**
      * 修改一条已发布的店铺评价。

@@ -292,10 +292,8 @@ public class WindowReviewServiceImpl implements WindowReviewService {
      */
     @Override
     public WindowReviewPageVO page(Long userId, Long windowId, String cursor, int limit, Integer score, Boolean hasImages) {
-        // 筛选只接受产品定义的一星/五星；其余评分仍可发布，并在“全部”中查看。
-        if (score != null && score != 1 && score != 5) throw bad("筛选分数仅支持1星或5星");
-        if (limit < 1 || limit > 50 || (windowId != null && windowId <= 0)) throw bad("分页参数不正确");
-        if (cursor != null) CommentServiceImpl.requireUuid(cursor);
+        validatePageQuery(cursor, limit, score);
+        if (windowId != null && windowId <= 0) throw bad("分页参数不正确");
         Boolean imagesOnly = Boolean.TRUE.equals(hasImages) ? Boolean.TRUE : null;
         // 游标必须属于当前范围与筛选：切换筛选后沿用旧游标会让游标子查询取不到 ID，
         // 分页 SQL 会静默返回空页；显式报错让客户端重新加载而不是一直翻到空。
@@ -305,6 +303,59 @@ public class WindowReviewServiceImpl implements WindowReviewService {
         var rows = userId != null
                 ? reviews.pageByUser(userId, cursor, limit + 1, score, imagesOnly)
                 : reviews.pageByWindow(windowId, cursor, limit + 1, score, imagesOnly);
+        return renderPage(rows, limit);
+    }
+
+    /**
+     * 全平台评价流：跨档口分页，供总经理查看最新评价。
+     *
+     * <p>与档口分页共用同一套评分、图片与游标校验，区别只是查询不再限定 window_id。
+     * 条目仍携带 windowId，前端据此把编号映射为档口名称；服务层不额外调用商品服务，
+     * 避免评价列表被跨服务依赖拖慢。</p>
+     *
+     * @param cursor    游标，为空表示第一页
+     * @param limit     每页条数
+     * @param score     评分筛选
+     * @param hasImages 是否只看带图
+     * @return 评价分页结果
+     */
+    @Override
+    public WindowReviewPageVO platformPage(String cursor, int limit, Integer score, Boolean hasImages) {
+        validatePageQuery(cursor, limit, score);
+        Boolean imagesOnly = Boolean.TRUE.equals(hasImages) ? Boolean.TRUE : null;
+        if (cursor != null && reviews.countPlatformCursor(cursor, score, imagesOnly) == 0)
+            throw bad("分页游标与当前筛选不匹配，请重新加载");
+        var rows = reviews.pagePlatform(cursor, limit + 1, score, imagesOnly);
+        return renderPage(rows, limit);
+    }
+
+    /**
+     * 校验分页公共参数：评分只允许 1 或 5，条数有上限，游标必须是合法 UUID。
+     *
+     * <p>本人分页、档口分页与全平台分页共用，避免三处校验逐渐分叉。</p>
+     *
+     * @param cursor 游标，可空
+     * @param limit  每页条数
+     * @param score  评分筛选，可空
+     */
+    private void validatePageQuery(String cursor, int limit, Integer score) {
+        // 筛选只接受产品定义的一星/五星；其余评分仍可发布，并在“全部”中查看。
+        if (score != null && score != 1 && score != 5) throw bad("筛选分数仅支持1星或5星");
+        if (limit < 1 || limit > 50) throw bad("分页参数不正确");
+        if (cursor != null) CommentServiceImpl.requireUuid(cursor);
+    }
+
+    /**
+     * 把已多取一条的评价行渲染为分页结果。
+     *
+     * <p>调用方统一传入 limit + 1 条，多出的一条只用于判断 hasMore，不返回给客户端；
+     * 当前页的作者头像与讨论汇总各做一次批量查询，避免逐条查库。</p>
+     *
+     * @param rows  查询结果，最多 limit + 1 条
+     * @param limit 每页条数
+     * @return 评价分页结果
+     */
+    private WindowReviewPageVO renderPage(List<Row> rows, int limit) {
         boolean more = rows.size() > limit;
         var visible = rows.stream().limit(limit).toList();
         var avatars = authors.resolve(visible.stream().map(Row::userId).toList());
