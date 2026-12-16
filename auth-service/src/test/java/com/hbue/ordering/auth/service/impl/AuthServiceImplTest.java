@@ -241,10 +241,14 @@ class AuthServiceImplTest {
                 "测试用户",
                 "CUSTOMER", 0L
         )).thenReturn("new-access-token");
+        // 刷新链路调用的是 7 参重载（凭据版本 + 会话首签时间 + 会话 ID + 设备信息），
+        // 打桩签名必须与实现一致，否则 mock 返回 null 导致轮换失败。
         when(refreshTokenService.createRefreshToken(
                 eq(5L),
                 eq("测试用户"),
-                eq("CUSTOMER"), eq(0L), anyLong()
+                eq("CUSTOMER"), eq(0L), anyLong(),
+                org.mockito.ArgumentMatchers.nullable(String.class),
+                any()
         )).thenReturn("new-refresh-token");
         when(refreshTokenService.consumeRefreshToken("old-refresh-token"))
                 .thenReturn(true);
@@ -328,10 +332,13 @@ class AuthServiceImplTest {
                 "测试用户",
                 "CUSTOMER", 0L
         )).thenReturn("new-access-token");
+        // 同上：按 7 参刷新链路重载打桩。
         when(refreshTokenService.createRefreshToken(
                 eq(5L),
                 eq("测试用户"),
-                eq("CUSTOMER"), eq(0L), anyLong()
+                eq("CUSTOMER"), eq(0L), anyLong(),
+                org.mockito.ArgumentMatchers.nullable(String.class),
+                any()
         )).thenReturn("orphan-refresh-token");
         when(refreshTokenService.consumeRefreshToken("old-refresh-token"))
                 .thenReturn(false);
@@ -402,10 +409,11 @@ class AuthServiceImplTest {
         );
 
         assertEquals(CommonErrorCode.UNAUTHORIZED, exception.getErrorCode());
-        // 必须让旧令牌失效，并且不得签发访问令牌或新的刷新令牌。
+        // 必须让旧令牌失效，并且不得签发访问令牌或新的刷新令牌（按刷新链路 7 参重载校验）。
         verify(refreshTokenService).deleteRefreshToken("old-refresh-token");
         verify(refreshTokenService, never())
-                .createRefreshToken(anyLong(), anyString(), anyString(), anyLong(), anyLong());
+                .createRefreshToken(anyLong(), anyString(), anyString(), anyLong(), anyLong(),
+                        org.mockito.ArgumentMatchers.nullable(String.class), any());
         verifyNoInteractions(jwtTokenService);
     }
 

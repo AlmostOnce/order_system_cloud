@@ -3,11 +3,12 @@ package com.hbue.ordering.cart.controller;
 import com.hbue.ordering.cart.config.CartSecurityConfig;
 import com.hbue.ordering.cart.security.CartSecurityErrorHandler;
 import com.hbue.ordering.cart.service.CartCleanupService;
+import com.hbue.ordering.cart.service.CartReorderService;
 import com.hbue.ordering.cart.service.CartService;
 import com.hbue.ordering.cart.vo.CartCleanupVO;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.BadJwtException;
@@ -117,6 +118,15 @@ class CartAuthorizationTest {
      */
     @MockitoBean
     private CartCleanupService cleanupService;
+
+    /**
+     * 再来一单业务边界替身。
+     *
+     * <p>CartController 构造器依赖该服务，切片测试不验证其逻辑，
+     * 仅提供替身让控制器能够被 Web 切片创建，避免因缺少 Bean 误报上下文启动失败。</p>
+     */
+    @MockitoBean
+    private CartReorderService cartReorderService;
 
     /**
      * 未登录的购物车请求必须返回统一的 HTTP 401。

@@ -85,7 +85,7 @@ class UserServiceImplAvatarResetTest {
                 managedFileClient,
                 violationMapper,
                 violationWarningClient,
-                "test-internal-token");
+                "test-internal-token", org.mockito.Mockito.mock(NicknameBlacklistService.class));
         ReflectionTestUtils.setField(userService, "baseMapper", userMapper);
     }
 

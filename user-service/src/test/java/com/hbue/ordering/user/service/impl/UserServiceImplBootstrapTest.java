@@ -55,7 +55,7 @@ class UserServiceImplBootstrapTest {
                 , org.mockito.Mockito.mock(com.hbue.ordering.common.web.media.ManagedFileClient.class)
                 , org.mockito.Mockito.mock(com.hbue.ordering.user.mapper.UserViolationMapper.class)
                 , org.mockito.Mockito.mock(com.hbue.ordering.user.client.ViolationWarningClient.class)
-                , "test-internal-token");
+                , "test-internal-token", org.mockito.Mockito.mock(NicknameBlacklistService.class));
         ReflectionTestUtils.setField(userService, "baseMapper", userMapper);
     }
 

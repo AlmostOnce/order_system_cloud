@@ -56,7 +56,7 @@ class CartCleanupServiceImplTest {
      */
     @Test
     void shouldCleanOnlyAfterVerifiedOrder() throws Exception {
-        OrderCartSnapshotVO snapshot = new com.fasterxml.jackson.databind.ObjectMapper().readValue("""
+        OrderCartSnapshotVO snapshot = new tools.jackson.databind.ObjectMapper().readValue("""
                 {"orderId":123,"windowId":1,"status":"待支付",
                  "items":[{"productId":11,"quantity":2}]}
                 """, OrderCartSnapshotVO.class);

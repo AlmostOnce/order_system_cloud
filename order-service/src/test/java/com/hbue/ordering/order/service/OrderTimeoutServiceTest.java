@@ -16,7 +16,7 @@ class OrderTimeoutServiceTest {
     void onlyExpiredPendingOrderCanEnterExistingCancellationTransaction() {
         var mapper = mock(OrderMapper.class);
         var orders = mock(OrderService.class);
-        var service = new OrderTimeoutServiceImpl(mapper, orders);
+        var service = new OrderTimeoutServiceImpl(mapper, orders, mock(com.hbue.ordering.order.feign.CartRestoreClient.class), "test-internal-token");
         var order = new OrderDO();
         order.setOrderId(1L);
         order.setUserId(9L);

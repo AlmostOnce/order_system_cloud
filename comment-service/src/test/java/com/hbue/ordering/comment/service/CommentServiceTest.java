@@ -1,6 +1,7 @@
 package com.hbue.ordering.comment.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.hbue.ordering.comment.dto.CreateCommentRequest;
 import com.hbue.ordering.comment.dto.UpdateCommentRequest;
 import com.hbue.ordering.comment.mapper.CommentMapper;
@@ -27,7 +28,7 @@ class CommentServiceTest {
     private final PurchaseVerifier purchases = mock(PurchaseVerifier.class);
     private final CommentContentRepository mongo = mock(CommentContentRepository.class);
     private final ManagedImageClient images = mock(ManagedImageClient.class);
-    private final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
+    private final ObjectMapper json = JsonMapper.builder().findAndAddModules().build();
     private final CommentService service = new CommentServiceImpl(rows, writer, purchases, images, mongo, json,
             mock(AuthorAvatarService.class), mock(ReviewAuthorityService.class), mock(ReviewDiscussionService.class));
     private final String key = "a1111111-1111-4111-8111-111111111111";

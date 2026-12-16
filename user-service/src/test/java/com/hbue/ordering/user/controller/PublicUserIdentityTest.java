@@ -1,6 +1,6 @@
 package com.hbue.ordering.user.controller;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.common.web.security.JwtUserIdentity;
 import com.hbue.ordering.common.web.security.PublicUserIdentityLookup;
 import com.hbue.ordering.user.api.vo.UserPublicVO;
