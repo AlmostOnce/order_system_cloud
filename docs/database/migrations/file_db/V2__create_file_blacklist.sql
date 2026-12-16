@@ -6,6 +6,9 @@
 -- UTF-8 编码；第一条可执行语句必须声明客户端字符集，防止中文注释落库双重编码。
 SET NAMES utf8mb4;
 
+-- 迁移脚本可独立执行：命令未显式指定库时，先切到 file_db。
+USE `file_db`;
+
 CREATE TABLE IF NOT EXISTS `file_blacklist` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '黑名单记录主键',
     `object_key` VARCHAR(128) NOT NULL COMMENT '被封禁内容的对象键（SHA-256 摘要派生），唯一',
