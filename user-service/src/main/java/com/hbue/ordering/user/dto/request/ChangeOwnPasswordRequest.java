@@ -3,7 +3,7 @@ package com.hbue.ordering.user.dto.request;
 import jakarta.validation.constraints.Size;
 
 /**
- * 当前登录学生主动修改登录密码的请求。
+ * 当前登录用户主动修改登录密码的请求。
  *
  * <p>只接收当前密码与新密码，不接受用户编号。用户编号始终取自 JWT 的 sub，
  * 避免客户端替换目标账号。当前密码只用于本次校验，不落库、不写日志；

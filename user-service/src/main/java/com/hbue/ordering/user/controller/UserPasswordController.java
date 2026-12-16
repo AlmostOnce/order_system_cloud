@@ -14,10 +14,13 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 学生主动修改登录密码接口。
+ * 已登录用户主动修改登录密码接口。
  *
- * <p>只允许 CUSTOMER 角色访问，用户编号取自 JWT 的 sub，不接受请求体指定账号。
- * 当前密码校验、失败次数限流、凭据版本递增与会话失效均由业务层完成；
+ * <p>学生端与管理端共用：只允许修改 JWT 中 sub 对应账号的密码，不接受请求体指定账号。
+ * 管理端此前没有改密入口，系统管理员只能走邮箱找回；改为 {@code isAuthenticated()} 后，
+ * 四类运营角色可以在登录状态下凭当前密码自助改密。</p>
+ *
+ * <p>当前密码校验、失败次数限流、凭据版本递增与会话失效均由业务层完成；
  * 成功后客户端必须重新登录，旧访问令牌和刷新令牌不能继续使用。</p>
  *
  * @author order-system
@@ -49,7 +52,7 @@ public class UserPasswordController {
      * @return 成功响应，无业务数据
      */
     @PutMapping
-    @PreAuthorize("hasRole('CUSTOMER')")
+    @PreAuthorize("isAuthenticated()")
     // 改密属于账号安全事件：只记录动作与结果，不记录入参，避免新旧密码进入审计库。
     @Audited(action = "AUTH_PASSWORD_CHANGE", targetType = "ACCOUNT", snapshot = false)
     public ApiResponse<Void> changeOwnPassword(@AuthenticationPrincipal Jwt jwt,
