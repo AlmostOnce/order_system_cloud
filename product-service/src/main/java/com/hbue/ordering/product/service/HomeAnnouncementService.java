@@ -84,4 +84,15 @@ public interface HomeAnnouncementService {
      * @return 下线后的公告管理视图
      */
     HomeAnnouncementAdminVO offline(Long operatorId, Long announcementId);
+
+    /**
+     * 删除草稿或已下线公告。
+     *
+     * <p>发布中的公告不能直接删除：它可能正在学生端展示，必须先下线再删除，
+     * 避免一次误操作让线上内容瞬间消失且无法追溯。删除为物理删除，记录不再保留。</p>
+     *
+     * @param operatorId     当前操作者用户编号
+     * @param announcementId 公告编号
+     */
+    void delete(Long operatorId, Long announcementId);
 }

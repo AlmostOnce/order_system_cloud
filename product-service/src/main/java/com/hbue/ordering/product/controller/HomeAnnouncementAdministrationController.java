@@ -12,6 +12,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -141,6 +142,26 @@ public class HomeAnnouncementAdministrationController {
         return ApiResponse.success(
                 homeAnnouncementService.offline(operatorId(jwt), announcementId)
         );
+    }
+
+    /**
+     * 删除草稿或已下线公告。
+     *
+     * <p>发布中的公告会被服务层拒绝，必须先下线再删除；删除后记录不再保留，
+     * 不能通过重新发布恢复。操作写入统一审计，保留操作者与公告编号。</p>
+     *
+     * @param jwt            当前登录操作者 JWT
+     * @param announcementId 公告编号
+     * @return 删除成功响应
+     */
+    @DeleteMapping("/{announcementId}")
+    @Audited(action = "ANNOUNCEMENT_DELETE", targetType = "ANNOUNCEMENT", targetId = "#announcementId")
+    public ApiResponse<Void> delete(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable("announcementId") @Positive Long announcementId
+    ) {
+        homeAnnouncementService.delete(operatorId(jwt), announcementId);
+        return ApiResponse.success(null);
     }
 
     /**

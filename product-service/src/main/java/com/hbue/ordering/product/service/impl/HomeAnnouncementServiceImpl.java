@@ -220,6 +220,26 @@ public class HomeAnnouncementServiceImpl implements HomeAnnouncementService {
     }
 
     /**
+     * {@inheritDoc}
+     */
+    @Override
+    @Transactional
+    public void delete(Long operatorId, Long announcementId) {
+        validateId(announcementId);
+        HomeAnnouncementDO existing = requireAnnouncement(announcementId);
+        // 发布中的公告仍在学生端可见，必须先下线再删除，避免误删线上内容。
+        if (Integer.valueOf(STATUS_PUBLISHED).equals(existing.getStatus())) {
+            throw new BusinessException(
+                    CommonErrorCode.CONFLICT,
+                    "发布中的公告不能删除，请先下线"
+            );
+        }
+        if (homeAnnouncementMapper.deleteById(announcementId) != 1) {
+            throw new BusinessException(CommonErrorCode.CONFLICT, "公告状态已变化，请刷新后重试");
+        }
+    }
+
+    /**
      * 校验请求对象非空；Servlet 层通常已拦截空请求体，这里防止内部调用绕过。
      *
      * @param request 请求对象
