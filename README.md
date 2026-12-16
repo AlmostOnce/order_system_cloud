@@ -152,6 +152,12 @@ docker compose --profile skywalking up -d  # 链路追踪
 docker compose --profile edge up -d        # Nginx
 ```
 
+- 一次性初始化容器（`rocketmq-init`）只在创建时执行一次：拉取新增 topic 的代码后需重建它，否则 Broker 仍是旧主题集合，生产者报 `No route info of this topic`：
+
+```bash
+docker compose --profile mq up -d --force-recreate rocketmq-init
+```
+
 - 环境变量见 `docker-compose.yml`、根 `.env` 与各服务 `application.yml`（数据库连接、Redis、JWT 密钥路径、`internal.scope.token`、SMTP 等）。
 - 开发库凭据：业务账号按域分配（如 order_db/order_user），root 为开发专用弱口令，生产前全部更换。
 - Nacos 首次启动需在控制台设置密码并回写根 `.env` 的 `NACOS_USERNAME`/`NACOS_PASSWORD`。
