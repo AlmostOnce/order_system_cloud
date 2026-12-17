@@ -2,7 +2,7 @@
 
 > 文档性质：**候选场景目录（讨论稿）**。记录已设计场景与 2026-12-17 讨论补充的候选场景，供后续排期、评审与拆分任务使用，**不代表全部承诺实施**。
 > 当前落地：`ai-service` 已完成 P0-1 骨架，只有「智能点餐助手」的无工具、单轮、非流式基础对话（`POST /ai/chat`）；下表除该部分外均**未实现**。实现现状与验证边界见 [`ai-service/README.md`](../../../ai-service/README.md)。
-> 相关文档：[Spring AI 接入设计](SPRING_AI_INTEGRATION.md)、[Spring Boot 4.2 升级记录](../../operations/upgrade/SPRING_BOOT_4_UPGRADE.md)、[架构总览](../../architecture/system/ARCHITECTURE.md)。
+> 相关文档：[Spring AI 接入设计](SPRING_AI_INTEGRATION.md)、[能力缺口清单与补齐方案](AI_CAPABILITY_GAPS.md)、[Spring Boot 4.2 升级记录](../../operations/upgrade/SPRING_BOOT_4_UPGRADE.md)、[架构总览](../../architecture/system/ARCHITECTURE.md)。
 > **向量库已选型 Milvus（2026-12-17，用户决定）**，实施方式与约束见 [`ADR-0001`](../../architecture/decisions/ADR-0001-milvus-vector-store.md)；菜单商品的 embedding 入库与纯向量语义检索已落地（`ai-service`，本地 Ollama `batiai/qwen3-embedding:0.6b` + Milvus 集合 `ai_menu_vectors_v1`），BM25 融合、RAG 与相似工单检索等场景尚未实现。**记忆方案尚未决定**。本文中需要向量的场景是需求标注，具体落点以 Milvus 为准。
 
 ## 1. 读法
