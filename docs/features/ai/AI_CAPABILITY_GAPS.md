@@ -4,7 +4,7 @@
 > 基线日期：2026-12-17；基线代码：`ai-service`（P0-1 骨架 + 菜单向量入库/纯向量检索链路）。
 > 核对方式：**源码静态核对**。逐文件阅读 `ai-service` 全部主源码、测试源码、`application.yml`、`ai_db` 迁移脚本，并核对 `notification-service` 的聊天表结构与内部接口。
 > **验证边界**：本轮未运行 Maven 构建、未启动 Spring 上下文、未做真实模型调用与网关联调（项目约定禁止擅自运行 Maven）。因此下文所有「未实现」结论来自源码事实，所有「已具备」结论仅代表代码路径存在，不代表运行期已验证。
-> 关联文档：场景目录 [AI_SCENARIO_CATALOG.md](AI_SCENARIO_CATALOG.md)、接入设计 [SPRING_AI_INTEGRATION.md](SPRING_AI_INTEGRATION.md)、服务说明 [ai-service/README.md](../../../ai-service/README.md)、向量选型 [ADR-0001](../../architecture/decisions/ADR-0001-milvus-vector-store.md)。
+> 关联文档：场景目录 [AI_SCENARIO_CATALOG.md](AI_SCENARIO_CATALOG.md)、接入设计 [SPRING_AI_INTEGRATION.md](SPRING_AI_INTEGRATION.md)、服务说明 [ai-service/README.md](../../../ai-service/README.md)、向量选型 [ADR-0001](../../architecture/decisions/ADR-0001-milvus-vector-store.md)、**记忆分层方案 [AI_MEMORY_PLAN.md](../../plans/ai/AI_MEMORY_PLAN.md)**（P1-3 / P1-5 / P2-5 / P2-6 的设计方案与待拍板项 D3-1 ~ D3-6）。
 
 ## 1. 读法与编号约定
 
@@ -376,7 +376,7 @@
 
 | 决策 | 阻塞缺口 | 本文件的建议 |
 |---|---|---|
-| D3 记忆分层 | P1-5、P2-5、P2-6、P1-3 | 近 N 轮按会话状态存 `notification_db` 聊天消息表（与 P1-3 同批落库）；画像存 `ai_db` 结构化摘要表；长期偏好才用独立用户隔离集合 |
+| D3 记忆分层 | P1-5、P2-5、P2-6、P1-3 | 近 N 轮按会话状态存 `notification_db` 聊天消息表（与 P1-3 同批落库）；画像存 `ai_db` 结构化摘要表；长期偏好才用独立用户隔离集合。设计方案已成文，见 [AI_MEMORY_PLAN.md](../../plans/ai/AI_MEMORY_PLAN.md)，待拍板项为该文档 §13 的 D3-1 ~ D3-6 |
 | D2 向量落地范围与融合方式 | P1-8、P2-3、P2-4、P1-10 | 关键词与业务过滤留在 `search-service`，向量召回留在 `ai-service`，融合用 RRF 且先做 1:1 基线对比 |
 | D6 模型与预算 | P1-6、P0-3、P0-4 | 本地模型为默认，云端只做备用链与离线批量；预算以全平台日 token 兜底 |
 | D8 数据留存与合规 | P2-6、P1-3、P2-3 | 对话正文默认不落库；需要落库时只存必要字段并设保留期与删除入口 |
@@ -452,3 +452,4 @@
 | 2026-12-17 | 初稿：把缺口草稿整理为 22 项台账，逐项补「现状（代码位置）→ 缺口 → 影响 → 建议方案 → 验收标准 → 决策点」；按源码校正 Feign 客户端、会话表、向量集合三处表述；补充本次核对新发现的 7 项缺口（场景体系、事件驱动同步、结果实时性、配额并发、可观测性、运行期验证与会话类型约束）；给出前置决策、五批推进顺序与依赖矩阵 |
 | 2026-12-17 | 增加必要性排序：总览表加入序号列（1–22），新增 §2.1 排序依据与总览表「为什么排这个位置」列；推进批次与顺序对齐 |
 | 2026-12-17 | 编号改为优先级制：取消独立 G 序列，改为 `P0-1 ~ P0-5`、`P1-1 ~ P1-11`、`P2-1 ~ P2-6`；正文按 P0 → P1 → P2 重新分章；§1.2 保留上一版编号对照表便于回溯 |
+| 2026-12-17 | 补齐记忆分层的落地路径：P1-3 / P1-5 / P2-5 / P2-6 的设计方案见 [AI_MEMORY_PLAN.md](../../plans/ai/AI_MEMORY_PLAN.md)，D3 决策细化为 D3-1 ~ D3-6 待拍板项 |

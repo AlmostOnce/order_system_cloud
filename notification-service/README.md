@@ -28,6 +28,7 @@
 | `NotificationController` | 本人通知查询/已读/偏好读写，用户编号一律取自 JWT |
 | `ChatController` | 聊天会话/消息/已读/撤回/未读 HTTP 接口（受开关控制） |
 | `NotificationInternalController` | 客服服务工单通知、用户服务举报受理通知的内部入口（`X-Internal-Token` + 幂等） |
+| `ChatInternalController` | AI 服务写展示侧 AI 会话与单轮对话的内部入口（`X-Internal-Token` + 幂等）；网关不路由 |
 | `AdminReportNotificationService` | 按举报类型与内容摘要写系统管理员站内信；`eventId=content-report:{reportId}` 防重复投递 |
 | `NotificationSocketTicketController` | WebSocket 一次性票据签发 |
 | `OrderNotificationServiceImpl` | 订单事件幂等落库 + 事务提交后推送信号 |
@@ -99,17 +100,19 @@
 |---|---|---|---|---|
 | id | BIGINT | NOT NULL，自增 | 主键 | 会话内部主键 |
 | conversation_uuid | CHAR(36) | NOT NULL | uk_chat_uuid | 公开会话 UUID |
-| order_id | BIGINT | NOT NULL | uk_chat_order | 关联订单编号，一笔订单唯一会话 |
-| order_no | VARCHAR(64) | NOT NULL | — | 订单号快照 |
-| window_id | BIGINT | NOT NULL | idx_chat_window | 窗口内部编号 |
+| order_id | BIGINT | 可空，默认 NULL | uk_chat_order | 关联订单编号，AI 会话为空 |
+| order_no | VARCHAR(64) | 可空，默认 NULL | — | 订单号快照，AI 会话为空 |
+| window_id | BIGINT | 可空，默认 NULL | idx_chat_window | 窗口内部编号，AI 会话为空 |
 | window_name | VARCHAR(120) | NOT NULL | — | 店铺名称快照 |
-| customer_id | BIGINT | NOT NULL | idx_chat_customer | 下单顾客内部编号 |
+| customer_id | BIGINT | NOT NULL | idx_chat_customer | 下单顾客内部编号；AI 会话为归属顾客 |
+| conversation_type | VARCHAR(16) | NOT NULL，默认 ORDER | uk_chat_type_customer | 会话类型：ORDER 订单聊天 / AI 助手会话 |
 | last_seq | BIGINT | NOT NULL，默认 0 | — | 会话内已提交消息最大序号 |
 | last_content | VARCHAR(500) | NOT NULL，默认 '' | — | 最后消息摘要 |
 | last_message_at | DATETIME(3) | 可空，默认 NULL | — | 最近消息时间 |
 | created_at | DATETIME(3) | NOT NULL，默认当前时间 | — | 创建时间 |
 
-- 唯一键：`uk_chat_order(order_id)`、`uk_chat_uuid(conversation_uuid)`；普通索引：`idx_chat_customer(customer_id, id)`、`idx_chat_window(window_id, id)`。
+- 唯一键：`uk_chat_order(order_id)`、`uk_chat_uuid(conversation_uuid)`、`uk_chat_type_customer(conversation_type, customer_id)`；普通索引：`idx_chat_customer(customer_id, id)`、`idx_chat_window(window_id, id)`。
+- `uk_chat_type_customer` 保证同一顾客只有一条 AI 会话，并发创建时靠唯一键兜底。
 
 ### chat_messages（会话消息）
 
@@ -124,7 +127,12 @@
 | sender_name | VARCHAR(100) | NOT NULL | — | 发送人昵称快照 |
 | sender_side | VARCHAR(16) | NOT NULL | — | CUSTOMER 或 MERCHANT |
 | client_message_id | CHAR(36) | NOT NULL | uk_chat_idempotency | 客户端幂等消息 UUID |
-| content | VARCHAR(500) | NOT NULL | — | 纯文本正文 |
+| content | VARCHAR(2000) | NOT NULL | — | 纯文本正文；AI 回答可到 2000 字符 |
+| ai_scene | VARCHAR(32) | 可空，默认 NULL | — | AI 场景编码，非 AI 消息为空 |
+| ai_model | VARCHAR(64) | 可空，默认 NULL | — | 本轮实际使用的模型 |
+| ai_input_tokens | INT | 可空，默认 NULL | — | 本轮输入 token 数 |
+| ai_output_tokens | INT | 可空，默认 NULL | — | 本轮输出 token 数 |
+| ai_tool_trace | VARCHAR(1000) | 可空，默认 NULL | — | 工具调用轨迹摘要，无工具调用时为空 |
 | revoked_at | DATETIME(3) | 可空，默认 NULL | — | 撤回时间，非空时对外屏蔽原文 |
 | created_at | DATETIME(3) | NOT NULL，默认当前时间 | — | 服务端消息时间 |
 
@@ -176,6 +184,7 @@
 ### 聊天
 
 - 建会话：仅顾客显式发起；授权通过后插入会话（唯一键兜底并发）并写聊天 Outbox。
+- AI 会话：`conversation_type=AI`，没有订单与窗口，只按归属顾客识别；同一顾客单会话（`uk_chat_type_customer`）。用户不能直接向 AI 会话发消息，AI 回答以 `sender_side=AI` 落库且不计入本人未读，推送接收者只有归属顾客。
 - 发消息（单事务）：会话 FOR UPDATE 行锁 → 幂等回查（同键不同内容 409）→ 授权校验（已支付/制作中/待取货开放；已完成 24 小时内可发；其余只读）→ Redis 限流（1 秒 2 条 / 1 分钟 30 条）→ 消息（seq=lastSeq+1）+ 会话推进 + Outbox 三写同事务。
 - Outbox 每秒发布批次事件 → Pub/Sub 推送 `chat.changed`；逐连接复核会话权限后才推送。
 - 已读：水位 `GREATEST` upsert 防回退；CHAT 偏好关闭时未读数返回 0 但水位不动（重新开启后恢复）。
@@ -220,6 +229,8 @@
 | POST | `/chat/conversations/{uuid}/messages/{messageUuid}/revoke` | 认证 | 撤回（10 分钟内） |
 | POST | `/chat/conversations/{uuid}/messages/revoked` | 认证 | 批量查询已撤回（≤50） |
 | POST | `/internal/notifications/support-reply`、`/support-status` | X-Internal-Token | 工单通知落库 |
+| POST | `/internal/chat/ai-conversation` | X-Internal-Token | 建或取该顾客的 AI 会话 |
+| POST | `/internal/chat/ai-turn` | X-Internal-Token | 落库一轮 AI 对话（用户消息 + AI 回答），`client_message_id` 幂等 |
 
 ## 消息、异步与缓存设计
 

@@ -707,6 +707,6 @@ WebSocket 的端到端链路，均需在前置阶段与 P0 阶段逐项验证。
   `ai-service` 已接入 Spring AI 2.1.0 Milvus starter；ES 继续只做关键词检索，不加 `dense_vector`。
   详见 [ADR-0001](../../architecture/decisions/ADR-0001-milvus-vector-store.md)。菜单商品向量同步与纯向量语义检索已落地
   （`ai-service` + 本机 Ollama `batiai/qwen3-embedding:0.6b` + 集合 `ai_menu_vectors_v1`），RAG、混合检索与用户隔离记忆仍未实现。
-- **记忆拆分**：近 N 轮对话上下文属于会话状态，可用 MySQL 或现有 `notification_db` 消息表；跨会话长期偏好若需语义检索才需要按用户隔离的向量索引，不能与菜品公共索引混用。
+- **记忆拆分**：近 N 轮对话上下文属于会话状态，可用 MySQL 或现有 `notification_db` 消息表；跨会话长期偏好若需语义检索才需要按用户隔离的向量索引，不能与菜品公共索引混用。分层设计方案已成文，见 [记忆分层设计与实施计划](../../plans/ai/AI_MEMORY_PLAN.md)，其中 L1 事实源选型（聊天通道复用 vs Spring AI Session 栈）与写入白名单等子项待拍板。
 - 未实现：`@Tool` 只读业务工具、多轮上下文、流式 SSE、降级链、S1-A 查询理解、Prompt / 场景管理接口、反馈接口、角色细分权限。
 - 设计稿 5.5 的 `spring.ai.*.chat.options.model` 属性在 Spring AI 2.1.0 已扁平化为 `spring.ai.*.chat.model`；实际配置以 `ai-service/application.yml` 为准。

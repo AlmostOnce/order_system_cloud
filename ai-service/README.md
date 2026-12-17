@@ -12,6 +12,8 @@
 | 无状态 JWT 资源服务器 | ✅ | 复用 `auth-service` 的 RSA 公钥、Redis 注销黑名单与 `JwtUserIdentity` 内部身份解析 |
 | 三模型通路装配 | ✅ | Ollama（默认）/ SAA DashScope / OpenAI 兼容协议，由 `AI_CHAT_PROVIDER` 单选项切换 |
 | `POST /api/ai/chat` 单轮对话 | ✅ | 输入防护 → 场景开关 → 配额预检 → Prompt 版本 → 模型调用 → token 回写 → 调用审计 |
+| 会话上下文（L1 会话记忆） | ⚠️ 前置就绪 | 会话表 `AI_SESSION` / `AI_SESSION_INDEX` / `AI_SESSION_EVENT` 已建；Spring AI Session 栈由本服务显式装配；请求带 `conversationId` 即按轮数与 token 预算装载历史。会话不可用时降级为无上下文，不影响回答 |
+| 展示侧消息通道 | ⚠️ 仅表与接口 | `ai_db.ai_message_outbox` 与通知侧 `/internal/chat/ai-conversation`、`/internal/chat/ai-turn` 已就位；ai-service 侧的投递任务（写 outbox 并投递）尚未实现，AI 回答暂不进消息页 |
 | 输入防护 | ✅ | 长度上限（按 Unicode 码点）、手机号掩码、`<user_input>` 数据边界与固定安全说明 |
 | 场景开关 | ✅ | `ai_scene_config.enabled`；关闭后直接 503，不调用模型 |
 | Prompt 版本化 | ✅ | `ai_prompt_template`，按 `status=ACTIVE` 且 `version` 最大者读取，版本号写入调用日志 |
@@ -32,7 +34,8 @@
 
 - **混合检索与 RAG 未实现**：当前只有菜单菜品的向量入库与纯向量语义召回；还没有 BM25 + 向量融合（RRF）、评测集、S13 帮助文档 RAG、S6 相似工单检索，也没有用户隔离的长期记忆。设计文档中原「用 ES 做向量库」的方案已被 [ADR-0001](../docs/architecture/decisions/ADR-0001-milvus-vector-store.md) 取代，ES 只保留关键词检索。
 - **向量同步未做事件驱动**：依赖启动同步 + 每日对账 + 手动强制同步；商品变更 Outbox 触发实时重算尚未接入。
-- **多轮记忆未实现**：当前每次请求不带入历史消息；后续「近 N 轮上下文」和「跨会话长期记忆」需分开设计。
+- **多轮记忆只完成前置准备**：会话表、会话服务装配与「近 N 轮上下文」装载已落地；会话压缩与摘要尚未接入（超出预算按轮数与 token 直接截断），会话清理入口、画像（L2）与跨会话长期记忆（L3）均未实现。
+- **展示侧消息尚未双写**：AI 回答目前只落在会话事件表，用户消息页看不到 AI 对话；投递任务（写 `ai_message_outbox` 并调用通知侧内部接口）未实现。
 - **业务工具未实现**：没有 `@Tool`、没有 Feign 客户端、没有任何写业务数据的能力；模型回答不会引用实时菜品/订单数据。
 - **流式输出未实现**：当前同步 `call()`；SSE / WebSocket 增量推送留给后续场景。
 - **备用模型自动降级链未实现**：全局只装配一个 `ChatModel`，主模型不可用时直接返回 503；调用方应退回非 AI 路径。
@@ -59,10 +62,11 @@ POST /api/ai/chat
 Authorization: Bearer <accessToken>
 Content-Type: application/json
 
-{ "message": "今天食堂有什么清淡不辣的推荐？" }
+{ "message": "今天食堂有什么清淡不辣的推荐？", "conversationId": "上一次响应返回的会话标识" }
 ```
 
 - `message` 必填，静态校验上限 4000 字符；实际放行还受 `ai.guard.max-input-chars`（默认 500）约束。
+- `conversationId` 可选，最长 64 字符：为空时新建会话；带值时先校验会话归属，不属于本人直接拒绝（`COMMON_403`），不会读到他人历史。
 - 用户身份只取自已验签 JWT 的 `sub`（内部用户编号），请求体不能指定用户、模型或 Prompt。
 - 当前没有业务工具，模型只能给出通用建议并说明无法查询实时数据，不会编造具体菜品/金额。
 
@@ -74,6 +78,7 @@ Content-Type: application/json
   "message": "操作成功",
   "data": {
     "scene": "assistant",
+    "conversationId": "3f6c9a1e-4f2b-4a77-9b1e-7d0c5e2a8b34",
     "answer": "……",
     "provider": "ollama",
     "model": "qwen2.5:1.5b",
@@ -220,6 +225,12 @@ Content-Type: application/json
 | `AI_MAX_INPUT_CHARS` / `AI_MASK_PHONE` | `500` / `true` | 输入防护 |
 | `AI_USER_DAILY_TOKENS` / `AI_GLOBAL_DAILY_TOKENS` | `20000` / `5000000` | 每日 token 配额 |
 | `AI_QUOTA_ZONE` | `Asia/Shanghai` | 配额自然日时区 |
+| `AI_MEMORY_ENABLED` | `true` | 会话记忆总开关；关闭后退化为无上下文单轮问答 |
+| `AI_MEMORY_CONTEXT_TURNS` | `6` | 入模历史的轮数上限（1–50），同时是压缩触发阈值 |
+| `AI_MEMORY_CONTEXT_MAX_TOKENS` | `1200` | 入模历史的 token 预算（100–32000） |
+| `AI_MEMORY_SUMMARY_KEEP_TURNS` | `4` | 压缩摘要保留轮数，须不大于上下文轮数（压缩未接入，先做范围校验） |
+| `AI_MEMORY_SESSION_TTL_DAYS` | `7` | 会话与事件存活天数（1–365），与会话库 TTL 一致 |
+| `AI_MEMORY_USER_ID_ATTRIBUTE` | `user_id` | 会话元数据中归属用户编号的属性名，同时也是会话索引属性 |
 | `MILVUS_HOST` / `MILVUS_PORT` | `127.0.0.1` / `19530` | Milvus gRPC 连接地址（对应 Docker Compose 的 `MILVUS_PORT` 宿主映射端口） |
 | `MILVUS_DATABASE` / `MILVUS_COLLECTION` | `default` / `ai_menu_vectors_v1` | Milvus 数据库与初始集合名（集合名只能为字母/数字/下划线） |
 | `AI_VECTORSTORE_TYPE` | `milvus` | Spring AI 向量库选择器；暂不启动 Milvus 时设为 `none` 跳过自动配置，单轮对话不受影响 |
@@ -263,7 +274,7 @@ Spring AI 的自带重试已经关闭（`spring.ai.retry.max-attempts=1`、OpenA
 
 ## 4. 数据库与迁移
 
-迁移脚本：`docs/database/migrations/ai_db/V1__create_ai_base_tables.sql`（基础表）与 `V2__create_ai_vector_document_table.sql`（向量登记表），目录属于 `ai_db`。脚本第一条可执行语句为 `SET NAMES utf8mb4;`，文件中所有中文注释已按 HEX 校验未双重编码。
+迁移脚本：`docs/database/migrations/ai_db/V1__create_ai_base_tables.sql`（基础表）、`V2__create_ai_vector_document_table.sql`（向量登记表）、`V3__create_ai_session_tables.sql`（会话三表）与 `V6__create_ai_message_outbox.sql`（展示消息投递表），目录属于 `ai_db`。脚本第一条可执行语句为 `SET NAMES utf8mb4;`，文件中所有中文注释已按 HEX 校验未双重编码。
 
 | 表 | 用途 | 当前状态 |
 |---|---|---|
@@ -272,6 +283,8 @@ Spring AI 的自带重试已经关闭（`spring.ai.retry.max-attempts=1`、OpenA
 | `ai_invocation_log` | 模型调用事实：场景、模型、Prompt 版本、token、耗时、状态、请求 ID | 空表，运行时写入 |
 | `ai_feedback` | 用户对回答的赞/踩与原因 | 预建表，接口待后续实现 |
 | `ai_vector_document` | 菜单向量登记：集合、来源类型与来源 ID、文档 ID、内容 hash、模型、维度、schema 版本 | V2 已执行；运行时写入 |
+| `AI_SESSION` / `AI_SESSION_INDEX` / `AI_SESSION_EVENT` | 会话、会话索引与会话事件（Spring AI Session 栈），模型上下文的事实源 | V3 已执行；运行时写入 |
+| `ai_message_outbox` | 展示侧消息投递任务（用户消息与 AI 回答合为一条以保证顺序） | V6 已执行；投递任务代码尚未实现，当前无数据 |
 
 开发库执行记录（2026-12-17）：
 
@@ -313,7 +326,8 @@ VALUES ('assistant', 2, '新的系统指令……', 'ACTIVE', '变更说明');
 |---|---|
 | 根 `pom.xml` 与 `ai-service/pom.xml` XML 格式 | ✅ 可解析 |
 | `application*.yml` YAML 语法 | ✅ 可解析 |
-| 主源码离线 `javac --release 25`（Spring AI 2.1.0 / SAA 2.1.0.1 / Boot 4.2.0，Lombok 注解处理，含新增向量类） | ✅ 退出码 0，生成 42 个 class |
+| 主源码离线 `javac --release 25`（Spring AI 2.1.0 / SAA 2.1.0.1 / Boot 4.2.0，Lombok 注解处理，含向量类与会话记忆类） | ✅ 退出码 0，无错误，生成 52 个 class |
+| 会话记忆前置准备的离线校验（2026-12-17） | ✅ 按依赖顺序离线编译 10 个模块（common-core / common-response / common-web / common-redis / product-api / user-api / order-api / comment-api / ai-service / notification-service）全部退出码 0、无错误；期间修掉 `ChatService` 漏 import `AiChatTurnRequest` 的真实编译错误 |
 | 测试源码离线编译 | ✅ 退出码 0，生成 2 个 class（未运行） |
 | 开发库迁移与幂等复跑 | ✅ 通过（见 §4） |
 | `ai_service` 账号连通与授权 | ✅ 仅 `ai_db` 的 SELECT/INSERT/UPDATE/DELETE |
@@ -336,3 +350,4 @@ VALUES ('assistant', 2, '新的系统指令……', 'ACTIVE', '变更说明');
 3. **P0 后续**：S1-A 查询理解（结构化抽取 + 校验 + 缓存 + 降级），S2 助手只读工具、多轮上下文与流式输出，以及失败重试/熔断策略。
 4. **后续场景清单**：全部候选 AI 场景（S1–S18）、优先级建议、明确不建议的用途与待决策项见 [`docs/features/ai/AI_SCENARIO_CATALOG.md`](../docs/features/ai/AI_SCENARIO_CATALOG.md)。
 5. **文档同步**：设计文档中较早的版本矩阵与端口描述已落后于实际基线（Boot 4.2.0、9116），以本文与 `docs/operations/upgrade/SPRING_BOOT_4_UPGRADE.md` 为准；向量库选型已按 ADR-0001 更新，涉及 ES 向量的历史设计段落以 ADR 为准。
+6. **记忆方案与后续决策**：会话上下文、展示侧双写、画像与长期记忆的分层设计、迁移清单与待拍板项（D3-3 ~ D3-6）见 [`docs/plans/ai/AI_MEMORY_PLAN.md`](../docs/plans/ai/AI_MEMORY_PLAN.md)；下一批要补的是展示侧投递任务（写 `ai_message_outbox` 并调用通知侧内部接口）与会话压缩。
