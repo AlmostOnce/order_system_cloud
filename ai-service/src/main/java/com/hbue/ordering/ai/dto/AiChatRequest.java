@@ -1,6 +1,7 @@
 package com.hbue.ordering.ai.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -25,11 +26,16 @@ public class AiChatRequest {
     private String message;
 
     /**
-     * 会话标识，可选。
+     * 对话标识，可选。
      *
-     * <p>为空时服务端为该用户新建会话；不为空时复用该会话，服务端会校验会话归属，
-     * 不属于当前用户的会话直接拒绝。客户端无法通过它读取他人会话。</p>
+     * <p>为空时服务端为该用户生成一个；不为空时复用该对话，服务端会校验会话归属，
+     * 不属于当前用户的会话直接拒绝，客户端无法通过它读取他人会话。</p>
+     *
+     * <p>取值必须是 36 位 UUID：同一个标识既是 AI 侧的会话标识，也是通知侧展示会话
+     * 的关联键，两侧的列宽与格式都按 UUID 约定，因此不接受其它格式。</p>
      */
-    @Size(max = 64, message = "会话标识过长")
+    @Size(max = 36, message = "会话标识最长 36 个字符")
+    @Pattern(regexp = "^$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            message = "会话标识必须是 36 位 UUID")
     private String conversationId;
 }

@@ -30,8 +30,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  */
 @SpringBootApplication(scanBasePackages = {"com.hbue.ordering.ai", "com.hbue.ordering.common"})
 @EnableDiscoveryClient
-// 只开放商品搜索快照契约所在包，不扫描其它服务的 Feign 客户端，避免装配无关依赖。
-@EnableFeignClients(basePackages = "com.hbue.ordering.product.api.searchclient")
+// 只开放商品搜索快照契约与本服务自有的通知侧内部调用契约，不扫描其它服务的 Feign 客户端，避免装配无关依赖。
+@EnableFeignClients(basePackages = {"com.hbue.ordering.product.api.searchclient", "com.hbue.ordering.ai.client"})
 // 菜单向量启动补偿与定时对账依赖 @Scheduled；不启用时这些任务不会触发。
 @EnableScheduling
 @EnableConfigurationProperties(AiProperties.class)

@@ -2,12 +2,14 @@ package com.hbue.ordering.ai.service.impl;
 
 import com.hbue.ordering.ai.dto.AiChatResponse;
 import com.hbue.ordering.ai.dto.AiMemoryMessage;
+import com.hbue.ordering.ai.dto.AiMessageOutboxCommand;
 import com.hbue.ordering.ai.mapper.AiSceneConfigMapper;
 import com.hbue.ordering.ai.model.AiSceneConfigDO;
 import com.hbue.ordering.ai.service.AiChatService;
 import com.hbue.ordering.ai.service.AiConversationMemory;
 import com.hbue.ordering.ai.service.AiInputGuard;
 import com.hbue.ordering.ai.service.AiInvocationLogService;
+import com.hbue.ordering.ai.service.AiMessageOutboxService;
 import com.hbue.ordering.ai.service.AiModelCatalog;
 import com.hbue.ordering.ai.service.AiPromptTemplateService;
 import com.hbue.ordering.ai.service.AiQuotaService;
@@ -28,14 +30,16 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 /**
  * 助手对话链路实现。
  *
  * <p>执行顺序固定为：输入防护 → 场景开关 → 配额预检 → Prompt 版本解析 → 会话打开
- * → 历史装载 → 模型调用 → token 回写 → 会话回写 → 调用审计。顺序本身是成本与安全
- * 控制的一部分：在调用模型前拦截非法输入、关闭的场景与超额用户，不消耗模型额度；
+ * → 历史装载 → 模型调用 → token 回写 → 会话回写 → 展示投递入队 → 调用审计。顺序本身
+ * 是成本与安全控制的一部分：在调用模型前拦截非法输入、关闭的场景与超额用户，不消耗模型额度；
  * Prompt 在调用前解析，取不到版本就不发起调用，因此审计行里不会出现「没有版本的
  * 模糊回答」。</p>
  *
@@ -103,6 +107,11 @@ public class AiChatServiceImpl implements AiChatService {
     private final AiConversationMemory conversationMemory;
 
     /**
+     * 展示消息投递任务服务，把本轮对话异步送到通知服务落库。
+     */
+    private final AiMessageOutboxService outboxService;
+
+    /**
      * 创建助手对话服务。
      *
      * @param aiChatClient           Spring AI 对话客户端
@@ -113,6 +122,7 @@ public class AiChatServiceImpl implements AiChatService {
      * @param invocationLogService   模型调用审计服务
      * @param modelCatalog           当前生效模型信息解析器
      * @param conversationMemory     会话记忆端口
+     * @param outboxService          展示消息投递任务服务
      */
     public AiChatServiceImpl(ChatClient aiChatClient,
                              AiSceneConfigMapper sceneConfigMapper,
@@ -121,7 +131,8 @@ public class AiChatServiceImpl implements AiChatService {
                              AiInputGuard inputGuard,
                              AiInvocationLogService invocationLogService,
                              AiModelCatalog modelCatalog,
-                             AiConversationMemory conversationMemory) {
+                             AiConversationMemory conversationMemory,
+                             AiMessageOutboxService outboxService) {
         this.aiChatClient = aiChatClient;
         this.sceneConfigMapper = sceneConfigMapper;
         this.promptTemplateService = promptTemplateService;
@@ -130,20 +141,21 @@ public class AiChatServiceImpl implements AiChatService {
         this.invocationLogService = invocationLogService;
         this.modelCatalog = modelCatalog;
         this.conversationMemory = conversationMemory;
+        this.outboxService = outboxService;
     }
 
     /**
      * 执行一次助手对话。
      *
-     * @param userId         从已验证 JWT 解析出的内部用户编号
-     * @param message        用户消息原文
-     * @param conversationId 会话标识，可为空
+     * @param userId                从已验证 JWT 解析出的内部用户编号
+     * @param message               用户消息原文
+     * @param requestedConversationId 客户端携带的对话标识，可为空
      * @return 模型回答与调用元数据
      * @throws BusinessException 输入非法、场景关闭、配额不足、Prompt 缺失、会话不属于
      *                          当前用户或模型不可用时抛出
      */
     @Override
-    public AiChatResponse chat(long userId, String message, String conversationId) {
+    public AiChatResponse chat(long userId, String message, String requestedConversationId) {
         // 1. 输入防护必须在任何模型或配额操作之前，非法输入不消耗资源。
         String guardedInput = inputGuard.prepare(message);
         AiScene scene = AiScene.ASSISTANT;
@@ -165,7 +177,9 @@ public class AiChatServiceImpl implements AiChatService {
         String provider = modelCatalog.provider();
         String configuredModel = modelCatalog.model();
 
-        // 5. 打开会话并装载历史。会话不可用时 sessionId 为 null，本轮按无上下文继续。
+        // 5. 解析对话标识并打开会话。客户端未带标识时由服务端生成；记忆不可用时
+        //    sessionId 为 null，本轮按无上下文继续，但对话标识依然用于展示侧关联。
+        String conversationId = resolveConversationId(requestedConversationId);
         String sessionId = conversationMemory.openSession(userId, scene.getCode(), conversationId);
         List<AiMemoryMessage> history = sessionId == null
                 ? List.of()
@@ -234,15 +248,38 @@ public class AiChatServiceImpl implements AiChatService {
         //    写入失败不影响本轮回答，适配器内部只记录日志。
         conversationMemory.appendTurn(sessionId, userId, userPrompt, answer);
 
-        // 10. 成功调用写审计，返回回答与可排查的配置元数据。
+        // 10. 展示侧投递入队：用户可见消息异步落到通知服务。存的是人视图正文
+        //     （已脱敏），与会话里的模型视图分开。入队失败不影响本轮回答。
+        outboxService.enqueueTurn(new AiMessageOutboxCommand(
+                conversationId, userId, guardedInput, answer,
+                scene.getCode(), responseModel, usage.inputTokens(), usage.outputTokens()));
+
+        // 11. 成功调用写审计，返回回答与可排查的配置元数据。
         invocationLogService.recordSuccess(
                 userId, scene.getCode(), provider, responseModel,
                 prompt.version(), usage, durationMs);
         log.info("AI 模型调用成功，scene={}，provider={}，model={}，promptVersion={}，totalTokens={}，durationMs={}",
                 scene.getCode(), provider, responseModel, prompt.version(), usage.totalTokens(), durationMs);
         return new AiChatResponse(
-                scene.getCode(), sessionId, answer, provider, responseModel, prompt.version(),
+                scene.getCode(), conversationId, answer, provider, responseModel, prompt.version(),
                 usage.inputTokens(), usage.outputTokens(), usage.totalTokens(), durationMs);
+    }
+
+    /**
+     * 解析对话标识。
+     *
+     * <p>客户端携带的标识必须是 36 位 UUID（请求参数校验已保证格式），这里只做去空格
+     * 与小写归一：会话表主键使用二进制排序规则，大小写不同的同一标识会被当成两条
+     * 会话。未携带标识时生成新的 UUID，保证每次新对话都有独立标识。</p>
+     *
+     * @param requested 客户端携带的标识，可为空
+     * @return 归一后的对话标识
+     */
+    private String resolveConversationId(String requested) {
+        if (requested == null || requested.isBlank()) {
+            return UUID.randomUUID().toString();
+        }
+        return requested.trim().toLowerCase(Locale.ROOT);
     }
 
     /**

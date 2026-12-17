@@ -229,6 +229,22 @@ ai:
     session-ttl-days: ${AI_MEMORY_SESSION_TTL_DAYS:7}
     # 会话归属属性名，写入会话元数据并建立索引。
     user-id-attribute: ${AI_MEMORY_USER_ID_ATTRIBUTE:user_id}
+  # 展示消息投递：把已生成的回答异步送到通知服务落库。
+  message-outbox:
+    # 投递开关；关闭后只保留模型回答，不产生消息页记录。
+    enabled: ${AI_MESSAGE_OUTBOX_ENABLED:true}
+    # 单批投递的最大任务数。
+    batch-size: ${AI_MESSAGE_OUTBOX_BATCH_SIZE:20}
+    # 扫描间隔（毫秒）；展示消息允许稍晚到达，间隔不需要精确。
+    scan-interval-ms: ${AI_MESSAGE_OUTBOX_SCAN_INTERVAL_MS:3000}
+    # 单条任务的最大尝试次数，达到后不再自动重投，需人工排查。
+    max-attempts: ${AI_MESSAGE_OUTBOX_MAX_ATTEMPTS:10}
+    # 退避重试的基准间隔（毫秒），按尝试次数指数增长。
+    base-retry-delay-ms: ${AI_MESSAGE_OUTBOX_BASE_RETRY_DELAY_MS:5000}
+    # 退避重试的间隔上限（毫秒）。
+    max-retry-delay-ms: ${AI_MESSAGE_OUTBOX_MAX_RETRY_DELAY_MS:300000}
+    # 多实例投递互斥租约时长（秒），必须覆盖单批投递耗时。
+    lock-lease-seconds: ${AI_MESSAGE_OUTBOX_LOCK_LEASE_SECONDS:60}
   vector:
     menu:
       # 启动后自动做一次差量同步（失败按重试间隔继续），生产可关闭改为发布流程显式触发。

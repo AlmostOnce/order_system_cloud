@@ -7,8 +7,8 @@ package com.hbue.ordering.ai.dto;
  * 排查人员确认回答来自哪一次配置；这些字段不改变“AI 只给建议”的业务边界。</p>
  *
  * @param scene         场景编码
- * @param conversationId 会话标识，客户端在下一次提问时带回即可延续上下文；
- *                        记忆不可用时为 null，表示本轮不带上下文
+ * @param conversationId 对话标识，客户端在下一次提问时带回即可延续上下文；它同时是
+ *                        展示侧消息与模型上下文的关联键，记忆不可用时依然返回
  * @param answer        模型回答正文
  * @param provider      模型提供方
  * @param model         实际模型名

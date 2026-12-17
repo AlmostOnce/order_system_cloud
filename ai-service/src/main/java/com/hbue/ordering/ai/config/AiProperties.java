@@ -46,6 +46,11 @@ public class AiProperties {
     private Memory memory = new Memory();
 
     /**
+     * 展示消息投递参数：控制投递扫描节奏、批量大小、重试退避与多实例互斥租约。
+     */
+    private MessageOutbox messageOutbox = new MessageOutbox();
+
+    /**
      * 绑定完成后立即校验配置，避免服务启动成功后才在请求路径上才发现非法参数。
      *
      * <p>非法输入长度、非正配额或无效时区都属于配置错误，启动即失败比放行到线上
@@ -67,6 +72,7 @@ public class AiProperties {
         }
         validateVector();
         validateMemory();
+        validateMessageOutbox();
     }
 
     /**
@@ -95,6 +101,39 @@ public class AiProperties {
         }
         if (memory.getUserIdAttribute() == null || memory.getUserIdAttribute().isBlank()) {
             throw new IllegalArgumentException("ai.memory.user-id-attribute 不能为空");
+        }
+    }
+
+    /**
+     * 校验展示消息投递参数，避免非法节奏在运行期造成漏投或雪崩式重试。
+     *
+     * <p>批量上限 100 是为了控制单批耗时不超过互斥租约；扫描间隔下限 500 毫秒是为
+     * 了避免空转压垮数据库；退避基准间隔不得小于 1 秒，否则下游故障时重试会变成
+     * 打垮下游的循环；上限间隔必须不小于基准间隔，否则退避会退化成固定高频重试。
+     * 租约时长下限 10 秒保证不会刚抢到锁就过期，上限 1 小时防止异常退出后长期阻塞。</p>
+     */
+    private void validateMessageOutbox() {
+        if (messageOutbox == null) {
+            throw new IllegalArgumentException("ai.message-outbox 配置不能为空");
+        }
+        if (messageOutbox.getBatchSize() < 1 || messageOutbox.getBatchSize() > 100) {
+            throw new IllegalArgumentException("ai.message-outbox.batch-size 必须在 1~100 之间");
+        }
+        if (messageOutbox.getScanIntervalMs() < 500 || messageOutbox.getScanIntervalMs() > 60000) {
+            throw new IllegalArgumentException("ai.message-outbox.scan-interval-ms 必须在 500~60000 之间");
+        }
+        if (messageOutbox.getMaxAttempts() < 1 || messageOutbox.getMaxAttempts() > 100) {
+            throw new IllegalArgumentException("ai.message-outbox.max-attempts 必须在 1~100 之间");
+        }
+        if (messageOutbox.getBaseRetryDelayMs() < 1000 || messageOutbox.getBaseRetryDelayMs() > 600000) {
+            throw new IllegalArgumentException("ai.message-outbox.base-retry-delay-ms 必须在 1000~600000 之间");
+        }
+        if (messageOutbox.getMaxRetryDelayMs() < messageOutbox.getBaseRetryDelayMs()
+                || messageOutbox.getMaxRetryDelayMs() > 3600000) {
+            throw new IllegalArgumentException("ai.message-outbox.max-retry-delay-ms 必须不小于基准间隔且不超过 3600000");
+        }
+        if (messageOutbox.getLockLeaseSeconds() < 10 || messageOutbox.getLockLeaseSeconds() > 3600) {
+            throw new IllegalArgumentException("ai.message-outbox.lock-lease-seconds 必须在 10~3600 之间");
         }
     }
 
@@ -314,6 +353,71 @@ public class AiProperties {
          * Milvus 与关系库之外的隔离依据，改名会导致历史会话查不到归属信息。</p>
          */
         private String userIdAttribute = "user_id";
+    }
+
+    /**
+     * 展示消息投递参数。
+     *
+     * <p>模型回答返回后只入队，真正的落库由投递任务异步完成。这里控制投递节奏、
+     * 批量大小与重试策略：展示消息晚几十秒到达不影响体验，但必须有上限，避免下游
+     * 长期故障时无限重试。</p>
+     */
+    @Data
+    public static class MessageOutbox {
+
+        /**
+         * 是否启用展示消息投递。
+         *
+         * <p>关闭后模型回答照常返回，只是不再产生消息页记录。用于在通知侧不可用时
+         * 快速止血，同时保留对话能力。</p>
+         */
+        private boolean enabled = true;
+
+        /**
+         * 单批投递的最大任务数。
+         *
+         * <p>一批一次投递完，批内顺序即会话内的消息顺序。批量过大时单批耗时变长，
+         * 可能超过互斥租约时长；过小则投递跟不上回答速度。</p>
+         */
+        private int batchSize = 20;
+
+        /**
+         * 扫描间隔（毫秒）。
+         *
+         * <p>两轮扫描之间的等待时间。展示消息允许稍晚到达，因此不需要很短；间隔
+         * 太短会增加数据库扫描压力。</p>
+         */
+        private long scanIntervalMs = 3000;
+
+        /**
+         * 单条任务的最大尝试次数。
+         *
+         * <p>达到上限后不再被扫描，记录留在投递表里等待人工排查。次数过小会让下游
+         * 短暂抖动直接变成丢消息。</p>
+         */
+        private int maxAttempts = 10;
+
+        /**
+         * 重试退避的基准间隔（毫秒）。
+         *
+         * <p>按尝试次数指数增长：第一次失败等待基准间隔，第二次翻倍，以此类推。</p>
+         */
+        private long baseRetryDelayMs = 5000;
+
+        /**
+         * 重试退避的间隔上限（毫秒）。
+         *
+         * <p>指数增长必须有上限，否则重试间隔会超过消息本身的留存价值。</p>
+         */
+        private long maxRetryDelayMs = 300000;
+
+        /**
+         * 多实例投递互斥租约时长（秒）。
+         *
+         * <p>同一时刻只有一个实例在投递，这是会话内消息顺序在多实例下成立的前提。
+         * 租约不自动续期，必须覆盖单批投递的最长耗时。</p>
+         */
+        private int lockLeaseSeconds = 60;
     }
 
     /**

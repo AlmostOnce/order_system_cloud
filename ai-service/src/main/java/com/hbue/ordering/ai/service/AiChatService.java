@@ -18,9 +18,10 @@ public interface AiChatService {
     /**
      * 以当前登录用户身份执行一次助手对话。
      *
-     * @param userId         从已验证 JWT 解析出的内部用户编号，不接受请求体传入
-     * @param message        用户消息原文；方法内部会做长度校验与脱敏
-     * @param conversationId 会话标识，可为空；为空时新建会话，非空时复用并校验归属
+     * @param userId                从已验证 JWT 解析出的内部用户编号，不接受请求体传入
+     * @param message               用户消息原文；方法内部会做长度校验与脱敏
+     * @param conversationId        客户端携带的对话标识（36 位 UUID），可为空；为空时新建，
+     *                              非空时复用并校验归属。它同时是会话标识与展示会话的关联键
      * @return 模型回答与调用元数据
      */
     AiChatResponse chat(long userId, String message, String conversationId);
