@@ -596,7 +596,7 @@ ai:
 | 阶段 0 | 拍板 §13 的 D3 子项 | — | 方案锁定 |
 | 阶段 1 | M1 会话表迁移 + 引入 Session 栈 + `AiConversationMemory` 端口与官方适配器 | P1-3、P1-2 | 多轮对话能引用历史；会话按 user_id 可查可清 |（前置部分已完成，见 §15；压缩与清理入口未做） |
 | 阶段 2 | M2 展示侧迁移 + M5 投递 outbox + notification 写展示消息接口（异步投递，见 §4.8） | P1-3 | AI 会话在消息页出现、未读正确、WS 可达；notification 故障时消息堆积可补投 |（表结构与内部接口已完成；ai-service 侧投递任务未做，见 §15） |
-| 阶段 3 | 压缩策略与预算调优（TurnCountTrigger / TokenCountTrigger / WindowCompactionStrategy） | P1-5 | 超预算自动压缩，摘要保留忌口与价格带 |
+| 阶段 3 | 压缩策略与预算调优（TurnCountTrigger / TokenCountTrigger / WindowCompactionStrategy） | P1-5 | 超预算自动压缩，摘要保留忌口与价格带 |（**已完成**，见 §15；摘要生成走对话模型，运行期效果未验证） |
 | 阶段 4 | 画像生成任务与入模（M3） | P2-5 | 画像自动刷新；过期不入模 |
 | 阶段 5 | 长期记忆写入/召回/删除（M4 + Milvus 集合） | P2-6 | 双账号交叉验证互不召回 |
 
@@ -667,6 +667,7 @@ D3-3 ~ D3-6 可在阶段推进中逐项确认；D3-1 / D3-2 已按讨论结论�
 | 2026-12-17 | 新增 §4.8 双写一致性：**会话同步写入、消息异步落库**（复用既有 `chat_event_outbox` 的事务 + 退避重试 + 客户端补拉语义），明确顺序（用户消息与回答合为一条投递任务）、失败对账与 uuid 去重三项要求；迁移清单补 M5 投递 outbox 表，降级矩阵与实施顺序同步更新 |
 | 2026-12-17 | 补充客观选型论证（§4.1.1–§4.1.4）：区分「模型上下文」与「用户可见消息」两种表征，逐条列出支持 B 的理由与 B 的五项真实代价，并新增 §4.7 三项必须配套的工程约束（E1 历史输入边界、E2 压缩延迟与成本、E3 双份数据删除闭环），风险表同步补充对应条目 |
 | 2026-12-17 | L1 事实源改为 **Spring AI Session 栈（方案 B）**：采纳「对话发生在 ai-service、上下文归 AI 领域自持」的判断；用官方 `SessionService` / `SessionMemoryAdvisor` / compaction 三件套替代自研窗口与摘要表（原 `ai_session_summary` 表取消，压缩产物改为会话内合成事件）；notification 侧退化为「建会话 + 写展示消息」，不再需要读历史接口；新增 §4.6 展示层与模型上下文的映射规则；迁移清单重排为 M1 会话表 / M2 展示侧 / M3 画像 / M4 长期记忆台账；D3-1、D3-2 记为已按讨论结论确定 |
+| 2026-12-17 | 会话压缩与摘要落地（阶段 3）：用官方 `TurnCountTrigger` + `TokenCountTrigger` 组合触发、`WindowCompactionStrategy` 按 `summary-keep-turns` 保留窗口内原文、`ChatModelSummarizer` 生成摘要；压缩在回答返回后由单线程执行器异步执行，不计入用户配额，按 `assistant_compact` 场景码单独记审计（用模型装饰器捕获摘要调用的 token 用量）；官方摘要器会吞掉模型异常，靠失败回调识别真实失败，连续失败达上限后暂停写入历史并按冷却时长自动恢复
 | 2026-12-17 | 展示侧投递任务落地：新增 `ai_message_outbox` 的 DO、Mapper、入队服务与投递器（租约串行保证会话内顺序、失败指数退避、永久性业务错误判死信）；对话链路在回答生成后入队；对话标识统一为 36 位 UUID 并同时作为会话标识与展示会话关联键；§4.8.5 按「前端用 HTTP 响应渲染」定稿为纯异步投递，不引入同步快路径
 | 2026-12-17 | 新增 §15 实现状态：L1 前置准备落地（M1 会话表迁移并执行核验、Session 栈显式装配、`AiConversationMemory` 端口与适配器、对话链路按 `conversationId` 装载与回写历史、M2 展示侧迁移并执行核验、通知侧 AI 会话内部接口）；明确「展示侧投递任务与压缩尚未实现」的边界；离线 javac 校验 10 个模块全部退出码 0，并修掉 `ChatService` 漏 import 的真实编译错误 |
 
@@ -687,10 +688,10 @@ D3-3 ~ D3-6 可在阶段推进中逐项确认；D3-1 / D3-2 已按讨论结论�
 | 接口透传 | 请求可选 `conversationId`（≤64 字符），响应回传 `conversationId` | `AiChatRequest` / `AiChatResponse` / `AiChatController` |
 | 展示侧通道 | 通知侧新增 `conversation_type` 与 AI 元数据列；`ChatService.openAiConversation` / `appendAiTurn`（成对落库、`client_message_id` 幂等、事务内推进会话与 outbox）；内部入口 `POST /internal/chat/ai-conversation`、`POST /internal/chat/ai-turn` | `notification-service/` |
 | 投递任务 | ai-service 侧写入 `ai_message_outbox`（一条任务含用户消息与 AI 回答），投递器定时扫描、租约串行、失败按指数退避重试；永久性业务错误直接判死信 | `ai-service/service/impl/AiMessageOutboxPublisher.java`、`AiMessageOutboxServiceImpl` |
+| 会话压缩 | 轮数超 `context-turns` 或 token 超 `context-max-tokens` 即触发；`WindowCompactionStrategy` 保留最近 `summary-keep-turns` 轮原文，更早的对话由 `ChatModelSummarizer` 折成会话内合成摘要；压缩在回答返回后异步执行，不计入用户配额，按 `assistant_compact` 场景码单独记审计 | `ai-service/service/impl/AiSessionCompactorImpl.java`、`AiConversationMemory.compactAsync` |
 
 ### 15.2 尚未完成
 
-- **会话压缩与摘要**：未接入 `TurnCountTrigger` / `TokenCountTrigger` / `WindowCompactionStrategy`；超预算目前直接按轮数与 token 截断，`summary-keep-turns` 只做范围校验。
 - **会话清理与「清空历史」入口**：未实现按 `user_id` 批量清理与用户侧主动清空（D3-6）。
 - **L2 画像 / L3 长期记忆**：表（M3、M4）与生成、召回、删除逻辑均未开始。
 

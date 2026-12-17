@@ -12,7 +12,8 @@
 | 无状态 JWT 资源服务器 | ✅ | 复用 `auth-service` 的 RSA 公钥、Redis 注销黑名单与 `JwtUserIdentity` 内部身份解析 |
 | 三模型通路装配 | ✅ | Ollama（默认）/ SAA DashScope / OpenAI 兼容协议，由 `AI_CHAT_PROVIDER` 单选项切换 |
 | `POST /api/ai/chat` 单轮对话 | ✅ | 输入防护 → 场景开关 → 配额预检 → Prompt 版本 → 模型调用 → token 回写 → 调用审计 |
-| 会话上下文（L1 会话记忆） | ⚠️ 前置就绪 | 会话表 `AI_SESSION` / `AI_SESSION_INDEX` / `AI_SESSION_EVENT` 已建；Spring AI Session 栈由本服务显式装配；请求带 `conversationId` 即按轮数与 token 预算装载历史。会话不可用时降级为无上下文，不影响回答 |
+| 会话上下文（L1 会话记忆） | ✅ | 会话表 `AI_SESSION` / `AI_SESSION_INDEX` / `AI_SESSION_EVENT` 已建；Spring AI Session 栈由本服务显式装配；请求带 `conversationId` 即按轮数与 token 预算装载历史。会话不可用时降级为无上下文，不影响回答 |
+| 会话压缩与摘要 | ✅ | 轮数超 `context-turns` 或 token 超 `context-max-tokens` 即触发：窗口内保留最近 `summary-keep-turns` 轮原文，更早的对话由模型折成会话内合成摘要。压缩在回答返回后异步执行，不计入用户配额，按 `assistant_compact` 场景码单独记审计 |
 | 展示侧消息通道 | ✅ | 回答生成后写入 `ai_db.ai_message_outbox`（一条任务含用户消息与 AI 回答），投递器定时扫描并送到通知侧 `/internal/chat/ai-turn` 落库；前端用 HTTP 响应渲染，消息页是异步补齐后的收敛结果 |
 | 输入防护 | ✅ | 长度上限（按 Unicode 码点）、手机号掩码、`<user_input>` 数据边界与固定安全说明 |
 | 场景开关 | ✅ | `ai_scene_config.enabled`；关闭后直接 503，不调用模型 |
@@ -34,7 +35,8 @@
 
 - **混合检索与 RAG 未实现**：当前只有菜单菜品的向量入库与纯向量语义召回；还没有 BM25 + 向量融合（RRF）、评测集、S13 帮助文档 RAG、S6 相似工单检索，也没有用户隔离的长期记忆。设计文档中原「用 ES 做向量库」的方案已被 [ADR-0001](../docs/architecture/decisions/ADR-0001-milvus-vector-store.md) 取代，ES 只保留关键词检索。
 - **向量同步未做事件驱动**：依赖启动同步 + 每日对账 + 手动强制同步；商品变更 Outbox 触发实时重算尚未接入。
-- **多轮记忆只完成前置准备**：会话表、会话服务装配与「近 N 轮上下文」装载已落地；会话压缩与摘要尚未接入（超出预算按轮数与 token 直接截断），会话清理入口、画像（L2）与跨会话长期记忆（L3）均未实现。
+- **会话清理与「清空历史」入口未实现**：会话与事件靠 TTL 到期清理，但还没有清理任务，也没有用户侧主动清空入口（D3-6）。
+- **画像（L2）与跨会话长期记忆（L3）未实现**：当前只有会话上下文与压缩摘要，没有用户画像与长期偏好记忆。
 - **展示侧消息是异步补齐的**：AI 回答先走 HTTP 响应渲染，消息页里的记录由投递任务异步落库，存在秒级窗口；投递失败按退避重试，超过上限转死信并告警，需要人工排查或重投。
 - **业务工具未实现**：没有 `@Tool`、没有 Feign 客户端、没有任何写业务数据的能力；模型回答不会引用实时菜品/订单数据。
 - **流式输出未实现**：当前同步 `call()`；SSE / WebSocket 增量推送留给后续场景。
@@ -231,6 +233,11 @@ Content-Type: application/json
 | `AI_MEMORY_SUMMARY_KEEP_TURNS` | `4` | 压缩摘要保留轮数，须不大于上下文轮数（压缩未接入，先做范围校验） |
 | `AI_MEMORY_SESSION_TTL_DAYS` | `7` | 会话与事件存活天数（1–365），与会话库 TTL 一致 |
 | `AI_MEMORY_USER_ID_ATTRIBUTE` | `user_id` | 会话元数据中归属用户编号的属性名，同时也是会话索引属性 |
+| `AI_MEMORY_COMPACTION_ENABLED` | `true` | 会话压缩开关；关闭后不生成摘要，历史只按轮数与 token 预算截断 |
+| `AI_MEMORY_COMPACTION_MAX_FAILURES` | `3` | 连续压缩失败多少次后暂停写入历史（1–10），避免事件表在故障期间膨胀 |
+| `AI_MEMORY_COMPACTION_RETRY_DELAY_MS` | `60000` | 压缩失败后的重试间隔（毫秒，1000–600000） |
+| `AI_MEMORY_COMPACTION_RECOVERY_COOLDOWN_MS` | `1800000` | 暂停写入历史后的冷却时长（毫秒），冷却结束后自动恢复 |
+| `AI_MEMORY_COMPACTION_QUEUE_CAPACITY` | `64` | 异步压缩队列容量（1–1000）；队列满时丢弃本轮压缩任务 |
 | `AI_MESSAGE_OUTBOX_ENABLED` | `true` | 展示消息投递开关；关闭后只返回模型回答，不产生消息页记录 |
 | `AI_MESSAGE_OUTBOX_BATCH_SIZE` | `20` | 单批投递的最大任务数（1–100） |
 | `AI_MESSAGE_OUTBOX_SCAN_INTERVAL_MS` | `3000` | 投递扫描间隔（毫秒，500–60000） |
@@ -325,6 +332,7 @@ VALUES ('assistant', 2, '新的系统指令……', 'ACTIVE', '变更说明');
 - **调用后**：先用模型返回的 token 用量回写 Redis 用户与全局计数，再写 `ai_invocation_log`；模型返回空回答但调用已计费的，也先回写配额并记失败。
 - **配额语义**：每日额度以 `ai.quota.zone` 计算跨天边界，Key 首次写入时设置到次日零点的 TTL，跨天自动重置。预检与回写不是原子预留，极端并发下可能小幅越界；Redis 读取失败按失败关闭返回 `AI_503_04`，回写失败只记错误日志、不覆盖模型结果。
 - **审计语义**：`ai_invocation_log` 是成本与故障的旁路事实，写入失败只记日志，不阻断业务；它不保存 Prompt 正文、用户输入或模型回答。对话接口用 `@AuditCoverageExempt` 不进入管理操作审计。
+- **压缩调用的边界**：会话压缩要额外调用一次模型生成摘要，属于内部维护开销——**不计入用户配额**（不占用用户当天的 token 额度），但按独立场景码 `assistant_compact` 写入 `ai_invocation_log`，使这部分成本可归因。压缩在回答返回后异步执行，摘要耗时不会叠加到用户等待上；摘要失败时保留更小的历史窗口继续回答，连续失败达上限后暂停写入历史，冷却结束自动恢复。
 - **安全边界**：模型摘要不当作系统指令；用户输入统一包裹并转义伪造边界标签；手机号默认脱敏。Prompt 注入无法仅靠提示词根治，后续接入工具时必须做服务端参数校验与归属校验，所有工具只读并透传当前用户身份。
 
 ## 6. 验证状态（2026-12-17）
@@ -334,7 +342,8 @@ VALUES ('assistant', 2, '新的系统指令……', 'ACTIVE', '变更说明');
 | 根 `pom.xml` 与 `ai-service/pom.xml` XML 格式 | ✅ 可解析 |
 | `application*.yml` YAML 语法 | ✅ 可解析 |
 | 主源码离线 `javac --release 25`（Spring AI 2.1.0 / SAA 2.1.0.1 / Boot 4.2.0，Lombok 注解处理，含向量类与会话记忆类） | ✅ 退出码 0，无错误，生成 52 个 class |
-| 会话记忆与投递链路的离线校验（2026-12-17） | ✅ 按依赖顺序离线编译 10 个模块（common-core / common-response / common-web / common-redis / product-api / user-api / order-api / comment-api / ai-service / notification-service）全部退出码 0、无错误（ai-service 53 个源文件、notification-service 71 个）；期间修掉 `ChatService` 漏 import `AiChatTurnRequest` 的真实编译错误 |
+| 会话记忆、投递与压缩链路的离线校验（2026-12-17） | ✅ 按依赖顺序离线编译 10 个模块（common-core / common-response / common-web / common-redis / product-api / user-api / order-api / comment-api / ai-service / notification-service）全部退出码 0、无错误（ai-service 56 个源文件、notification-service 71 个）；期间修掉 `ChatService` 漏 import `AiChatTurnRequest` 的真实编译错误 |
+| 会话压缩的运行时行为 | ❌ 未验证：压缩触发、摘要生成、合成事件写入与失败降级均未经运行期验证（约定禁止启动服务）；摘要走真实对话模型，本机 Ollama 下会与用户请求争抢同一模型资源 |
 | 展示侧投递的运行时行为 | ❌ 未验证：投递扫描、租约串行、退避重试与通知侧落库均未经运行期验证（约定禁止启动服务）；投递依赖 Nacos 上的 notification-service 实例与 `INTERNAL_SCOPE_TOKEN` |
 | 测试源码离线编译 | ✅ 退出码 0，生成 2 个 class（未运行） |
 | 开发库迁移与幂等复跑 | ✅ 通过（见 §4） |
