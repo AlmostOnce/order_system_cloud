@@ -80,14 +80,14 @@ spring:
             readTimeout: 3000
     nacos:
       discovery:
-        # 本项目 Nacos 服务地址。
-        server-addr: 127.0.0.1:9097
+        # 本项目 Nacos 服务地址；默认连接本机单机 Nacos（主端口 9097），可用环境变量覆盖。
+        server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:9097}
 
-        # Nacos 登录账号。
-        username: nacos
+        # Nacos 登录账号，默认与本地 Nacos 开发账号一致。
+        username: ${NACOS_USERNAME:nacos}
 
-        # Nacos 登录密码。
-        password: root
+        # Nacos 登录密码，默认与本地 Nacos 开发密码一致，可用环境变量覆盖。
+        password: ${NACOS_PASSWORD:root}
 
 email:
   verification:

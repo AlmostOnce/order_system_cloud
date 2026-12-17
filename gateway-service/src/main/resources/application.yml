@@ -7,7 +7,7 @@ spring:
 
   data:
     redis:
-      # IDEA 本机启动连接本机 Redis；容器启动时通过 REDIS_HOST 指向 redis 服务。
+      # 本机启动连接本机 Redis；容器部署时通过 REDIS_HOST 指向容器网络中的 redis 服务。
       host: ${REDIS_HOST:127.0.0.1}
       port: ${REDIS_PORT:9096}
       password: ${REDIS_PASSWORD:order_redis_dev_2026}

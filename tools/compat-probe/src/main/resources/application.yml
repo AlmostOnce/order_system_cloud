@@ -21,10 +21,12 @@ spring:
     nacos:
       discovery:
         enabled: false
-        server-addr: 127.0.0.1:9097
+        # 默认不启用，地址与环境变量写法与其余服务保持一致。
+        server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:9097}
       config:
         enabled: false
-        server-addr: 127.0.0.1:9097
+        # 默认不启用，地址与环境变量写法与其余服务保持一致。
+        server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:9097}
         # 关闭配置导入强制检查：默认模式不接 Nacos，但 starter 在类路径上仍可能校验 spring.config.import
         import-check:
           enabled: false

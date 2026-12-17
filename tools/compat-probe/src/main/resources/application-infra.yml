@@ -21,14 +21,16 @@ spring:
     nacos:
       discovery:
         enabled: true
-        server-addr: 127.0.0.1:9097
+        # 默认连接本机原生 Nacos（主端口 9097），可用环境变量覆盖。
+        server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:9097}
         username: ${NACOS_USERNAME:nacos}
         password: ${NACOS_PASSWORD:root}
         # 注册失败不让应用起不来，便于一次启动观测多个验证项
         fail-fast: false
       config:
         enabled: true
-        server-addr: 127.0.0.1:9097
+        # 与 discovery 使用同一 Nacos 地址，便于统一切换环境。
+        server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:9097}
         username: ${NACOS_USERNAME:nacos}
         password: ${NACOS_PASSWORD:root}
         import-check:
@@ -48,7 +50,8 @@ seata:
     vgroup-mapping:
       order-system-tx-group: default
     grouplist:
-      default: 127.0.0.1:9109
+      # 本机原生 Seata TC 默认端口 9109，可用环境变量覆盖。
+      default: ${SEATA_TC_GROUPLIST:127.0.0.1:9109}
   registry:
     type: file
 

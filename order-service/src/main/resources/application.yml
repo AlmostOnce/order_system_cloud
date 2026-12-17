@@ -22,7 +22,7 @@ spring:
         - coupon-mq
   data:
     redis:
-      # IDEA 本机启动连接本机 Redis；容器启动时通过 REDIS_HOST 指向 redis 服务。
+      # 本机启动连接本机 Redis；容器部署时通过 REDIS_HOST 指向容器网络中的 redis 服务。
       host: ${REDIS_HOST:127.0.0.1}
       port: ${REDIS_PORT:9096}
       password: ${REDIS_PASSWORD:order_redis_dev_2026}
@@ -52,9 +52,10 @@ spring:
         enabled: false
       web-stat-filter:
         enabled: false
-    url: jdbc:mysql://127.0.0.1:9095/order_db?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai
-    username: order_user
-    password: order_password_dev_2026
+    # 默认连接本机 MySQL（端口与 compose 映射一致为 9095），可用环境变量覆盖连接串与账号。
+    url: ${ORDER_DB_URL:jdbc:mysql://127.0.0.1:9095/order_db?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai}
+    username: ${ORDER_DB_USERNAME:order_user}
+    password: ${ORDER_DB_PASSWORD:order_password_dev_2026}
     driver-class-name: com.mysql.cj.jdbc.Driver
   application:
     name: order-service
@@ -64,14 +65,14 @@ spring:
       datasource:
         degrade:
           nacos:
-            # Nacos API 地址。
-            server-addr: 127.0.0.1:9097
+            # Nacos API 地址；默认连接本机单机 Nacos（主端口 9097），可用环境变量覆盖。
+            server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:9097}
 
-            # Nacos 登录账号。
-            username: nacos
+            # Nacos 登录账号，默认与本地 Nacos 开发账号一致。
+            username: ${NACOS_USERNAME:nacos}
 
-            # Nacos 登录密码。
-            password: root
+            # Nacos 登录密码，默认与本地 Nacos 开发密码一致，可用环境变量覆盖。
+            password: ${NACOS_PASSWORD:root}
 
             # Nacos 配置 Data ID。
             data-id: order-service-degrade-rules
@@ -106,9 +107,12 @@ spring:
             loggerLevel: basic
     nacos:
       discovery:
-        server-addr: 127.0.0.1:9097
-        username: nacos
-        password: root
+        # 服务注册地址；默认与本机单机 Nacos 主端口 9097 一致，可用环境变量覆盖。
+        server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:9097}
+        # Nacos 登录账号，默认与本地开发环境一致。
+        username: ${NACOS_USERNAME:nacos}
+        # Nacos 登录密码，默认与本地开发环境一致。
+        password: ${NACOS_PASSWORD:root}
 
 management:
   endpoints:
@@ -154,9 +158,8 @@ seata:
     # 事务分组到 TC 集群的映射，集群名与 seata-server 侧 cluster 配置一致。
     vgroup-mapping:
       order-system-tx-group: default
-    # 本机开发直连 TC：TC 跑在 WSL 的 Docker 里，只能用容器内网 IP 注册到 Nacos，
-    # 而 WSL2 NAT 下 Windows 宿主机没有到该网段的路由（流量还会被本机代理软件的 TUN
-    # 接管成假连接），因此不做注册中心发现，直接使用 Docker 映射到宿主机的 9109 端口。
+    # 本机开发直连 TC：TC 为本机原生启动，地址固定为 127.0.0.1:9109，不经注册中心发现，
+    # 避免本机代理 TUN 虚拟网段或容器内网地址导致客户端连不上。
     # 容器化部署（服务与 seata-server 同处一个 Docker 网络）时，
     # 应改回 seata.registry.type=nacos 并补回 nacos 段，或把本项改写成容器内可达地址。
     grouplist:

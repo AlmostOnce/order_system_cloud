@@ -52,7 +52,7 @@ spring:
   cloud:
     nacos:
       discovery:
-        # 本机运行时连接 Docker 暴露的 Nacos API 端口。
+        # 本机运行时连接本机原生 Nacos API 端口（默认 9097），可用环境变量覆盖。
         server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:9097}
         username: ${NACOS_USERNAME:nacos}
         password: ${NACOS_PASSWORD:root}
@@ -88,9 +88,8 @@ seata:
     # 事务分组到 TC 集群的映射，集群名与 seata-server 侧 cluster 配置一致。
     vgroup-mapping:
       order-system-tx-group: default
-    # 本机开发直连 TC：TC 跑在 WSL 的 Docker 里，只能用容器内网 IP 注册到 Nacos，
-    # 而 WSL2 NAT 下 Windows 宿主机没有到该网段的路由（流量还会被本机代理软件的 TUN
-    # 接管成假连接），因此不做注册中心发现，直接使用 Docker 映射到宿主机的 9109 端口。
+    # 本机开发直连 TC：TC 为本机原生启动，地址固定为 127.0.0.1:9109，不经注册中心发现，
+    # 避免本机代理 TUN 虚拟网段或容器内网地址导致客户端连不上。
     # 容器化部署（服务与 seata-server 同处一个 Docker 网络）时，
     # 应改回 seata.registry.type=nacos 并补回 nacos 段，或把本项改写成容器内可达地址。
     grouplist:

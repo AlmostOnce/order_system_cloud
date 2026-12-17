@@ -49,7 +49,7 @@ spring:
   cloud:
     nacos:
       discovery:
-        # 本机运行时连接 Docker 暴露的 Nacos API 端口。
+        # 本机运行时连接本机原生 Nacos API 端口（默认 9097），可用环境变量覆盖。
         server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:9097}
         username: ${NACOS_USERNAME:nacos}
         password: ${NACOS_PASSWORD:root}
