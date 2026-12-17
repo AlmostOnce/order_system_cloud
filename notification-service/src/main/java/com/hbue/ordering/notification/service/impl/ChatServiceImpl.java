@@ -3,6 +3,7 @@ package com.hbue.ordering.notification.service.impl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.redis.RedisOperationsService;
+import com.hbue.ordering.notification.dto.AiChatTurnRequest;
 import com.hbue.ordering.notification.dto.ChatSendRequest;
 import com.hbue.ordering.notification.mapper.ChatConversationMapper;
 import com.hbue.ordering.notification.mapper.ChatMessageMapper;
@@ -30,6 +31,27 @@ import java.util.UUID;
  */
 @Service
 public class ChatServiceImpl implements ChatService {
+
+    /**
+     * AI 助手会话类型。会话没有订单，靠类型与归属顾客区分。
+     */
+    private static final String CONVERSATION_TYPE_AI = "AI";
+
+    /**
+     * AI 消息的发送方来源标记。发送人仍是发起对话的顾客，来源标记用于前端区分。
+     */
+    private static final String SENDER_SIDE_AI = "AI";
+
+    /**
+     * 用户提问正文的最大字符数，与既有用户消息的 500 字限制一致。
+     */
+    private static final int USER_CONTENT_MAX_CHARS = 500;
+
+    /**
+     * 模型回答正文的最大字符数，与 chat_messages.content 列宽一致，超出部分截断。
+     */
+    private static final int AI_CONTENT_MAX_CHARS = 2000;
+
     private final ChatConversationMapper conversations;
     private final ChatMessageMapper messages;
     private final ChatOutboxMapper outbox;
@@ -73,6 +95,11 @@ public class ChatServiceImpl implements ChatService {
         uuid(uuid);
         var row = conversations.find(uuid);
         if (row == null) throw new BusinessException(CommonErrorCode.NOT_FOUND, "会话不存在");
+        if (isAiConversation(row)) {
+            // AI 助手会话没有订单，授权只看会话归属顾客，避免按订单上下文判权。
+            if (row.getCustomerId() != uid) throw new BusinessException(CommonErrorCode.FORBIDDEN, "无权访问该会话");
+            return row;
+        }
         access.check(access.actor(uid), access.order(row.getOrderId()));
         return row;
     }
@@ -92,11 +119,13 @@ public class ChatServiceImpl implements ChatService {
      */
     private ChatConversationVO view(long uid, ChatConversationDO c, boolean canSend, boolean receipt,
                                     boolean chatReminderEnabled) {
-        return new ChatConversationVO(c.getConversationUuid(), c.getOrderId(), c.getOrderNo(), c.getWindowName(), c.getLastContent(),
+        return new ChatConversationVO(c.getConversationUuid(), c.getOrderId() == null ? 0L : c.getOrderId(),
+                c.getOrderNo(), c.getWindowName(), c.getLastContent(),
                 c.getLastMessageAt() == null ? c.getCreatedAt() : c.getLastMessageAt(), c.getLastSeq(),
                 chatReminderEnabled ? messages.unread(c.getId(), uid) : 0, canSend,
                 // 列表不额外查对方阅读水位；详情随已有chat.changed补查更新，无需逐消息查数据库。
-                receipt ? messages.peerReadSeq(c.getId(), c.getCustomerId(), uid == c.getCustomerId()) : null);
+                receipt ? messages.peerReadSeq(c.getId(), c.getCustomerId(), uid == c.getCustomerId()) : null,
+                c.getConversationType() == null ? "ORDER" : c.getConversationType());
     }
 
     /**
@@ -145,7 +174,9 @@ public class ChatServiceImpl implements ChatService {
      */
     public ChatConversationVO detail(long uid, String uuid) {
         var c = require(uid, uuid);
-        return view(uid, c, access.canSend(access.order(c.getOrderId())), true,
+        // AI 助手会话的消息由 AI 服务投递，用户不能直接往里发消息。
+        boolean canSend = isAiConversation(c) ? false : access.canSend(access.order(c.getOrderId()));
+        return view(uid, c, canSend, true,
                 preferences.isEnabled(uid, NotificationCategory.CHAT));
     }
 
@@ -192,6 +223,8 @@ public class ChatServiceImpl implements ChatService {
         var actor = access.actor(uid);
         var c = conversations.lock(cmd.conversationUuid());
         if (c == null) throw new BusinessException(CommonErrorCode.NOT_FOUND, "会话不存在");
+        // AI 助手会话只接受 AI 服务投递的消息，用户直接发送会绕过模型与配额控制。
+        if (isAiConversation(c)) throw new BusinessException(CommonErrorCode.CONFLICT, "AI 助手会话不支持直接发送消息");
         var order = access.order(c.getOrderId());
         access.check(actor, order);
         // 先查幂等再查期限：已成功但ACK丢失的重试，不应因为刚过24小时而丢失原结果。
@@ -267,6 +300,14 @@ public class ChatServiceImpl implements ChatService {
         try {
             var row = conversations.find(uuid);
             if (row == null) return java.util.Set.of();
+            if (isAiConversation(row)) {
+                // AI 助手会话只有归属顾客一个接收者，不涉及商家侧推送。
+                var aiAllowed = new java.util.HashSet<Long>();
+                for (Long uid : userIds) {
+                    if (uid != null && uid.equals(row.getCustomerId())) aiAllowed.add(uid);
+                }
+                return aiAllowed;
+            }
             var order = access.order(row.getOrderId());
             if (order == null) return java.util.Set.of();
             var allowed = new java.util.HashSet<Long>();
@@ -325,5 +366,143 @@ public class ChatServiceImpl implements ChatService {
         for (String id : ids) uuid(id);
         if (ids.isEmpty()) return List.of();
         return messages.revoked(c.getId(), ids).stream().map(ChatMessageVO::from).toList();
+    }
+
+    /**
+     * 创建或获取该用户的 AI 助手会话。
+     *
+     * <p>AI 会话没有订单，靠会话类型与归属顾客识别；同一顾客只保留一个 AI 会话，
+     * 由 (conversation_type, customer_id) 唯一索引兜底并发。返回的会话公开标识同时
+     * 是 AI 侧的会话标识，两侧据此关联模型上下文与展示消息。</p>
+     *
+     * @param customerId       归属顾客内部编号
+     * @param conversationUuid 期望的会话公开标识，由 AI 服务生成
+     * @return 会话公开标识
+     */
+    @Transactional
+    public String openAiConversation(long customerId, String conversationUuid) {
+        uuid(conversationUuid);
+        var actor = access.actor(customerId);
+        if (!actor.customer()) throw new BusinessException(CommonErrorCode.FORBIDDEN, "AI 助手会话仅面向学生用户");
+        var existing = conversations.find(conversationUuid);
+        if (existing != null) {
+            // 标识已被占用：只有归属本人的 AI 会话可以复用，其余一律拒绝。
+            if (!isAiConversation(existing) || existing.getCustomerId() != customerId)
+                throw new BusinessException(CommonErrorCode.FORBIDDEN, "会话标识已被占用");
+            return existing.getConversationUuid();
+        }
+        var mine = conversations.byTypeCustomer(CONVERSATION_TYPE_AI, customerId);
+        if (mine != null) return mine.getConversationUuid();
+        var row = new ChatConversationDO();
+        row.setConversationUuid(conversationUuid);
+        row.setConversationType(CONVERSATION_TYPE_AI);
+        row.setCustomerId(customerId);
+        row.setWindowName("AI 助手");
+        row.setLastSeq(0L);
+        row.setLastContent("");
+        row.setCreatedAt(java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai")));
+        try {
+            conversations.insert(row);
+        } catch (org.springframework.dao.DuplicateKeyException conflict) {
+            // 并发创建：唯一索引已挡住重复，改为复用已存在的会话。
+            var concurrent = conversations.byTypeCustomer(CONVERSATION_TYPE_AI, customerId);
+            if (concurrent != null) return concurrent.getConversationUuid();
+            throw conflict;
+        }
+        return row.getConversationUuid();
+    }
+
+    /**
+     * 写入一轮 AI 对话：用户提问与模型回答成对落库。
+     *
+     * <p>由 AI 服务的投递任务调用。幂等键是两条消息各自的公开标识，重复投递只补齐
+     * 缺失的那条，不重复占用会话序号。消息、会话摘要与推送事件在同一事务内提交，
+     * 事务失败整体回滚，不会出现「消息已入库但推送事件丢失」。</p>
+     *
+     * <p>模型回答的发送方归属该顾客但来源标记为 AI：顾客是提问者，回答不需要计入
+     * 本人未读，未读统计仍按对方消息口径计算。</p>
+     *
+     * @param customerId 归属顾客内部编号
+     * @param request    本轮内容与元数据
+     */
+    @Transactional
+    public void appendAiTurn(long customerId, AiChatTurnRequest request) {
+        if (request == null) bad("请求不能为空");
+        uuid(request.conversationUuid());
+        uuid(request.userMessageUuid());
+        uuid(request.messageUuid());
+        var c = conversations.lock(request.conversationUuid());
+        if (c == null) throw new BusinessException(CommonErrorCode.NOT_FOUND, "会话不存在");
+        if (!isAiConversation(c) || c.getCustomerId() != customerId)
+            throw new BusinessException(CommonErrorCode.FORBIDDEN, "会话不属于当前用户");
+        var actor = access.actor(customerId);
+        var now = java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai"));
+        long seq = c.getLastSeq();
+
+        // 用户提问：与既有用户消息同源，发送方是顾客本人。
+        if (messages.duplicate(c.getId(), customerId, request.userMessageUuid()) == null) {
+            var user = new ChatMessageDO();
+            user.setMessageUuid(request.userMessageUuid());
+            user.setConversationId(c.getId());
+            user.setSeq(seq + 1);
+            user.setSenderId(customerId);
+            user.setSenderUuid(actor.uuid());
+            user.setSenderName(actor.name());
+            user.setSenderSide("CUSTOMER");
+            user.setClientMessageId(request.userMessageUuid());
+            user.setContent(limitContent(request.userMessage(), USER_CONTENT_MAX_CHARS));
+            user.setCreatedAt(now);
+            messages.insert(user);
+            seq = user.getSeq();
+            conversations.advance(c.getId(), seq, user.getContent());
+        }
+
+        // 模型回答：写入回答正文与来源元数据，供前端展示与成本排查。
+        if (messages.duplicate(c.getId(), customerId, request.messageUuid()) == null) {
+            var answer = new ChatMessageDO();
+            answer.setMessageUuid(request.messageUuid());
+            answer.setConversationId(c.getId());
+            answer.setSeq(seq + 1);
+            answer.setSenderId(customerId);
+            answer.setSenderUuid(actor.uuid());
+            answer.setSenderName("AI 助手");
+            answer.setSenderSide(SENDER_SIDE_AI);
+            answer.setClientMessageId(request.messageUuid());
+            answer.setContent(limitContent(request.assistantMessage(), AI_CONTENT_MAX_CHARS));
+            answer.setAiScene(request.aiScene());
+            answer.setAiModel(request.aiModel());
+            answer.setAiInputTokens(request.inputTokens());
+            answer.setAiOutputTokens(request.outputTokens());
+            answer.setAiToolTrace(request.aiToolTrace());
+            answer.setCreatedAt(now);
+            messages.insert(answer);
+            conversations.advance(c.getId(), answer.getSeq(), answer.getContent());
+        }
+
+        event(c.getConversationUuid());
+    }
+
+    /**
+     * 判断是否为 AI 助手会话。
+     *
+     * @param row 会话记录
+     * @return 是 AI 会话返回 true
+     */
+    private boolean isAiConversation(ChatConversationDO row) {
+        return CONVERSATION_TYPE_AI.equals(row.getConversationType());
+    }
+
+    /**
+     * 按码点截断正文到列宽上限，避免超长内容导致插入失败。
+     *
+     * @param text     原文
+     * @param maxChars 最大字符数
+     * @return 截断后的正文
+     */
+    private String limitContent(String text, int maxChars) {
+        if (text == null) return "";
+        int chars = text.codePointCount(0, text.length());
+        if (chars <= maxChars) return text;
+        return text.substring(0, text.offsetByCodePoints(0, maxChars));
     }
 }

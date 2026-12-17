@@ -39,11 +39,18 @@ public interface ChatConversationMapper extends BaseMapper<ChatConversationDO> {
      * 插入订单会话，订单唯一键冲突时保留原行，不覆盖原会话UUID、顾客或窗口。
      */
     @Insert("""
-            INSERT INTO chat_conversations(conversation_uuid,order_id,order_no,window_id,window_name,customer_id)
-            VALUES(#{conversationUuid},#{orderId},#{orderNo},#{windowId},#{windowName},#{customerId})
+            INSERT INTO chat_conversations(conversation_uuid,conversation_type,order_id,order_no,window_id,window_name,customer_id)
+            VALUES(#{conversationUuid},'ORDER',#{orderId},#{orderNo},#{windowId},#{windowName},#{customerId})
             ON DUPLICATE KEY UPDATE order_id=order_id
             """)
     int create(ChatConversationDO row);
+
+    /**
+     * 按会话类型与顾客查询会话。AI 助手会话与订单会话分别只保留一个，
+     * 由 (conversation_type, customer_id) 唯一索引兜底并发。
+     */
+    @Select("SELECT * FROM chat_conversations WHERE conversation_type=#{type} AND customer_id=#{customerId}")
+    ChatConversationDO byTypeCustomer(@Param("type") String type, @Param("customerId") long customerId);
 
     /**
      * 随消息事务更新最后序号、摘要和服务端时间。失败时整个发送事务回滚，不能出现摘要指向未提交消息。

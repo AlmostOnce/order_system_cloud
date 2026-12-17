@@ -1,5 +1,6 @@
 package com.hbue.ordering.notification.service;
 
+import com.hbue.ordering.notification.dto.AiChatTurnRequest;
 import com.hbue.ordering.notification.dto.ChatSendRequest;
 import com.hbue.ordering.notification.vo.ChatConversationVO;
 import com.hbue.ordering.notification.vo.ChatMessageVO;
@@ -67,4 +68,21 @@ public interface ChatService {
      * 授权后批量补查已加载消息的撤回状态，最多50条，支持较早历史更新。
      */
     java.util.List<ChatMessageVO> revoked(long userId, String conversationUuid, java.util.List<String> messageUuids);
+
+    /**
+     * 创建或获取该用户的 AI 助手会话。AI 会话没有订单，靠会话类型与归属顾客识别。
+     *
+     * @param customerId       归属顾客内部编号
+     * @param conversationUuid 期望的会话公开标识，由 AI 服务生成
+     * @return 会话公开标识
+     */
+    String openAiConversation(long customerId, String conversationUuid);
+
+    /**
+     * 写入一轮 AI 对话（用户提问与模型回答），由 AI 服务的投递任务调用。
+     *
+     * @param customerId 归属顾客内部编号
+     * @param request    本轮内容与元数据
+     */
+    void appendAiTurn(long customerId, AiChatTurnRequest request);
 }

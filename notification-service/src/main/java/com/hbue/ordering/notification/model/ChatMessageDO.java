@@ -60,6 +60,26 @@ public class ChatMessageDO {
      * 撤回时间；保留原文用于发送幂等核对，对外视图必须遮蔽正文。
      */
     private LocalDateTime revokedAt;
+    /**
+     * AI 场景编码；非 AI 消息为空。
+     */
+    private String aiScene;
+    /**
+     * 产生该回答的模型名；非 AI 消息为空。
+     */
+    private String aiModel;
+    /**
+     * 本次回答的入模 token 数；非 AI 消息为空。
+     */
+    private Integer aiInputTokens;
+    /**
+     * 本次回答的产出 token 数；非 AI 消息为空。
+     */
+    private Integer aiOutputTokens;
+    /**
+     * 工具调用摘要（工具名与命中条数）；非 AI 消息为空。
+     */
+    private String aiToolTrace;
 
     public LocalDateTime getRevokedAt() {
         return revokedAt;
@@ -67,6 +87,46 @@ public class ChatMessageDO {
 
     public void setRevokedAt(LocalDateTime value) {
         revokedAt = value;
+    }
+
+    public String getAiScene() {
+        return aiScene;
+    }
+
+    public void setAiScene(String value) {
+        aiScene = value;
+    }
+
+    public String getAiModel() {
+        return aiModel;
+    }
+
+    public void setAiModel(String value) {
+        aiModel = value;
+    }
+
+    public Integer getAiInputTokens() {
+        return aiInputTokens;
+    }
+
+    public void setAiInputTokens(Integer value) {
+        aiInputTokens = value;
+    }
+
+    public Integer getAiOutputTokens() {
+        return aiOutputTokens;
+    }
+
+    public void setAiOutputTokens(Integer value) {
+        aiOutputTokens = value;
+    }
+
+    public String getAiToolTrace() {
+        return aiToolTrace;
+    }
+
+    public void setAiToolTrace(String value) {
+        aiToolTrace = value;
     }
 
     public Long getId() {

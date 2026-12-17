@@ -21,7 +21,13 @@ public class ChatConversationDO {
      */
     private String conversationUuid;
     /**
-     * 关联订单编号，由订单服务提供事实。
+     * 会话类型：ORDER 订单商家会话、AI 助手会话。AI 会话没有订单，
+     * orderId 与 orderNo 为空，靠本字段与 customerId 区分。
+     */
+    private String conversationType;
+
+    /**
+     * 关联订单编号，由订单服务提供事实；AI 助手会话为空。
      */
     private Long orderId;
     /**
@@ -79,6 +85,14 @@ public class ChatConversationDO {
 
     public void setOrderId(Long value) {
         orderId = value;
+    }
+
+    public String getConversationType() {
+        return conversationType;
+    }
+
+    public void setConversationType(String value) {
+        conversationType = value;
     }
 
     public String getOrderNo() {
