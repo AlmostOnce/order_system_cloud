@@ -1,8 +1,16 @@
 # Spring AI 接入设计
 
-> 状态：**设计阶段**。本文档只描述方案，当前仓库未引入任何 Spring AI 依赖、未新增服务、未迁移数据库。
-> 版本落点已确定（Boot 4.1.3 + Spring AI 2.0.3 + SAA 2.0.3.0，见 §1.2），升级方案见
-> [`docs/operations/upgrade/SPRING_BOOT_4_UPGRADE.md`](../../operations/upgrade/SPRING_BOOT_4_UPGRADE.md)。
+> 状态：**P0-1 骨架已落地（2026-12-17）**，实现说明与验证边界见 [`ai-service/README.md`](../../../ai-service/README.md)。
+> 已新增独立 `ai-service` 与 `ai_db` 基础表、三模型通路、单轮对话、版本化 Prompt、token 配额与调用审计；
+> 实际版本基线为 **Boot 4.2.0 + Spring Cloud 2026.0.0 + Spring Cloud Alibaba 2025.1.0.0 + Spring AI 2.1.0 + SAA 2.1.0.1**，
+> 升级方案见 [`docs/operations/upgrade/SPRING_BOOT_4_UPGRADE.md`](../../operations/upgrade/SPRING_BOOT_4_UPGRADE.md)。
+> 全部候选场景（S1–S18）、优先级建议与明确不建议的用途见 [`AI_SCENARIO_CATALOG.md`](AI_SCENARIO_CATALOG.md)。
+> **向量库已选型 Milvus（2026-12-17）**：决定与实施方式见 [`ADR-0001`](../../architecture/decisions/ADR-0001-milvus-vector-store.md)；
+> `ai-service` 已引入 `spring-ai-starter-vector-store-milvus` 并完成连接与集合初始化配置（Milvus 2.6.28，1024 维，HNSW + COSINE，集合 `ai_menu_vectors_v1`）。
+> **菜单向量链路已落地（2026-12-17）**：本地 Ollama `batiai/qwen3-embedding:0.6b` + Spring AI `VectorStore`（Milvus）实现菜单商品向量同步与语义检索（`/ai/vectors/menu/sync`、`/ai/vectors/menu/search`），登记表 `ai_vector_document` 支撑幂等差量同步，启动/定时对账同步；混合检索与 RAG 仍未实现。详见 `ai-service/README.md`。
+> **记忆方案尚未决定**。工具调用、多轮记忆、流式、RAG 与混合检索均未实现。
+> 注：本文 §4 S1-B、§5.3、§5.5.2、§6、§8 等关于使用 ES `dense_vector` / `ElasticsearchVectorStore` 的段落是选型前的历史设计，
+> 已被 ADR-0001 取代：**Milvus 负责向量，ES 只保留关键词检索**，不再给菜品索引加向量字段。
 > 文中的模型能力、成本与延迟均为工程估算，接入前需用实际模型实测校准。
 
 ## 1. 现状与接入前提
@@ -27,15 +35,15 @@ Spring AI 2.x 只能运行在 Spring Boot 4.x 上，因此本项目需要一次�
 完整决策过程、迁移清单与执行顺序见
 [`docs/operations/upgrade/SPRING_BOOT_4_UPGRADE.md`](../../operations/upgrade/SPRING_BOOT_4_UPGRADE.md)。
 
-目标版本矩阵：
+实际版本矩阵（2026-12-16 升级完成后的基线，取代早先 4.1.3 计划）：
 
 | 组件 | 目标版本 |
 |---|---|
-| Spring Boot | 4.1.3 |
-| Spring Cloud | 2025.1.0（Oakwood） |
+| Spring Boot | 4.2.0 |
+| Spring Cloud | 2026.0.0 |
 | Spring Cloud Alibaba | 2025.1.0.0（Nacos / Sentinel / Seata） |
-| Spring AI | 2.0.3 |
-| Spring AI Alibaba | 2.0.3.0（GA） |
+| Spring AI | 2.1.0 |
+| Spring AI Alibaba | 2.1.0.1 |
 | Java | 25（不变） |
 
 模型接入两种形态，**通过配置切换，业务代码不变**（切换架构见 5.5）：
@@ -273,7 +281,7 @@ ai-service/       模型接入、Prompt 管理、工具编排、配额、审计
 
 代价可以缓解：AI 能力本身是旁路，多一跳不影响主链路；首期只部署一个实例即可。
 
-**端口**：建议 `9115`（现有已用 9090-9107、9111-9114），需在部署配置中确认不冲突。
+**端口**：`9116`。设计原建议的 `9115` 已被 `audit-service` 占用；实际默认值见 `ai-service/src/main/resources/application.yml`，可由 `AI_SERVER_PORT` 覆盖。
 **服务名**：`ai-service`，注册到 Nacos，网关只放行助手与搜索增强路径。
 
 ### 5.2 Spring AI 组件映射
@@ -354,7 +362,7 @@ spring:
           model: qwen3:8b
       embedding:
         options:
-          model: bge-m3
+          model: batiai/qwen3-embedding:0.6b
 ```
 
 ```yaml
@@ -390,19 +398,19 @@ spring:
 
 #### 5.5.2 Embedding 固定本地，索引永不重建
 
-**决策：Embedding 固定使用本地 `bge-m3`（1024 维），开发与生产一致，不随 LLM 切换。**
+**决策：Embedding 固定使用本地 `batiai/qwen3-embedding:0.6b`（1024 维），开发与生产一致，不随 LLM 切换。**
 
 | 理由 | 说明 |
 |---|---|
-| 模型规模小 | 约 5 亿参数、约 2GB，与 LLM 不在一个量级 |
+| 模型规模小 | 约 0.6B 参数、约 0.5GB，与 LLM 不在一个量级 |
 | 任务确定性高 | 一次前向传播出向量，不逐 token 生成，单条延迟几十毫秒 |
-| 质量差距小 | 中文检索场景 `bge-m3` 与 `text-embedding-v4` 差距有限 |
+| 质量差距小 | 中文检索场景 `batiai/qwen3-embedding:0.6b` 与 `text-embedding-v4` 差距有限 |
 | 索引稳定 | 固定模型 = 向量空间不变 = 索引永不重建 |
 
 **代价（必须接受）**：生产环境也要部署 Ollama。即使 LLM 切到云端，只要语义检索在用，Ollama
 就不能撤——它承担 embedding。好消息是该模型很小，可与本地 LLM 共用同一个 Ollama 实例。
 
-**为什么不能随便换**：即使 `bge-m3` 与 `text-embedding-v4` 都是 1024 维，向量空间也不同——
+**为什么不能随便换**：即使 `batiai/qwen3-embedding:0.6b` 与 `text-embedding-v4` 都是 1024 维，向量空间也不同——
 用 A 建的索引、用 B 查询会得到错误结果。若将来确需更换，必须走
 「新建索引 → 全量重算 → 别名切换」，沿用 `menu-products-current` 的切换习惯。
 
@@ -574,7 +582,11 @@ ai:
 
 密钥只通过环境变量注入（如 `AI_DASHSCOPE_API_KEY`），禁止写入仓库与配置样例。
 
-### 8.3 依赖（仅设计，未引入）
+### 8.3 依赖（设计稿片段；实际依赖以根 pom 与 ai-service/pom.xml 为准）
+
+> 版本已更新为实际基线 Boot 4.2.0 / Spring AI 2.1.0 / SAA 2.1.0.1，由根 pom 的 BOM 管理。
+> 实际 `ai-service` 已引入 Ollama、OpenAI 兼容与 DashScope 三个 chat starter，以及
+> `spring-ai-starter-vector-store-milvus`（2026-12-17 选型，见 ADR-0001）；未引入 ES vector store 或 pgvector。
 
 ```xml
 <!-- 父 pom dependencyManagement 统一导入两个 BOM -->
@@ -673,3 +685,28 @@ WebSocket 的端到端链路，均需在前置阶段与 P0 阶段逐项验证。
 - 工单流程见 [`docs/plans/support/SUPPORT_FEEDBACK_PLAN.md`](../../plans/support/SUPPORT_FEEDBACK_PLAN.md)。
 - 架构总览见 [`docs/architecture/system/ARCHITECTURE.md`](../../architecture/system/ARCHITECTURE.md)；
   `ai-service` 落地后需在该文档与根 README 的模块表中补充条目。
+
+## 13. 实施记录：P0-1 骨架（2026-12-17）
+
+### 13.1 已落地
+
+- 新增 Maven 模块 `ai-service`（端口 `9116`，`ai_db` 独立账号 `ai_service`），根 `pom.xml` 已登记；根 README、架构总览、数据库清单已同步。
+- Spring AI 2.1.0 三模型通路：`spring.ai.model.chat` 单选 `ollama` / `dashscope` / `openai`，业务代码只依赖 `ChatClient`；
+  其余 SAA / OpenAI 能力选择器显式设为 `none`，避免无 Key 时自动装配失败；默认关闭 Spring AI 隐式重试。
+- `POST /ai/chat` 单轮基础对话链路：输入防护（长度、手机号掩码、数据边界）→ 场景开关 → 用户/全局 token 配额预检
+  → 读取 ACTIVE 且版本最大的 Prompt → `ChatClient.call()` → token 回写 → `ai_invocation_log` 审计；失败统一映射为项目错误码。
+- `ai_db` 迁移 `docs/database/migrations/ai_db/V1__create_ai_base_tables.sql`：`ai_scene_config`、`ai_prompt_template`、
+  `ai_invocation_log`、`ai_feedback`（预建）四表及默认 `assistant` 场景、v1 Prompt；脚本 `SET NAMES utf8mb4;` 开头，已在开发库执行并复跑幂等。
+- 网关路由（`docs/nacos/gateway-service.yaml`）：`ai-service-docs`（`/api/ai/v3/api-docs`）与 `ai-service`（`/api/ai/**`，StripPrefix=1）。
+- 静态验证：pom XML、YAML 解析通过；主源码与测试源码离线 `javac` 编译通过（未运行测试）；开发库迁移与账号连通核验通过。
+  未执行 Maven 构建、服务启动、真实模型调用与网关路由实测，边界见 `ai-service/README.md` §6。
+
+### 13.2 刻意未做 / 待讨论
+
+- **向量库已选型 Milvus（2026-12-17）**：独立向量库，本地开发采用官方单容器 standalone 模式（内嵌 etcd + 本地存储），
+  `ai-service` 已接入 Spring AI 2.1.0 Milvus starter；ES 继续只做关键词检索，不加 `dense_vector`。
+  详见 [ADR-0001](../../architecture/decisions/ADR-0001-milvus-vector-store.md)。菜单商品向量同步与纯向量语义检索已落地
+  （`ai-service` + 本机 Ollama `batiai/qwen3-embedding:0.6b` + 集合 `ai_menu_vectors_v1`），RAG、混合检索与用户隔离记忆仍未实现。
+- **记忆拆分**：近 N 轮对话上下文属于会话状态，可用 MySQL 或现有 `notification_db` 消息表；跨会话长期偏好若需语义检索才需要按用户隔离的向量索引，不能与菜品公共索引混用。
+- 未实现：`@Tool` 只读业务工具、多轮上下文、流式 SSE、降级链、S1-A 查询理解、Prompt / 场景管理接口、反馈接口、角色细分权限。
+- 设计稿 5.5 的 `spring.ai.*.chat.options.model` 属性在 Spring AI 2.1.0 已扁平化为 `spring.ai.*.chat.model`；实际配置以 `ai-service/application.yml` 为准。

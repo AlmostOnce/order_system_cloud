@@ -9,8 +9,8 @@
 | 类别 | 技术 | 作用 |
 |---|---|---|
 | 语言与运行时 | Java 25 | 全部后端服务与共享模块 |
-| 应用框架 | Spring Boot 3.5 | Web、安全、配置与自动装配 |
-| 微服务 | Spring Cloud 2025 + Spring Cloud Alibaba | 网关、注册配置中心、服务调用、熔断限流 |
+| 应用框架 | Spring Boot 4.2.0 | Web、安全、配置与自动装配 |
+| 微服务 | Spring Cloud 2026.0.0 + Spring Cloud Alibaba 2025.1.0.0 | 网关、注册配置中心、服务调用、熔断限流 |
 | 网关 | Spring Cloud Gateway（WebFlux） | 统一入口、认证、限流、路由 |
 | 注册与配置 | Nacos | 服务发现、网关路由集中管理 |
 | 服务保护 | Sentinel、OpenFeign | 流控降级、声明式调用 |
@@ -20,10 +20,11 @@
 | 消息 | RocketMQ 5 + Spring Cloud Stream | 事件驱动投影，Outbox 模式可靠发布 |
 | 分布式事务 | Seata AT（+ 取消通知 TCC） | 下单/取消跨服务事务 |
 | 检索 | Elasticsearch 9 | 菜品全文搜索 |
+| AI | Spring AI 2.1.0 + Spring AI Alibaba 2.1.0.1 + Milvus | 独立 `ai-service`：模型通路切换、Prompt 版本、输入防护、配额与调用审计；向量库已选 **Milvus**（[ADR-0001](docs/architecture/decisions/ADR-0001-milvus-vector-store.md)，已接入配置，RAG 未实现）；[AI 候选场景清单](docs/features/ai/AI_SCENARIO_CATALOG.md) |
 | 文档数据 | MongoDB 7 | 评价正文/图片/标签 |
 | 链路追踪 | SkyWalking + BanyanDB | 跨服务 Trace 与拓扑 |
 | 文档 | springdoc-openapi | 网关聚合各服务 OpenAPI |
-| 本地基础设施 | Docker Compose | MySQL/Redis/Nacos/MQ/ES/Seata/SkyWalking |
+| 本地基础设施 | Docker Compose | MySQL/Redis/Nacos/MQ/ES/Seata/SkyWalking/Milvus |
 
 版本以根 `pom.xml` 与 `docker-compose.yml` 为准。
 
@@ -77,6 +78,7 @@ flowchart LR
 | [search-service](search-service/README.md) | 9106 | Elasticsearch | 菜品搜索与索引维护 |
 | [file-service](file-service/README.md) | 9102 | file_db + 本地磁盘 | 图片上传、归属校验、逻辑删除 |
 | [audit-service](audit-service/README.md) | 9115 | audit_db | 管理操作审计：消费 `audit-events-v1` 落库，系统管理员只读查询（账号只授 INSERT/SELECT） |
+| [ai-service](ai-service/README.md) | 9116 | ai_db | AI 基础能力：Ollama / DashScope / OpenAI 兼容三通路单选、单轮对话、Prompt 版本、token 配额与调用审计；向量存储与多轮记忆待讨论 |
 
 ### 共享模块
 

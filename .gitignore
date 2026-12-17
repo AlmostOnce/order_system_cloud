@@ -79,3 +79,6 @@ jmeter/tokens.csv
 jmeter/token.csv
 jmeter/*.jtl
 jmeter/__pycache__/
+
+# 本地 AI 向量库验证工作台（不提交）
+.local/ai-workbench/

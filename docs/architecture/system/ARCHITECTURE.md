@@ -72,10 +72,13 @@
 | 13 | `statistics-service`   | 9111     | `statistics_db` + Redis        | C，首期代码与开发库迁移已完成，待运行验收 | 学生端累计菜品榜、窗口与菜品月售；管理端经营报表按档口聚合销售额/订单数/份数；MySQL 读模型为重建来源，Redis ZSet 为榜单缓存 |
 | 14 | `recommendation-service` | 9112   | `recommendation_db`            | 首期源码已落地；数据库迁移与运行验收待做 | 订单、收藏和商品投影；学生首页推荐                                                                                                                                        |
 | 15 | `coupon-service`       | 9113     | `coupon_db`                    | B，首期源码已落地；开发库迁移待核验       | 平台预算满减券、学生领券、Seata 锁券/关单释放、支付 Outbox 核销；Vue 管理端尚未接入                                                                                        |
+| 16 | `ai-service`           | 9116     | `ai_db` + Milvus               | P0-1 骨架已落地（2026-12-17）；Milvus 已接入配置；未运行验收 | Spring AI 2.1.0 三模型通路单选、单轮对话、版本化 Prompt、输入防护、token 配额与调用审计；向量库选型 **Milvus**（[ADR-0001](../decisions/ADR-0001-milvus-vector-store.md)），向量写入 / RAG / 多轮记忆未实现 |
 
 > “已有实现”表示源码与配置存在，不替代故障、并发、多实例及端到端验收。评论、搜索、通知的新能力仍需在各服务加载最新代码后验证。
 >
 > `9108` 继续由 Seata 控制台占用；统计服务使用 `9111`，与商品服务 Sentinel 通信端口 `9110` 分开。
+>
+> `9115` 由 `audit-service` 占用，`ai-service` 使用 `9116`。AI 服务只持有 `ai_db`，不跨库直连其它业务库。
 >
 > `auth-service` 独立后登录链路多一跳远程调用，跨服务错误映射与降级仍需维护。
 
@@ -298,6 +301,7 @@ JWT。
 | `search-service`       | ES 索引                                             | 与 MySQL 的主从式关系：**MySQL 为准，索引可随时重建**                                          |
 | `notification-service` | **已使用 `notification_db`** + Redis                | 通知持久化与幂等、本人游标分页；Redis 票据与在线分发，WebSocket 不是消息事实源                 |
 | `statistics-service`   | `statistics_db` + Redis                             | RocketMQ 接收支付事实快照，MySQL 事件/明细及 ALL/MONTH 汇总可重建，Redis ZSet 只服务累计榜读取 |
+| `ai-service`           | `ai_db` + Redis + Milvus                            | MySQL 保存场景开关、版本化 Prompt、调用审计与预建反馈表；Redis 保存 JWT 黑名单与每日 token 配额；向量库选型 **Milvus**（[ADR-0001](../decisions/ADR-0001-milvus-vector-store.md)；本地开发单容器 + 内嵌 etcd + 本地存储）：已接入依赖与连接配置，向量入库 / RAG 尚未实现，无业务表数据写入 |
 | Seata 参与库           | `order_db`、`stock_db`、`coupon_db` 的 `undo_log`   | AT 全局回滚日志；下单锁券和已确认关单释放与订单、库存共享全局事务                              |
 
 ## 9. 分期实施与风险
