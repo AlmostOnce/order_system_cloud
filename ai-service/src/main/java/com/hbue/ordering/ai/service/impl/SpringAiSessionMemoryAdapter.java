@@ -3,6 +3,7 @@ package com.hbue.ordering.ai.service.impl;
 import com.hbue.ordering.ai.config.AiProperties;
 import com.hbue.ordering.ai.dto.AiMemoryMessage;
 import com.hbue.ordering.ai.service.AiConversationMemory;
+import com.hbue.ordering.ai.service.AiSessionCompactor;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import org.slf4j.Logger;
@@ -70,14 +71,23 @@ public class SpringAiSessionMemoryAdapter implements AiConversationMemory {
     private final AiProperties properties;
 
     /**
+     * 会话压缩器，负责超预算时的摘要压缩与失败状态跟踪。
+     */
+    private final AiSessionCompactor compactor;
+
+    /**
      * 创建会话记忆实现。
      *
      * @param sessionService 会话服务
      * @param properties     业务参数配置
+     * @param compactor      会话压缩器
      */
-    public SpringAiSessionMemoryAdapter(SessionService sessionService, AiProperties properties) {
+    public SpringAiSessionMemoryAdapter(SessionService sessionService,
+                                        AiProperties properties,
+                                        AiSessionCompactor compactor) {
         this.sessionService = sessionService;
         this.properties = properties;
+        this.compactor = compactor;
     }
 
     /**
@@ -200,6 +210,12 @@ public class SpringAiSessionMemoryAdapter implements AiConversationMemory {
         if (sessionId == null || !properties.getMemory().isEnabled()) {
             return;
         }
+        if (!compactor.allowHistoryWrite(sessionId)) {
+            // 压缩连续失败已暂停写入：本次不入历史，助手在本会话内不再记住新内容。
+            // 用户消息仍会出现在消息页，本轮回答也不受影响，只是记忆功能退化。
+            log.error("会话压缩连续失败，已暂停写入历史，sessionId={}", sessionId);
+            return;
+        }
         try {
             sessionService.appendMessage(sessionId, new UserMessage(userModelView));
             sessionService.appendMessage(sessionId, new AssistantMessage(assistantText));
@@ -207,6 +223,20 @@ public class SpringAiSessionMemoryAdapter implements AiConversationMemory {
             log.warn("会话写入失败，本轮不入历史，sessionId={}，exceptionType={}",
                     sessionId, failure.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>压缩在专用线程池中异步执行，失败只记录日志：回答已经返回给用户，压缩
+     * 不成功只是让更早的内容没被摘要保留，不影响本轮结果。</p>
+     */
+    @Override
+    public void compactAsync(String sessionId, long userId) {
+        if (sessionId == null || !properties.getMemory().isEnabled()) {
+            return;
+        }
+        compactor.compactAsync(sessionId, userId);
     }
 
     /**

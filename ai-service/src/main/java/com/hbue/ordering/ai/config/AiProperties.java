@@ -102,6 +102,35 @@ public class AiProperties {
         if (memory.getUserIdAttribute() == null || memory.getUserIdAttribute().isBlank()) {
             throw new IllegalArgumentException("ai.memory.user-id-attribute 不能为空");
         }
+        validateCompaction();
+    }
+
+    /**
+     * 校验会话压缩参数，避免非法退避与队列参数在运行期造成压缩风暴或永不重试。
+     *
+     * <p>失败上限在 1~10 之间：过小会让下游一次抖动就停写历史，过大则失去意义。
+     * 重试间隔下限 1 秒，防止故障期间把模型打爆；冷却时长必须不小于重试间隔，
+     * 否则冷却刚结束就立刻再次进入退避，实际上等于停用。队列容量上限 1000，
+     * 防止积压过多任务在恢复瞬间集中触发模型调用。</p>
+     */
+    private void validateCompaction() {
+        Memory.Compaction compaction = memory.getCompaction();
+        if (compaction == null) {
+            throw new IllegalArgumentException("ai.memory.compaction 配置不能为空");
+        }
+        if (compaction.getMaxConsecutiveFailures() < 1 || compaction.getMaxConsecutiveFailures() > 10) {
+            throw new IllegalArgumentException("ai.memory.compaction.max-consecutive-failures 必须在 1~10 之间");
+        }
+        if (compaction.getRetryDelayMs() < 1000 || compaction.getRetryDelayMs() > 600000) {
+            throw new IllegalArgumentException("ai.memory.compaction.retry-delay-ms 必须在 1000~600000 之间");
+        }
+        if (compaction.getRecoveryCooldownMs() < compaction.getRetryDelayMs()
+                || compaction.getRecoveryCooldownMs() > 86400000) {
+            throw new IllegalArgumentException("ai.memory.compaction.recovery-cooldown-ms 必须不小于重试间隔且不超过 86400000");
+        }
+        if (compaction.getQueueCapacity() < 1 || compaction.getQueueCapacity() > 1000) {
+            throw new IllegalArgumentException("ai.memory.compaction.queue-capacity 必须在 1~1000 之间");
+        }
     }
 
     /**
@@ -353,6 +382,60 @@ public class AiProperties {
          * Milvus 与关系库之外的隔离依据，改名会导致历史会话查不到归属信息。</p>
          */
         private String userIdAttribute = "user_id";
+
+        /**
+         * 会话压缩参数。
+         */
+        private Compaction compaction = new Compaction();
+
+        /**
+         * 会话压缩参数。
+         *
+         * <p>压缩把更早的对话折成摘要，窗口内保留原文。摘要由模型生成，因此压缩是一次
+         * 额外的模型调用：它不计入用户配额，只按独立场景码写调用审计。</p>
+         */
+        @Data
+        public static class Compaction {
+
+            /**
+             * 是否启用会话压缩。
+             *
+             * <p>关闭后不生成摘要，历史只按轮数与 token 预算截断。上下文规模仍然有界，
+             * 只是更早的内容会直接丢失而不是被摘要保留。</p>
+             */
+            private boolean enabled = true;
+
+            /**
+             * 连续压缩失败多少次后暂停写入历史。
+             *
+             * <p>达到上限后不再往事件表追加新事件，避免下游故障期间事件表无限膨胀。
+             * 暂停期间对话照常回答，只是不再被记住；冷却结束后自动恢复。</p>
+             */
+            private int maxConsecutiveFailures = 3;
+
+            /**
+             * 压缩失败后的重试间隔（毫秒）。
+             *
+             * <p>失败后按此间隔退避，避免每轮对话都去调用一次注定失败的模型。</p>
+             */
+            private long retryDelayMs = 60000;
+
+            /**
+             * 暂停写入历史后的冷却时长（毫秒）。
+             *
+             * <p>冷却结束后解除暂停并重新尝试压缩，成功后完全恢复。这是自愈窗口，
+             * 不需要人工干预。</p>
+             */
+            private long recoveryCooldownMs = 1800000;
+
+            /**
+             * 异步压缩队列容量。
+             *
+             * <p>队列满时丢弃本轮压缩任务：压缩是尽力而为的维护动作，丢弃不影响对话，
+             * 下一轮对话会再次触发。</p>
+             */
+            private int queueCapacity = 64;
+        }
     }
 
     /**

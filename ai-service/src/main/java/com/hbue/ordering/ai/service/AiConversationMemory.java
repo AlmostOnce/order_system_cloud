@@ -50,6 +50,18 @@ public interface AiConversationMemory {
     List<AiMemoryMessage> loadHistory(String sessionId, long userId);
 
     /**
+     * 异步触发会话压缩。
+     *
+     * <p>回答生成后调用：压缩需要额外一次模型调用，必须在请求返回之后进行，否则会
+     * 把摘要耗时叠加到用户等待上。实现必须保证压缩失败不影响已经生成的回答，
+     * 且压缩调用不计入用户配额。</p>
+     *
+     * @param sessionId 会话标识
+     * @param userId    会话归属用户内部编号，用于压缩调用的成本审计
+     */
+    void compactAsync(String sessionId, long userId);
+
+    /**
      * 追加一轮对话。
      *
      * <p>用户消息传入的应是已完成输入边界包装的模型视图文本。写入失败只记录日志，

@@ -248,13 +248,17 @@ public class AiChatServiceImpl implements AiChatService {
         //    写入失败不影响本轮回答，适配器内部只记录日志。
         conversationMemory.appendTurn(sessionId, userId, userPrompt, answer);
 
-        // 10. 展示侧投递入队：用户可见消息异步落到通知服务。存的是人视图正文
+        // 10. 触发异步压缩：超预算时把更早的对话折成摘要。压缩要额外调用一次模型，
+        //     因此在回答生成之后异步进行，不占用本次请求的响应时间，也不计入用户配额。
+        conversationMemory.compactAsync(sessionId, userId);
+
+        // 11. 展示侧投递入队：用户可见消息异步落到通知服务。存的是人视图正文
         //     （已脱敏），与会话里的模型视图分开。入队失败不影响本轮回答。
         outboxService.enqueueTurn(new AiMessageOutboxCommand(
                 conversationId, userId, guardedInput, answer,
                 scene.getCode(), responseModel, usage.inputTokens(), usage.outputTokens()));
 
-        // 11. 成功调用写审计，返回回答与可排查的配置元数据。
+        // 12. 成功调用写审计，返回回答与可排查的配置元数据。
         invocationLogService.recordSuccess(
                 userId, scene.getCode(), provider, responseModel,
                 prompt.version(), usage, durationMs);

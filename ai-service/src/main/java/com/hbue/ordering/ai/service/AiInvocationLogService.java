@@ -67,12 +67,12 @@ public class AiInvocationLogService {
      * @param sceneCode     场景编码
      * @param provider      模型提供方
      * @param model         实际模型名
-     * @param promptVersion 使用的 Prompt 版本
+     * @param promptVersion 使用的 Prompt 版本；内部维护类调用没有版本化 Prompt 时传空
      * @param usage         token 用量
      * @param durationMs    调用耗时（毫秒）
      */
     public void recordSuccess(long userId, String sceneCode, String provider, String model,
-                              int promptVersion, AiTokenUsage usage, long durationMs) {
+                              Integer promptVersion, AiTokenUsage usage, long durationMs) {
         AiInvocationLogDO row = baseRow(userId, sceneCode, provider, model, durationMs);
         row.setPromptVersion(promptVersion);
         AiTokenUsage actualUsage = usage == null ? AiTokenUsage.ZERO : usage;

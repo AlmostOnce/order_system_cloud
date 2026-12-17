@@ -7,10 +7,12 @@ import org.springframework.ai.session.jdbc.JdbcSessionRepository;
 import org.springframework.ai.session.jdbc.JdbcSessionRepositoryDialect;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import javax.sql.DataSource;
 import java.time.Duration;
 import java.util.Set;
+import java.util.concurrent.ThreadPoolExecutor;
 
 /**
  * 会话记忆基础设施装配。
@@ -76,5 +78,29 @@ public class AiSessionConfig {
                 .allowSystemMessages(false)
                 .defaultTimeToLive(Duration.ofDays(aiProperties.getMemory().getSessionTtlDays()))
                 .build();
+    }
+
+    /**
+     * 创建会话压缩任务执行器。
+     *
+     * <p>压缩要在回答返回之后执行，不能占用用户请求的响应时间，因此放到独立线程池。
+     * 线程数固定为 1：压缩要调用模型生成摘要，串行执行可以避免与用户请求争抢本地
+     * 模型资源，也避免同一时刻产生多个摘要调用。</p>
+     *
+     * <p>队列满时按拒绝策略丢弃任务：压缩是尽力而为的维护动作，丢弃一次不影响
+     * 对话，下一轮对话会再次触发压缩。</p>
+     *
+     * @param aiProperties 业务参数配置
+     * @return 压缩任务执行器
+     */
+    @Bean("aiCompactionExecutor")
+    public ThreadPoolTaskExecutor aiCompactionExecutor(AiProperties aiProperties) {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(1);
+        executor.setMaxPoolSize(1);
+        executor.setQueueCapacity(aiProperties.getMemory().getCompaction().getQueueCapacity());
+        executor.setThreadNamePrefix("ai-compact-");
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
+        return executor;
     }
 }
