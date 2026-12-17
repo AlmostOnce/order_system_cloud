@@ -94,6 +94,47 @@ services:
       timeout: 5s
       retries: 15
 
+  # Milvus 向量库（ADR-0001）。默认不随 docker compose up 启动，使用 --profile milvus 显式开启。
+  #
+  # 本地开发使用 Milvus 2.6.26+ 官方 standalone 单容器模式：内嵌 etcd + 本地文件存储
+  # （官方 scripts/standalone_embed.sh 的启动参数），只需一个容器，适合当前 WSL 内存
+  # 仅 5GB 的开发机；不启用外部 etcd/MinIO。生产或多实例部署应改用官方三容器 compose
+  # （独立 etcd + MinIO + Milvus），本文件不声称该单容器模式适合生产。
+  # 镜像版本与服务端配套：Spring AI 2.1.0 starter 传递引入 milvus-sdk-java 2.6.21，
+  # 固定 Milvus 2.6 稳定线的补丁版本，不使用 latest/master 标签。
+  milvus:
+    profiles: [ milvus ]
+    image: milvusdb/milvus:v2.6.28
+    command: ["milvus", "run", "standalone"]
+    # 官方示例为与 glibc/线程相关行为保留的启动参数；仅对本容器放开 seccomp。
+    security_opt:
+      - seccomp:unconfined
+    environment:
+      DEPLOY_MODE: STANDALONE
+      ETCD_USE_EMBED: "true"
+      # 内嵌 etcd 的数据目录落在 Milvus 持久化卷内，容器重建不丢元数据。
+      ETCD_DATA_DIR: /var/lib/milvus/etcd
+      ETCD_CONFIG_PATH: /milvus/configs/embedEtcd.yaml
+      # 向量段与 Woodpecker WAL 使用本地卷，避免为开发环境再引入 MinIO 等对象存储。
+      COMMON_STORAGETYPE: local
+    volumes:
+      - order-system-cloud-milvus-data:/var/lib/milvus
+      - ./docker/milvus/embedEtcd.yaml:/milvus/configs/embedEtcd.yaml:ro
+      - ./docker/milvus/user.yaml:/milvus/configs/user.yaml:ro
+    ports:
+      # 19530：ai-service 与后续检索/入库使用；19091：健康检查与指标（宿主机 9091
+      # 已被 order-service 占用，所以只映射容器内 9091 到宿主机 19091；不映射 etcd 2379）。
+      # 与现有本地中间件一致未限定监听地址；Milvus 未开启鉴权，非本机网络需加防火墙，
+      # 或把左侧地址改成 127.0.0.1 后由本机访问。
+      - "${MILVUS_PORT:-19530}:19530"
+      - "${MILVUS_HEALTH_PORT:-19091}:9091"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
+      interval: 30s
+      start_period: 90s
+      timeout: 20s
+      retries: 3
+
   seata:
     image: apache/seata-server:2.5.0
     restart: unless-stopped
@@ -304,5 +345,6 @@ volumes:
   order-system-cloud-rocketmq-store:
   order-system-cloud-rocketmq-broker-logs:
   order-system-cloud-elasticsearch-data:
+  order-system-cloud-milvus-data:
   order-system-cloud-skywalking-banyandb-data:
   order-system-cloud-skywalking-ui-data:

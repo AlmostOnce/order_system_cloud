@@ -1,0 +1,10 @@
+# Milvus standalone 单容器模式的内嵌 etcd 配置。
+#
+# 内容与 Milvus 官方 v2.6.28 scripts/standalone_embed.sh 生成的 embedEtcd.yaml 一致：
+# 仅容器内部（同一 Milvus 容器）使用 2379；docker-compose 不把 2379 映射到宿主机。
+# 若后续改为外部 etcd 集群，本配置文件不再使用，应移除 ETCD_USE_EMBED。
+listen-client-urls: http://0.0.0.0:2379
+advertise-client-urls: http://0.0.0.0:2379
+quota-backend-bytes: 4294967296
+auto-compaction-mode: revision
+auto-compaction-retention: '1000'
