@@ -1,0 +1,9 @@
+# 云端 OpenAI 兼容通路。
+#
+# 只切换聊天模型提供方为 spring-ai-starter-model-openai，改 AI_OPENAI_BASE_URL 与
+# AI_OPENAI_MODEL 即可对接支持 OpenAI 协议的服务；Embedding 仍由本地 Ollama 提供。
+# 需要设置 AI_OPENAI_API_KEY；密钥不得写进仓库或本文件。
+spring:
+  ai:
+    model:
+      chat: openai

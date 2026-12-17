@@ -39,6 +39,7 @@
         <module>statistics-service</module>
         <module>audit-service</module>
         <module>recommendation-service</module>
+        <module>ai-service</module>
     </modules>
 
     <properties>

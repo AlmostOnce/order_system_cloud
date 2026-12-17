@@ -1,0 +1,124 @@
+package com.hbue.ordering.ai.support;
+
+import com.hbue.ordering.common.core.error.ErrorCode;
+
+/**
+ * AI 服务业务错误码。
+ *
+ * <p>码值沿用全项目的「域_HTTP 状态_序号」格式，状态段必须与 {@link #httpStatus()}
+ * 一致。AI 能力是增强层，因此这里把「场景未开启」「提示词未配置」「配额不足」和
+ * 「模型不可用」拆开：调用方要决定是隐藏入口、提示稍后再试，还是直接走非 AI 路径。
+ * 配额不足与场景未开启不能混成 500，否则前端无法区分「用户该等一等」与「服务坏了」。</p>
+ *
+ * <p>刻意不收录模型提供方的原始错误码：不同厂商语义不一致，而且可能泄露内部地址或
+ * 密钥配置细节。统一收敛为 {@link #MODEL_UNAVAILABLE}，具体原因只写服务端日志与
+ * {@code ai_invocation_log.error_code}。</p>
+ *
+ * @author order-system
+ * @date 2026-12-17
+ */
+public enum AiErrorCode implements ErrorCode {
+
+    /**
+     * 请求内容为空、超过配置的长度上限，或不满足输入防护约束。
+     */
+    INVALID_INPUT("AI_400_01", "输入内容为空或超过长度限制", 400),
+
+    /**
+     * 当前用户的每日 token 配额已用完；次日零点（配额时区）重置。
+     */
+    USER_QUOTA_EXCEEDED("AI_429_01", "今日 AI 使用额度已用完，请明天再试", 429),
+
+    /**
+     * 全平台当日 token 预算已用完；所有用户都暂时降级，次日零点重置。
+     */
+    GLOBAL_QUOTA_EXCEEDED("AI_429_02", "AI 服务今日使用额度已用完，请明天再试", 429),
+
+    /**
+     * 模型调用失败、超时或返回空内容；调用方应提示稍后再试或走非 AI 路径。
+     */
+    MODEL_UNAVAILABLE("AI_503_01", "AI 服务暂时不可用，请稍后再试", 503),
+
+    /**
+     * 场景不存在或被 {@code ai_scene_config.enabled=0} 关闭。
+     */
+    SCENE_DISABLED("AI_503_02", "AI 服务当前未开启该能力", 503),
+
+    /**
+     * 场景没有状态为 ACTIVE 的 Prompt 模板，属于部署/配置缺失。
+     */
+    PROMPT_MISSING("AI_503_03", "AI 服务提示词尚未配置", 503),
+
+    /**
+     * Redis 配额存储不可用，无法确认成本上限；按失败关闭处理，不放行不受控的模型调用。
+     */
+    QUOTA_UNAVAILABLE("AI_503_04", "AI 服务额度校验暂不可用，请稍后再试", 503),
+
+    /**
+     * 向量库未启用、Milvus/embedding 调用失败或超时，语义检索无法完成；调用方应回退到关键词搜索。
+     */
+    VECTOR_UNAVAILABLE("AI_503_05", "AI 向量检索服务暂不可用，请稍后再试", 503),
+
+    /**
+     * 菜单向量同步失败：商品快照读取、embedding、Milvus 写入或登记表维护任一步失败。
+     */
+    VECTOR_SYNC_FAILED("AI_503_06", "菜单向量同步失败，请稍后再试", 503);
+
+    /**
+     * 对外稳定错误码。
+     */
+    private final String code;
+
+    /**
+     * 默认中文提示。
+     */
+    private final String message;
+
+    /**
+     * 对应 HTTP 状态码，必须与码值中的状态段一致。
+     */
+    private final int httpStatus;
+
+    /**
+     * 创建 AI 业务错误码。
+     *
+     * @param code       稳定错误码
+     * @param message    默认中文提示
+     * @param httpStatus HTTP 状态码
+     */
+    AiErrorCode(String code, String message, int httpStatus) {
+        this.code = code;
+        this.message = message;
+        this.httpStatus = httpStatus;
+    }
+
+    /**
+     * 获取稳定错误码。
+     *
+     * @return 错误码字符串
+     */
+    @Override
+    public String code() {
+        return code;
+    }
+
+    /**
+     * 获取默认中文提示。
+     *
+     * @return 错误提示
+     */
+    @Override
+    public String message() {
+        return message;
+    }
+
+    /**
+     * 获取 HTTP 状态码。
+     *
+     * @return 状态码
+     */
+    @Override
+    public int httpStatus() {
+        return httpStatus;
+    }
+}

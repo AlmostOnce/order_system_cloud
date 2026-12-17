@@ -1,0 +1,229 @@
+server:
+  # 9090-9115 已由现有服务与基础设施占用；9116 分配给 AI 服务。
+  port: ${AI_SERVER_PORT:9116}
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+
+spring:
+  config:
+    # 管理侧写接口的审计事件绑定随 common-web 分发；当前对话入口已显式豁免，
+    # 后续新增 Prompt / 场景管理写接口时可复用同一通道。
+    import: classpath:audit-mq.yml
+  application:
+    name: ai-service
+
+  datasource:
+    type: com.alibaba.druid.pool.DruidDataSource
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    # ai_db 是 AI 服务唯一的库；业务事实仍在各域自己的库中，AI 不跨库直连。
+    url: ${AI_DB_URL:jdbc:mysql://127.0.0.1:9095/ai_db?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai}
+    username: ${AI_DB_USERNAME:ai_service}
+    password: ${AI_DB_PASSWORD:ai_password_dev_2026}
+    druid:
+      # DATETIME 统一按 UTC+8 会话解释，避免容器默认时区让审计时间漂移。
+      connection-init-sqls:
+        - "SET SESSION time_zone = '+08:00'"
+      initial-size: 1
+      min-idle: 1
+      # AI 基础表读写频率低；对话高峰期主要耗在模型调用，不在本地 SQL。
+      max-active: 5
+      max-wait: 3000
+      validation-query: SELECT 1
+      validation-query-timeout: 2
+      test-while-idle: true
+      test-on-borrow: false
+      test-on-return: false
+      time-between-eviction-runs-millis: 60000
+      min-evictable-idle-time-millis: 300000
+      stat-view-servlet:
+        enabled: false
+      web-stat-filter:
+        enabled: false
+
+  data:
+    redis:
+      # JWT 注销黑名单与 AI token 配额共用现有 Redis；不新建实例。
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:9096}
+      password: ${REDIS_PASSWORD:order_redis_dev_2026}
+      database: 0
+      connect-timeout: 2s
+      timeout: 2s
+
+  cloud:
+    function:
+      # Spring AI 2.1.0 的 VectorStore 接口提供 accept(List<Document>)（等同 Consumer），
+      # Milvus 自动配置的 vectorStore Bean 会被 Spring Cloud Function 自动注册为函数，
+      # 进而由 Spring Cloud Stream 创建 consumer binding（vectorStore-in-0）并尝试用
+      # RocketMQ binder 启动消费端；但该消费端没有消息目的地和消费组，启动只会持续报错重试。
+      # 菜单向量仅由业务代码通过 ObjectProvider<VectorStore> 主动读写，不需要消息驱动绑定，
+      # 因此把 vectorStore 排除出函数目录；审计输出 auditEvents-out-0 通过 StreamBridge 显式发送，
+      # 不依赖函数自动注册，不受此排除项影响。
+      ineligible-definitions: vectorStore
+    openfeign:
+      client:
+        config:
+          # 菜单向量同步只读取商品快照，不涉及大请求体；限制单次等待避免同步线程长期挂起。
+          # 单窗口拉取通常毫秒级，10 秒读超时覆盖商品服务首次查询数据库的慢路径。
+          productSearchSourceClient:
+            connectTimeout: ${AI_PRODUCT_FEIGN_CONNECT_TIMEOUT_MS:2000}
+            readTimeout: ${AI_PRODUCT_FEIGN_READ_TIMEOUT_MS:10000}
+            loggerLevel: none
+    nacos:
+      discovery:
+        server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:9097}
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:root}
+
+  # 全局 HTTP 客户端超时：Ollama 的 RestClient 使用 Boot 提供的 Builder，因此在此生效；
+  # 其它提供方在下方 spring.ai.* 中分别设置。超时后由统一异常处理转成 503，不无限等待。
+  http:
+    clients:
+      connect-timeout: ${AI_CONNECT_TIMEOUT:3s}
+      read-timeout: ${AI_CHAT_TIMEOUT:60s}
+
+  ai:
+    # Spring AI 2.1.0 的唯一提供方选择器；同一时间只装配一个 ChatModel。
+    model:
+      chat: ${AI_CHAT_PROVIDER:ollama}
+      # Embedding 固定走本地 Ollama，不随对话模型切换，保证后续向量空间稳定。
+      embedding: ollama
+      # 以下能力当前骨架不使用；类路径上同时存在 SAA 与 OpenAI starter 时，它们默认
+      # matchIfMissing=true 会尝试装配并在缺少 API Key 时启动失败，因此必须显式关闭。
+      embedding.text: none
+      embedding.multimodal: none
+      image: none
+      video: none
+      audio:
+        speech: none
+        transcription: none
+      rerank: none
+      moderation: none
+      decision: none
+
+    # Spring AI 自带的 RetryTemplate 默认最多尝试 10 次且退避很长；这里显式关闭隐式
+    # 重试，失败交给统一降级路径处理，避免一次慢调用被放大成数十秒等待和重复计费。
+    retry:
+      max-attempts: 1
+
+    ollama:
+      base-url: ${AI_OLLAMA_BASE_URL:http://localhost:11434}
+      init:
+        # 不在启动时拉取模型，避免离线或模型缺失时启动被长时间阻塞。
+        pull-model-strategy: never
+      chat:
+        # 默认使用本机已经实测过的本地小模型；生产或需要更强工具调用能力时通过
+        # AI_OLLAMA_CHAT_MODEL 切换到 qwen3:8b 等已安装模型。
+        model: ${AI_OLLAMA_CHAT_MODEL:qwen2.5:1.5b}
+      embedding:
+        # 语义向量固定使用本机已下载的本地 batiai/qwen3-embedding:0.6b（1024 维），不随聊天模型切换，
+        # 保证向量空间稳定；更换 embedding 模型必须新建集合并全量重建，不能只改这里指向旧集合。
+        model: ${AI_OLLAMA_EMBEDDING_MODEL:batiai/qwen3-embedding:0.6b}
+
+    dashscope:
+      # 密钥只从环境变量注入；未启用 dashscope 通路时为空不会触发该自动配置。
+      api-key: ${AI_DASHSCOPE_API_KEY:}
+      chat:
+        model: ${AI_DASHSCOPE_CHAT_MODEL:qwen-plus}
+        http:
+          connect-timeout: ${AI_CONNECT_TIMEOUT:3s}
+          # 当前为同步单轮调用；整体请求超时与全局 AI_CHAT_TIMEOUT 保持一致。
+          request-timeout: ${AI_CHAT_TIMEOUT:60s}
+          first-chunk-timeout: ${AI_FIRST_CHUNK_TIMEOUT:5s}
+
+    openai:
+      # Spring AI 2.1.0 使用 OpenAI Java SDK，base-url 需要包含版本段；
+      # 百炼/DashScope 兼容端点的完整前缀是 /compatible-mode/v1。
+      base-url: ${AI_OPENAI_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
+      api-key: ${AI_OPENAI_API_KEY:}
+      # SDK 自身重试次数；0 表示不重试，避免失败请求重复计费。
+      max-retries: 0
+      timeout: ${AI_CHAT_TIMEOUT:60s}
+      chat:
+        model: ${AI_OPENAI_MODEL:qwen-plus}
+
+    # 向量库：2026-12-17 决定采用 Milvus（ADR-0001）。菜单菜品向量由 ai-service 统一
+    # 写入与检索（商品快照来自 product-service 内部接口），当前提供差量同步与 COSINE
+    # 语义召回，混合检索与 RAG 场景后续再接入。若本机暂不启动 Milvus，可把
+    # AI_VECTORSTORE_TYPE 设为 none 跳过 VectorStore 自动配置，不影响单轮对话骨架。
+    vectorstore:
+      # Spring AI 2.1.0 的 VectorStore 自动配置选择器；不设时默认匹配 milvus。
+      type: ${AI_VECTORSTORE_TYPE:milvus}
+      milvus:
+        client:
+          host: ${MILVUS_HOST:127.0.0.1}
+          port: ${MILVUS_PORT:19530}
+          connect-timeout-ms: ${MILVUS_CONNECT_TIMEOUT_MS:5000}
+          rpc-deadline-ms: ${MILVUS_RPC_DEADLINE_MS:10000}
+        database-name: ${MILVUS_DATABASE:default}
+        # Milvus 集合名只允许字母、数字和下划线；后续可按版本使用新集合名并切流，
+        # 不在运行中修改 embedding 维度，更换模型时全量重建。
+        collection-name: ${MILVUS_COLLECTION:ai_menu_vectors_v1}
+        # 与当前本地 embedding 模型 batiai/qwen3-embedding:0.6b 的 1024 维保持一致；该值创建集合后不可直接修改。
+        embedding-dimension: 1024
+        # HNSW + COSINE 适合后续菜品文本向量的语义召回；参数按 Milvus HNSW 规范提供。
+        index-type: HNSW
+        metric-type: COSINE
+        index-parameters: '{"M":16,"efConstruction":200}'
+        # 启动时仅在集合不存在时创建集合与索引；首次接入需要一个可连通的 Milvus。
+        # 多实例或生产环境应改为 false，由迁移/初始化流程统一建集合，避免并发建集合竞争。
+        initialize-schema: ${AI_VECTORSTORE_INITIALIZE_SCHEMA:true}
+
+security:
+  jwt:
+    issuer: ${JWT_ISSUER:http://localhost:9094}
+    public-key-location: ${JWT_PUBLIC_KEY_LOCATION:file:/home/user/.config/order-system/keys/jwt-public.pem}
+    blacklist-key-prefix: ${JWT_BLACKLIST_KEY_PREFIX:auth:access-token:blacklist:}
+    # 允许 GET 请求通过 access_token 查询参数携带令牌，供浏览器地址栏直接访问向量调试接口；
+    # 查询参数会进入浏览器历史与访问日志，生产环境应设为 false 并在网关侧关闭。
+    allow-uri-query-token: ${JWT_ALLOW_URI_QUERY_TOKEN:true}
+
+# 服务间共享密钥；JwtUserIdentity 回查 user-service 时需要。未配置时身份解析失败并按未认证处理。
+internal:
+  scope:
+    token: ${INTERNAL_SCOPE_TOKEN}
+
+# JwtUserIdentity 在验签后回查用户服务确认公开身份版本与内部用户编号。
+identity:
+  user-service-base-url: ${USER_SERVICE_BASE_URL:http://localhost:9092}
+
+# 输入长度、手机号脱敏、token 配额与菜单向量同步/检索参数；默认值见 AiProperties。
+ai:
+  guard:
+    max-input-chars: ${AI_MAX_INPUT_CHARS:500}
+    mask-phone: ${AI_MASK_PHONE:true}
+  quota:
+    user-daily-tokens: ${AI_USER_DAILY_TOKENS:20000}
+    global-daily-tokens: ${AI_GLOBAL_DAILY_TOKENS:5000000}
+    zone: ${AI_QUOTA_ZONE:Asia/Shanghai}
+  vector:
+    menu:
+      # 启动后自动做一次差量同步（失败按重试间隔继续），生产可关闭改为发布流程显式触发。
+      bootstrap-enabled: ${AI_VECTOR_MENU_BOOTSTRAP_ENABLED:true}
+      bootstrap-initial-delay-ms: ${AI_VECTOR_MENU_BOOTSTRAP_INITIAL_DELAY_MS:10000}
+      bootstrap-retry-delay-ms: ${AI_VECTOR_MENU_BOOTSTRAP_RETRY_DELAY_MS:60000}
+      # 每天凌晨定时对账一次，补偿上下架与菜品内容变更。
+      reconcile-cron: "${AI_VECTOR_MENU_RECONCILE_CRON:0 10 4 * * *}"
+      # 单批 embedding 文档数；过大放大单次 Ollama 超时风险，过小增加往返。
+      batch-size: ${AI_VECTOR_MENU_BATCH_SIZE:16}
+      # 同步分布式租约时长（秒）；必须覆盖一次全量同步最长耗时。
+      lock-lease-seconds: ${AI_VECTOR_MENU_LOCK_LEASE_SECONDS:600}
+    search:
+      default-top-k: ${AI_VECTOR_SEARCH_DEFAULT_TOP_K:8}
+      max-top-k: ${AI_VECTOR_SEARCH_MAX_TOP_K:20}
+      min-similarity: ${AI_VECTOR_SEARCH_MIN_SIMILARITY:0.25}
+      max-query-chars: ${AI_VECTOR_SEARCH_MAX_QUERY_CHARS:200}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+springdoc:
+  service-title: AI 服务接口文档
+  service-description: Spring AI 模型接入、单轮对话基础链路、调用审计与配额。
+  gateway-base-url: ${SWAGGER_GATEWAY_BASE_URL:http://localhost:9090}
+  gateway-path: /api

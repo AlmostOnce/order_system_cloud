@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  日志配置入口：appender 统一定义在 common-web 的 audit-logback.xml 中，
+  这里只引入并挂上 root，避免每个服务重复复制滚动策略和保留期。
+-->
+<configuration>
+    <include resource="audit-logback.xml"/>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+        <!-- 业务日志同时落盘，控制台清空后仍可回溯模型失败与审计写入告警。 -->
+        <appender-ref ref="SERVICE_FILE"/>
+    </root>
+</configuration>

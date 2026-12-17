@@ -1,0 +1,32 @@
+package com.hbue.ordering.ai.dto;
+
+/**
+ * 助手单轮对话响应。
+ *
+ * <p>除回答正文外，返回场景、提供方、模型、Prompt 版本与 token 用量，便于前端或
+ * 排查人员确认回答来自哪一次配置；这些字段不改变“AI 只给建议”的业务边界。</p>
+ *
+ * @param scene         场景编码
+ * @param answer        模型回答正文
+ * @param provider      模型提供方
+ * @param model         实际模型名
+ * @param promptVersion 使用的 Prompt 版本
+ * @param inputTokens   输入 token 数
+ * @param outputTokens  输出 token 数
+ * @param totalTokens   合计 token 数
+ * @param durationMs    模型调用耗时（毫秒）
+ * @author order-system
+ * @date 2026-12-17
+ */
+public record AiChatResponse(
+        String scene,
+        String answer,
+        String provider,
+        String model,
+        int promptVersion,
+        int inputTokens,
+        int outputTokens,
+        int totalTokens,
+        long durationMs
+) {
+}
