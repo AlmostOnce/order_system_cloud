@@ -91,6 +91,15 @@ spring:
               filters:
                 - RewritePath=/api/audit/v3/api-docs, /v3/api-docs
 
+            # AI 服务接口文档路由：与其它服务相同，必须先于通用 /api/ai/** 路由，
+            # 否则会被 StripPrefix 改写为 /ai/v3/api-docs 而命中不到文档端点。
+            - id: ai-service-docs
+              uri: lb://ai-service
+              predicates:
+                - Path=/api/ai/v3/api-docs
+              filters:
+                - RewritePath=/api/ai/v3/api-docs, /v3/api-docs
+
             - id: search-service
               uri: lb://search-service
               predicates:
@@ -178,6 +187,16 @@ spring:
               uri: lb://support-service
               predicates:
                 - Path=/api/support,/api/support/**
+              filters:
+                - StripPrefix=1
+
+            # AI 服务统一入口：剥离 /api 后与 ai-service 的 /ai/** 对齐。
+            # 开放 /ai/chat、/ai/ping 与 /ai/vectors/**；模型提供方密钥与调用权限都留在服务端，
+            # 网关仍按默认规则要求有效 JWT，不会把 AI 接口设为匿名可访问。
+            - id: ai-service
+              uri: lb://ai-service
+              predicates:
+                - Path=/api/ai,/api/ai/**
               filters:
                 - StripPrefix=1
 
