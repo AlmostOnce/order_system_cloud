@@ -139,6 +139,17 @@
         </dependency>
 
         <!--
+            会话记忆：Spring AI 2.1.0 的 Session 栈。starter 传递引入 spring-ai-session-jdbc
+            （会话持久化，含 MySQL 方言）与 spring-ai-session-advisor（会话与压缩 Advisor）。
+            会话表由迁移脚本创建（docs/database/migrations/ai_db/V3__create_ai_session_tables.sql），
+            因此配置 initialize-schema=never，不让框架自动建表以免绕过项目的迁移与字符集规范。
+        -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-session-jdbc</artifactId>
+        </dependency>
+
+        <!--
             向量库：2026-12-17 选型决定使用 Milvus（见 docs/architecture/decisions/ADR-0001-milvus-vector-store.md）。
             Spring AI 2.1.0 的该 starter 传递引入 milvus-sdk-java 2.6.21，对应服务端 2.6 稳定线；
             业务代码只依赖 Spring AI 的 VectorStore 抽象，不直接散落 Milvus 客户端调用；

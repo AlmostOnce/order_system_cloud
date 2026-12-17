@@ -23,4 +23,13 @@ public class AiChatRequest {
     @NotBlank(message = "消息内容不能为空")
     @Size(max = 4000, message = "消息内容过长")
     private String message;
+
+    /**
+     * 会话标识，可选。
+     *
+     * <p>为空时服务端为该用户新建会话；不为空时复用该会话，服务端会校验会话归属，
+     * 不属于当前用户的会话直接拒绝。客户端无法通过它读取他人会话。</p>
+     */
+    @Size(max = 64, message = "会话标识过长")
+    private String conversationId;
 }

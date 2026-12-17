@@ -41,6 +41,11 @@ public class AiProperties {
     private Vector vector = new Vector();
 
     /**
+     * 会话记忆参数：控制近 N 轮上下文的装载规模、会话存活期与会话归属属性名。
+     */
+    private Memory memory = new Memory();
+
+    /**
      * 绑定完成后立即校验配置，避免服务启动成功后才在请求路径上才发现非法参数。
      *
      * <p>非法输入长度、非正配额或无效时区都属于配置错误，启动即失败比放行到线上
@@ -61,6 +66,36 @@ public class AiProperties {
             throw new IllegalArgumentException("ai.quota.zone 不是合法时区：" + quota.getZone(), exception);
         }
         validateVector();
+        validateMemory();
+    }
+
+    /**
+     * 校验会话记忆参数，避免非法上下文规模在运行期造成入模超限或会话无法清理。
+     *
+     * <p>上下文轮数与 token 预算必须为正：轮数决定装载多少轮历史，token 预算决定单次
+     * 入模规模，两者为 0 会让历史被整体丢弃，表现为「助手完全不记得上文」。摘要保留
+     * 轮数不能大于上下文轮数，否则压缩窗口会覆盖整个历史。会话存活期为 0 或负数会让
+     * 会话立即过期，等同于关闭记忆，因此这里要求至少 1 天。</p>
+     */
+    private void validateMemory() {
+        if (memory == null) {
+            throw new IllegalArgumentException("ai.memory 配置不能为空");
+        }
+        if (memory.getContextTurns() < 1 || memory.getContextTurns() > 50) {
+            throw new IllegalArgumentException("ai.memory.context-turns 必须在 1~50 之间");
+        }
+        if (memory.getContextMaxTokens() < 100 || memory.getContextMaxTokens() > 32000) {
+            throw new IllegalArgumentException("ai.memory.context-max-tokens 必须在 100~32000 之间");
+        }
+        if (memory.getSummaryKeepTurns() < 1 || memory.getSummaryKeepTurns() > memory.getContextTurns()) {
+            throw new IllegalArgumentException("ai.memory.summary-keep-turns 必须在 1 与 context-turns 之间");
+        }
+        if (memory.getSessionTtlDays() < 1 || memory.getSessionTtlDays() > 365) {
+            throw new IllegalArgumentException("ai.memory.session-ttl-days 必须在 1~365 之间");
+        }
+        if (memory.getUserIdAttribute() == null || memory.getUserIdAttribute().isBlank()) {
+            throw new IllegalArgumentException("ai.memory.user-id-attribute 不能为空");
+        }
     }
 
     /**
@@ -221,6 +256,64 @@ public class AiProperties {
          * 幂等，即使租约过期后另一实例并行执行，也不会产生重复主键或残留旧向量。</p>
          */
         private int lockLeaseSeconds = 600;
+    }
+
+    /**
+     * 会话记忆参数。
+     *
+     * <p>会话上下文属于 AI 领域的状态：会话表建在 {@code ai_db}，由 ai-service 独占，
+     * 模型上下文与用户可见消息分开存放。用户可见消息仍写 {@code notification_db} 的
+     * 聊天通道，两侧通过同一个会话 UUID 关联，映射规则见记忆方案文档 §4.6。</p>
+     */
+    @Data
+    public static class Memory {
+
+        /**
+         * 是否启用会话记忆。
+         *
+         * <p>关闭后对话退化为无上下文单轮问答：仍然可以正常回答，只是不会装载历史，
+         * 也不会写入会话事件。用于在记忆相关依赖或存储异常时快速降级。</p>
+         */
+        private boolean enabled = true;
+
+        /**
+         * 装载历史的轮数上限。
+         *
+         * <p>一轮为「一次用户提问 + 一次模型回答」。该值同时是压缩的触发阈值：超过
+         * 轮数后由压缩策略把更早的历史折成摘要，避免入模规模随会话长度无限增长。</p>
+         */
+        private int contextTurns = 6;
+
+        /**
+         * 单次入模历史的 token 预算（估算值）。
+         *
+         * <p>系统指令与本轮输入不占此预算。预算只约束历史，保证本轮问题一定进入模型。</p>
+         */
+        private int contextMaxTokens = 1200;
+
+        /**
+         * 压缩后保留原文的轮数。
+         *
+         * <p>窗口内的消息保持原文，窗口外的消息被压缩成摘要事件。取值必须小于等于
+         * {@code contextTurns}，否则窗口会覆盖全部历史。</p>
+         */
+        private int summaryKeepTurns = 4;
+
+        /**
+         * 会话存活天数。
+         *
+         * <p>到期后会话不再装载历史，并由清理任务删除会话、事件与索引行。正文只保留
+         * 有限时间，与数据留存策略保持一致；生产环境应按合规要求调整。</p>
+         */
+        private int sessionTtlDays = 7;
+
+        /**
+         * 会话归属属性的名称。
+         *
+         * <p>写入会话元数据并建立索引，用于「按用户查会话」与注销清理。属性名同时是
+         * Milvus 与关系库之外的隔离依据，改名会导致历史会话查不到归属信息。</p>
+         */
+        private String userIdAttribute = "user_id";
     }
 
     /**

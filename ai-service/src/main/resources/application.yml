@@ -144,6 +144,24 @@ spring:
       chat:
         model: ${AI_OPENAI_MODEL:qwen-plus}
 
+    # 会话记忆：Spring AI 2.1.0 Session 栈。ai-service 自持会话表（ai_db），
+    # 承担模型上下文事实源；用户可见消息仍写 notification_db 的聊天通道。
+    session:
+      # 会话默认存活时间，与 ai.memory.session-ttl-days 保持一致；
+      # 本服务显式装配 SessionService 并传入 TTL，这里的值仅作为官方配置的说明。
+      time-to-live: 7d
+      # 系统指令不入会话：Prompt 是版本化配置，每次请求从 ai_db 读取注入，
+      # 避免会话里残留过期指令，也与「Prompt 正文不入库」的既有约定一致。
+      allow-system-messages: false
+      repository:
+        jdbc:
+          # 会话表由迁移脚本创建（docs/database/migrations/ai_db/V3__create_ai_session_tables.sql），
+          # 不让框架自动建表，以免绕过项目的迁移流程与 SET NAMES utf8mb4 字符集约定。
+          initialize-schema: never
+          platform: mysql
+          # 除默认属性外额外索引 user_id，供「按用户查会话」与注销清理使用。
+          indexed-attributes: user_id
+
     # 向量库：2026-12-17 决定采用 Milvus（ADR-0001）。菜单菜品向量由 ai-service 统一
     # 写入与检索（商品快照来自 product-service 内部接口），当前提供差量同步与 COSINE
     # 语义召回，混合检索与 RAG 场景后续再接入。若本机暂不启动 Milvus，可把
@@ -198,6 +216,19 @@ ai:
     user-daily-tokens: ${AI_USER_DAILY_TOKENS:20000}
     global-daily-tokens: ${AI_GLOBAL_DAILY_TOKENS:5000000}
     zone: ${AI_QUOTA_ZONE:Asia/Shanghai}
+  memory:
+    # 会话记忆总开关：关闭后退化为无上下文单轮问答，其余记忆参数不再生效。
+    enabled: ${AI_MEMORY_ENABLED:true}
+    # 装载历史的轮数上限，同时是压缩触发阈值。
+    context-turns: ${AI_MEMORY_CONTEXT_TURNS:6}
+    # 单次入模历史的 token 预算（估算值），系统指令与本轮输入不占此预算。
+    context-max-tokens: ${AI_MEMORY_CONTEXT_MAX_TOKENS:1200}
+    # 压缩后保留原文的轮数，必须小于等于 context-turns。
+    summary-keep-turns: ${AI_MEMORY_SUMMARY_KEEP_TURNS:4}
+    # 会话存活天数，到期后清理会话与事件。
+    session-ttl-days: ${AI_MEMORY_SESSION_TTL_DAYS:7}
+    # 会话归属属性名，写入会话元数据并建立索引。
+    user-id-attribute: ${AI_MEMORY_USER_ID_ATTRIBUTE:user_id}
   vector:
     menu:
       # 启动后自动做一次差量同步（失败按重试间隔继续），生产可关闭改为发布流程显式触发。

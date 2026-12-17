@@ -1,9 +1,11 @@
 package com.hbue.ordering.ai.service.impl;
 
 import com.hbue.ordering.ai.dto.AiChatResponse;
+import com.hbue.ordering.ai.dto.AiMemoryMessage;
 import com.hbue.ordering.ai.mapper.AiSceneConfigMapper;
 import com.hbue.ordering.ai.model.AiSceneConfigDO;
 import com.hbue.ordering.ai.service.AiChatService;
+import com.hbue.ordering.ai.service.AiConversationMemory;
 import com.hbue.ordering.ai.service.AiInputGuard;
 import com.hbue.ordering.ai.service.AiInvocationLogService;
 import com.hbue.ordering.ai.service.AiModelCatalog;
@@ -16,25 +18,38 @@ import com.hbue.ordering.common.core.exception.BusinessException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 助手单轮对话基础链路实现。
+ * 助手对话链路实现。
  *
- * <p>执行顺序固定为：输入防护 → 场景开关 → 配额预检 → Prompt 版本解析 → 模型调用
- * → token 回写 → 调用审计。顺序本身是成本与安全控制的一部分：在调用模型前拦截
- * 非法输入、关闭的场景与超额用户，不消耗模型额度；Prompt 在调用前解析，取不到
- * 版本就不发起调用，因此审计行里不会出现「没有版本的模糊回答」。</p>
+ * <p>执行顺序固定为：输入防护 → 场景开关 → 配额预检 → Prompt 版本解析 → 会话打开
+ * → 历史装载 → 模型调用 → token 回写 → 会话回写 → 调用审计。顺序本身是成本与安全
+ * 控制的一部分：在调用模型前拦截非法输入、关闭的场景与超额用户，不消耗模型额度；
+ * Prompt 在调用前解析，取不到版本就不发起调用，因此审计行里不会出现「没有版本的
+ * 模糊回答」。</p>
  *
- * <p>当前只做单轮、非流式、无业务工具的基础对话。工具调用、多轮上下文、RAG 与
- * 流式 SSE 均未在本类实现；后续接入时仍应遵守「AI 不写业务数据」和「工具以当前
- * 登录用户身份执行、服务端二次校验权限」的边界。</p>
+ * <p>会话部分遵循两条边界：</p>
+ *
+ * <ul>
+ *   <li><b>模型上下文不是业务事实</b>：历史只用于延续对话，其中的价格、库存等文字
+ *       一律不作为事实来源，事实仍由业务服务提供；</li>
+ *   <li><b>记忆不阻断主链路</b>：会话存储不可用时按「无上下文」继续回答，只有会话
+ *       归属校验失败才拒绝（越权不能降级）。</li>
+ * </ul>
+ *
+ * <p>本类仍不执行任何有副作用的写操作，也不调用业务写接口；后续接入只读工具时，仍
+ * 须遵守「工具以当前登录用户身份执行、服务端二次校验权限」。</p>
  *
  * @author order-system
  * @date 2026-12-17
@@ -83,6 +98,11 @@ public class AiChatServiceImpl implements AiChatService {
     private final AiModelCatalog modelCatalog;
 
     /**
+     * 会话记忆端口，提供会话打开、历史装载与本轮回写。
+     */
+    private final AiConversationMemory conversationMemory;
+
+    /**
      * 创建助手对话服务。
      *
      * @param aiChatClient           Spring AI 对话客户端
@@ -92,6 +112,7 @@ public class AiChatServiceImpl implements AiChatService {
      * @param inputGuard             输入防护组件
      * @param invocationLogService   模型调用审计服务
      * @param modelCatalog           当前生效模型信息解析器
+     * @param conversationMemory     会话记忆端口
      */
     public AiChatServiceImpl(ChatClient aiChatClient,
                              AiSceneConfigMapper sceneConfigMapper,
@@ -99,7 +120,8 @@ public class AiChatServiceImpl implements AiChatService {
                              AiQuotaService quotaService,
                              AiInputGuard inputGuard,
                              AiInvocationLogService invocationLogService,
-                             AiModelCatalog modelCatalog) {
+                             AiModelCatalog modelCatalog,
+                             AiConversationMemory conversationMemory) {
         this.aiChatClient = aiChatClient;
         this.sceneConfigMapper = sceneConfigMapper;
         this.promptTemplateService = promptTemplateService;
@@ -107,18 +129,21 @@ public class AiChatServiceImpl implements AiChatService {
         this.inputGuard = inputGuard;
         this.invocationLogService = invocationLogService;
         this.modelCatalog = modelCatalog;
+        this.conversationMemory = conversationMemory;
     }
 
     /**
-     * 执行一次助手单轮对话。
+     * 执行一次助手对话。
      *
-     * @param userId  从已验证 JWT 解析出的内部用户编号
-     * @param message 用户消息原文
+     * @param userId         从已验证 JWT 解析出的内部用户编号
+     * @param message        用户消息原文
+     * @param conversationId 会话标识，可为空
      * @return 模型回答与调用元数据
-     * @throws BusinessException 输入非法、场景关闭、配额不足、Prompt 缺失或模型不可用时抛出
+     * @throws BusinessException 输入非法、场景关闭、配额不足、Prompt 缺失、会话不属于
+     *                          当前用户或模型不可用时抛出
      */
     @Override
-    public AiChatResponse chat(long userId, String message) {
+    public AiChatResponse chat(long userId, String message, String conversationId) {
         // 1. 输入防护必须在任何模型或配额操作之前，非法输入不消耗资源。
         String guardedInput = inputGuard.prepare(message);
         AiScene scene = AiScene.ASSISTANT;
@@ -140,13 +165,30 @@ public class AiChatServiceImpl implements AiChatService {
         String provider = modelCatalog.provider();
         String configuredModel = modelCatalog.model();
 
-        // 5. 发起模型调用。同步调用在当前请求线程完成，异常统一转成对外的 503。
+        // 5. 打开会话并装载历史。会话不可用时 sessionId 为 null，本轮按无上下文继续。
+        String sessionId = conversationMemory.openSession(userId, scene.getCode(), conversationId);
+        List<AiMemoryMessage> history = sessionId == null
+                ? List.of()
+                : conversationMemory.loadHistory(sessionId, userId);
+
+        // 6. 装配消息：系统指令 → 历史 → 本轮输入。历史中的用户消息已是模型视图，
+        //    原样入模即可保持输入边界成立；系统指令不入历史，每次由版本化 Prompt 注入。
+        List<Message> messages = new ArrayList<>(history.size() + 2);
+        messages.add(new SystemMessage(systemPrompt));
+        for (AiMemoryMessage item : history) {
+            messages.add(AiMemoryMessage.ROLE_USER.equals(item.role())
+                    ? new UserMessage(item.content())
+                    : new AssistantMessage(item.content()));
+        }
+        messages.add(new UserMessage(userPrompt));
+
+        // 7. 发起模型调用。同步调用在当前请求线程完成，异常统一转成对外的 503。
         long startedAt = System.nanoTime();
         ChatResponse response;
         try {
             response = aiChatClient.prompt()
-                    // 直接传 Message 而不是 system()/user() 字符串，避免用户输入中的花括号被模板渲染。
-                    .messages(new SystemMessage(systemPrompt), new UserMessage(userPrompt))
+                    // 直接传 Message 列表而不是 system()/user() 字符串，避免用户输入中的花括号被模板渲染。
+                    .messages(messages)
                     .call()
                     .chatResponse();
         } catch (RuntimeException exception) {
@@ -173,7 +215,7 @@ public class AiChatServiceImpl implements AiChatService {
             throw new BusinessException(AiErrorCode.MODEL_UNAVAILABLE);
         }
 
-        // 6. 先按实际用量回写配额。即使回答内容为空，模型调用已经计费，也必须计入。
+        // 8. 先按实际用量回写配额。即使回答内容为空，模型调用已经计费，也必须计入。
         AiTokenUsage usage = extractUsage(response);
         quotaService.recordUsage(userId, usage.totalTokens());
         String responseModel = resolveResponseModel(response, configuredModel);
@@ -188,14 +230,18 @@ public class AiChatServiceImpl implements AiChatService {
             throw new BusinessException(AiErrorCode.MODEL_UNAVAILABLE);
         }
 
-        // 7. 成功调用写审计，返回回答与可排查的配置元数据。
+        // 9. 回写会话：用户消息存模型视图（已包装），助手消息存原文。
+        //    写入失败不影响本轮回答，适配器内部只记录日志。
+        conversationMemory.appendTurn(sessionId, userId, userPrompt, answer);
+
+        // 10. 成功调用写审计，返回回答与可排查的配置元数据。
         invocationLogService.recordSuccess(
                 userId, scene.getCode(), provider, responseModel,
                 prompt.version(), usage, durationMs);
         log.info("AI 模型调用成功，scene={}，provider={}，model={}，promptVersion={}，totalTokens={}，durationMs={}",
                 scene.getCode(), provider, responseModel, prompt.version(), usage.totalTokens(), durationMs);
         return new AiChatResponse(
-                scene.getCode(), answer, provider, responseModel, prompt.version(),
+                scene.getCode(), sessionId, answer, provider, responseModel, prompt.version(),
                 usage.inputTokens(), usage.outputTokens(), usage.totalTokens(), durationMs);
     }
 
