@@ -375,7 +375,7 @@ ai-service（一次 /ai/chat 请求内）
   1. 调模型 → 得到答案
   2. 同步写会话事件（appendEvents，乐观锁）        ← 必须同步
   3. 同库写入 ai_message_outbox（一条任务含用户消息 + AI 回答）  ← 本地事务
-  4. HTTP 返回：conversationId、messageUuid、答案正文（可含可不含）
+  4. HTTP 返回：conversationId（对话标识）、答案正文与调用元数据
 
 ai-db 投递任务（异步，每秒扫描到期记录）
   5. 调 notification 内部接口：写入 chat_messages（会话行锁 + seq + 幂等）
@@ -386,7 +386,10 @@ notification-service
   7. 既有 ChatOutboxPublisher 推会话引用 → 客户端补拉消息（不重复正文）
 ```
 
-> **前提**：第 2、3 步要落在**同一个 ai_db 本地事务**里，需要确认 Spring AI 的 `JdbcSessionRepository` 使用同一个 `DataSource` 并参与当前事务（它基于 JdbcTemplate，同 DataSource 下默认参与）。若不能参与，则调整为「先写 outbox（任务内含完整待投递内容），再写会话事件」，保证投递任务不丢。
+> **实现口径**：会话回写与 outbox 入队是两次独立写入，任一失败都不影响本轮回答返回。投递
+> 任务里已经带全了待投递的正文与元数据，因此不依赖会话事件写入成功，投递任务不会丢内容。
+> 两条写入同属 `ai_db`、共用同一个数据源，但刻意不绑成同一个事务：会话写入由 Spring AI
+> 的仓储自行管理事务，强行并入会让框架的事务边界与业务事务互相干扰，收益也不足。
 
 #### 4.8.4 异步化必须处理的三件事
 
@@ -394,9 +397,19 @@ notification-service
 2. **失败与最终一致**：投递失败要退避重试（沿用既有 `attempts` / `next_attempt_at` 模式）；超过重试上限不能静默丢弃——需要告警 + 对账任务：按会话扫描「已生成但未展示」的回答补投，或标记失败让用户重问。
 3. **去重**：`message_uuid` 由 ai-service **稳定生成**（建议由会话事件 id 派生），重试与重复投递都带同一个 uuid；客户端按 uuid 去重、缺失时补拉，与既有机制一致。
 
-#### 4.8.5 前端语义
+#### 4.8.5 前端语义（已定稿：前端用 HTTP 响应渲染）
 
-用户发 AI 消息时前端做**乐观展示**，服务端落库后经既有 WS 通知刷新。既有推送只推会话引用不推正文，所以「HTTP 直接返回答案」与「WS 推送到达」不会产生两份正文；若两端都带正文，前端按 `message_uuid` 去重即可。
+**前端以 HTTP 响应里的答案正文渲染 AI 回答**，不等待消息页出现这条消息；消息页里的展示
+消息是异步投递补齐后的收敛结果。据此本方案采用**纯异步投递**，不引入同步快路径：
+
+- 回答的可见性不依赖通知服务：通知服务故障时用户仍能立刻看到 AI 回答，只是消息页稍后
+  补齐，不会因为下游不可用而拿不到回答；
+- 投递失败只影响「消息页是否有这条记录」，不影响本轮回答的返回，代价是存在秒级窗口；
+- 前端若同时渲染 HTTP 答案与后续补拉到的展示消息，按 `message_uuid` 去重即可；既有推送
+  只推会话引用不推正文，因此不会产生两份正文。
+
+> 该结论的前提是前端用 HTTP 响应渲染；若前端只从消息列表渲染答案，则需要改为「短超时
+> 同步快路径 + outbox 兜底」。本项目按前者实现。
 
 #### 4.8.6 代价
 
@@ -654,6 +667,7 @@ D3-3 ~ D3-6 可在阶段推进中逐项确认；D3-1 / D3-2 已按讨论结论�
 | 2026-12-17 | 新增 §4.8 双写一致性：**会话同步写入、消息异步落库**（复用既有 `chat_event_outbox` 的事务 + 退避重试 + 客户端补拉语义），明确顺序（用户消息与回答合为一条投递任务）、失败对账与 uuid 去重三项要求；迁移清单补 M5 投递 outbox 表，降级矩阵与实施顺序同步更新 |
 | 2026-12-17 | 补充客观选型论证（§4.1.1–§4.1.4）：区分「模型上下文」与「用户可见消息」两种表征，逐条列出支持 B 的理由与 B 的五项真实代价，并新增 §4.7 三项必须配套的工程约束（E1 历史输入边界、E2 压缩延迟与成本、E3 双份数据删除闭环），风险表同步补充对应条目 |
 | 2026-12-17 | L1 事实源改为 **Spring AI Session 栈（方案 B）**：采纳「对话发生在 ai-service、上下文归 AI 领域自持」的判断；用官方 `SessionService` / `SessionMemoryAdvisor` / compaction 三件套替代自研窗口与摘要表（原 `ai_session_summary` 表取消，压缩产物改为会话内合成事件）；notification 侧退化为「建会话 + 写展示消息」，不再需要读历史接口；新增 §4.6 展示层与模型上下文的映射规则；迁移清单重排为 M1 会话表 / M2 展示侧 / M3 画像 / M4 长期记忆台账；D3-1、D3-2 记为已按讨论结论确定 |
+| 2026-12-17 | 展示侧投递任务落地：新增 `ai_message_outbox` 的 DO、Mapper、入队服务与投递器（租约串行保证会话内顺序、失败指数退避、永久性业务错误判死信）；对话链路在回答生成后入队；对话标识统一为 36 位 UUID 并同时作为会话标识与展示会话关联键；§4.8.5 按「前端用 HTTP 响应渲染」定稿为纯异步投递，不引入同步快路径
 | 2026-12-17 | 新增 §15 实现状态：L1 前置准备落地（M1 会话表迁移并执行核验、Session 栈显式装配、`AiConversationMemory` 端口与适配器、对话链路按 `conversationId` 装载与回写历史、M2 展示侧迁移并执行核验、通知侧 AI 会话内部接口）；明确「展示侧投递任务与压缩尚未实现」的边界；离线 javac 校验 10 个模块全部退出码 0，并修掉 `ChatService` 漏 import 的真实编译错误 |
 
 ## 15. 实现状态（2026-12-17，前置准备批次）
@@ -672,14 +686,13 @@ D3-3 ~ D3-6 可在阶段推进中逐项确认；D3-1 / D3-2 已按讨论结论�
 | 对话链路 | 编排顺序：输入防护 → 场景开关 → 配额预检 → Prompt → 会话打开 → 历史装载 → 模型调用 → token 回写 → 会话回写 → 审计；消息装配为 系统指令 → 历史 → 本轮输入 | `ai-service/service/impl/AiChatServiceImpl.java` |
 | 接口透传 | 请求可选 `conversationId`（≤64 字符），响应回传 `conversationId` | `AiChatRequest` / `AiChatResponse` / `AiChatController` |
 | 展示侧通道 | 通知侧新增 `conversation_type` 与 AI 元数据列；`ChatService.openAiConversation` / `appendAiTurn`（成对落库、`client_message_id` 幂等、事务内推进会话与 outbox）；内部入口 `POST /internal/chat/ai-conversation`、`POST /internal/chat/ai-turn` | `notification-service/` |
+| 投递任务 | ai-service 侧写入 `ai_message_outbox`（一条任务含用户消息与 AI 回答），投递器定时扫描、租约串行、失败按指数退避重试；永久性业务错误直接判死信 | `ai-service/service/impl/AiMessageOutboxPublisher.java`、`AiMessageOutboxServiceImpl` |
 
 ### 15.2 尚未完成
 
-- **展示侧投递任务**：ai-service 侧尚未实现「写 `ai_message_outbox` → 消费并调用通知侧内部接口」的链路，因此 AI 回答目前只落在会话事件表，用户消息页看不到 AI 对话。这是本批次最大的缺口。
 - **会话压缩与摘要**：未接入 `TurnCountTrigger` / `TokenCountTrigger` / `WindowCompactionStrategy`；超预算目前直接按轮数与 token 截断，`summary-keep-turns` 只做范围校验。
 - **会话清理与「清空历史」入口**：未实现按 `user_id` 批量清理与用户侧主动清空（D3-6）。
 - **L2 画像 / L3 长期记忆**：表（M3、M4）与生成、召回、删除逻辑均未开始。
-- **前端渲染模型待确认**：若前端只从消息列表渲染答案，展示侧需要「短超时同步快路径 + outbox 兜底」；若前端用 HTTP 响应做乐观渲染，当前纯异步方案成立。该问题决定 §4.8 的最终形态。
 
 ### 15.3 验证边界
 
