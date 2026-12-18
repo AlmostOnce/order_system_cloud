@@ -6,8 +6,8 @@
 > 升级方案见 [`docs/operations/upgrade/SPRING_BOOT_4_UPGRADE.md`](../../operations/upgrade/SPRING_BOOT_4_UPGRADE.md)。
 > 全部候选场景（S1–S18）、优先级建议与明确不建议的用途见 [`AI_SCENARIO_CATALOG.md`](AI_SCENARIO_CATALOG.md)。
 > **向量库已选型 Milvus（2026-12-17）**：决定与实施方式见 [`ADR-0001`](../../architecture/decisions/ADR-0001-milvus-vector-store.md)；
-> `ai-service` 已引入 `spring-ai-starter-vector-store-milvus` 并完成连接与集合初始化配置（Milvus 2.6.28，1024 维，HNSW + COSINE，集合 `ai_menu_vectors_v1`）。
-> **菜单向量链路已落地（2026-12-17）**：本地 Ollama `batiai/qwen3-embedding:0.6b` + Spring AI `VectorStore`（Milvus）实现菜单商品向量同步与语义检索（`/ai/vectors/menu/sync`、`/ai/vectors/menu/search`），登记表 `ai_vector_document` 支撑幂等差量同步，启动/定时对账同步；混合检索与 RAG 仍未实现。详见 `ai-service/README.md`。
+> `ai-service` 已引入 `spring-ai-starter-vector-store-milvus` 并完成连接与集合初始化配置（Milvus 2.6.28，1024 维，HNSW + COSINE，集合 `ai_menu_vectors_v2`）。
+> **菜单向量链路已落地（2026-12-17；2026-12-18 换官方 embedding 模型并切集合 v2）**：本地 Ollama 官方 `qwen3-embedding:0.6b` + Spring AI `VectorStore`（Milvus）实现菜单商品向量同步与语义检索（`/ai/vectors/menu/sync`、`/ai/vectors/menu/search`），登记表 `ai_vector_document` 支撑幂等差量同步，启动/定时对账同步；混合检索与 RAG 仍未实现。详见 `ai-service/README.md`。
 > **记忆方案尚未决定**。工具调用、多轮记忆、流式、RAG 与混合检索均未实现。
 > 注：本文 §4 S1-B、§5.3、§5.5.2、§6、§8 等关于使用 ES `dense_vector` / `ElasticsearchVectorStore` 的段落是选型前的历史设计，
 > 已被 ADR-0001 取代：**Milvus 负责向量，ES 只保留关键词检索**，不再给菜品索引加向量字段。
@@ -362,7 +362,7 @@ spring:
           model: qwen3:8b
       embedding:
         options:
-          model: batiai/qwen3-embedding:0.6b
+          model: qwen3-embedding:0.6b
 ```
 
 ```yaml
@@ -398,19 +398,23 @@ spring:
 
 #### 5.5.2 Embedding 固定本地，索引永不重建
 
-**决策：Embedding 固定使用本地 `batiai/qwen3-embedding:0.6b`（1024 维），开发与生产一致，不随 LLM 切换。**
+**决策：Embedding 固定使用本地 `qwen3-embedding:0.6b`（1024 维），开发与生产一致，不随 LLM 切换。**
+
+2026-12-18 由社区转包 `batiai/qwen3-embedding:0.6b` 切换为 Ollama 官方包：两者维度同为 1024，
+但量化精度不同、向量空间互不兼容，因此按「新建集合 → 全量重算 → 切换」处理，集合默认名由
+`ai_menu_vectors_v1` 切到 `ai_menu_vectors_v2`，旧集合在校验通过后删除。
 
 | 理由 | 说明 |
 |---|---|
 | 模型规模小 | 约 0.6B 参数、约 0.5GB，与 LLM 不在一个量级 |
 | 任务确定性高 | 一次前向传播出向量，不逐 token 生成，单条延迟几十毫秒 |
-| 质量差距小 | 中文检索场景 `batiai/qwen3-embedding:0.6b` 与 `text-embedding-v4` 差距有限 |
+| 质量差距小 | 中文检索场景 `qwen3-embedding:0.6b` 与 `text-embedding-v4` 差距有限 |
 | 索引稳定 | 固定模型 = 向量空间不变 = 索引永不重建 |
 
 **代价（必须接受）**：生产环境也要部署 Ollama。即使 LLM 切到云端，只要语义检索在用，Ollama
 就不能撤——它承担 embedding。好消息是该模型很小，可与本地 LLM 共用同一个 Ollama 实例。
 
-**为什么不能随便换**：即使 `batiai/qwen3-embedding:0.6b` 与 `text-embedding-v4` 都是 1024 维，向量空间也不同——
+**为什么不能随便换**：即使 `qwen3-embedding:0.6b` 与 `text-embedding-v4` 都是 1024 维，向量空间也不同——
 用 A 建的索引、用 B 查询会得到错误结果。若将来确需更换，必须走
 「新建索引 → 全量重算 → 别名切换」，沿用 `menu-products-current` 的切换习惯。
 
@@ -706,7 +710,7 @@ WebSocket 的端到端链路，均需在前置阶段与 P0 阶段逐项验证。
 - **向量库已选型 Milvus（2026-12-17）**：独立向量库，本地开发采用官方单容器 standalone 模式（内嵌 etcd + 本地存储），
   `ai-service` 已接入 Spring AI 2.1.0 Milvus starter；ES 继续只做关键词检索，不加 `dense_vector`。
   详见 [ADR-0001](../../architecture/decisions/ADR-0001-milvus-vector-store.md)。菜单商品向量同步与纯向量语义检索已落地
-  （`ai-service` + 本机 Ollama `batiai/qwen3-embedding:0.6b` + 集合 `ai_menu_vectors_v1`），RAG、混合检索与用户隔离记忆仍未实现。
+  （`ai-service` + 本机 Ollama `qwen3-embedding:0.6b` + 集合 `ai_menu_vectors_v2`），RAG、混合检索与用户隔离记忆仍未实现。
 - **记忆拆分**：近 N 轮对话上下文属于会话状态，可用 MySQL 或现有 `notification_db` 消息表；跨会话长期偏好若需语义检索才需要按用户隔离的向量索引，不能与菜品公共索引混用。分层设计方案已成文，见 [记忆分层设计与实施计划](../../plans/ai/AI_MEMORY_PLAN.md)，其中 L1 事实源选型（聊天通道复用 vs Spring AI Session 栈）与写入白名单等子项待拍板。
 - 未实现：`@Tool` 只读业务工具、多轮上下文、流式 SSE、降级链、S1-A 查询理解、Prompt / 场景管理接口、反馈接口、角色细分权限。
 - 设计稿 5.5 的 `spring.ai.*.chat.options.model` 属性在 Spring AI 2.1.0 已扁平化为 `spring.ai.*.chat.model`；实际配置以 `ai-service/application.yml` 为准。
