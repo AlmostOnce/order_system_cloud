@@ -1,5 +1,6 @@
 package com.hbue.ordering.recommendation.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.recommendation.client.RecommendationStatisticsClient;
 import com.hbue.ordering.recommendation.mapper.RecommendationHotProductMapper;
 import com.hbue.ordering.recommendation.model.RecommendationHotProductDO;
@@ -16,7 +17,9 @@ import java.util.Set;
  * 原子替换统计服务销量榜本地投影，源端故障不会清空上次可用榜单。
  */
 @Service
-public class RecommendationHotSalesWriterImpl implements RecommendationHotSalesWriter {
+public class RecommendationHotSalesWriterImpl
+        extends ServiceImpl<RecommendationHotProductMapper, RecommendationHotProductDO>
+        implements RecommendationHotSalesWriter {
     private final RecommendationHotProductMapper hotProducts;
 
     /**

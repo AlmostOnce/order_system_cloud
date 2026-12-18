@@ -1,5 +1,6 @@
 package com.hbue.ordering.product.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import tools.jackson.databind.node.JsonNodeFactory;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
@@ -40,11 +41,14 @@ import java.util.stream.Collectors;
  * 对窗口启用状态、菜品所属窗口、售卖状态和分类启用状态进行数据库核验。
  * 核价结果不使用菜单缓存，布隆过滤器只排除确定不存在的菜品 ID，不能替代数据库校验。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-09-28
  */
 @Service
-public class ProductQuoteServiceImpl implements ProductQuoteService {
+public class ProductQuoteServiceImpl extends ServiceImpl<ProductMapper, ProductDO> implements ProductQuoteService {
 
     /**
      * 单次核价允许的最大菜品数量。

@@ -1,5 +1,7 @@
 package com.hbue.ordering.notification.model;
 
+import com.baomidou.mybatisplus.annotation.TableName;
+
 import java.time.LocalDateTime;
 
 /**
@@ -11,9 +13,14 @@ import java.time.LocalDateTime;
  * <p>本对象只在通知服务内部使用，不直接返回给客户端；对外展示使用
  * {@code NotificationPreferenceVO}，避免暴露内部用户编号。</p>
  *
+ * <p>表名通过 {@code @TableName} 显式声明：服务层继承 MyBatis-Plus 的通用能力后，
+ * 通用查询会按该表名拼装 SQL。本表以 {@code (user_id, category)} 为业务唯一键，
+ * 没有单列主键，因此只声明表名，不声明 {@code @TableId}。</p>
+ *
  * @author order-system
  * @date 2026-11-24
  */
+@TableName("notification_preferences")
 public class NotificationPreferenceDO {
 
     /**

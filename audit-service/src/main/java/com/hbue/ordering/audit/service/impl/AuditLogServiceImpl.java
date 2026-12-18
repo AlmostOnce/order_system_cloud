@@ -1,5 +1,6 @@
 package com.hbue.ordering.audit.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -34,11 +35,16 @@ import java.util.List;
  * {@code WHERE}，参数一律绑定。唯一保留手写片段的是关键词模糊匹配，因为需要
  * 对 {@code %} {@code _} 做转义，而 MP 的 {@code like()} 不转义。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-12-01
  */
 @Service
-public class AuditLogServiceImpl implements AuditLogService {
+public class AuditLogServiceImpl
+        extends ServiceImpl<ManagementAuditLogMapper, ManagementAuditLogDO>
+        implements AuditLogService {
 
     /**
      * 本类日志对象。

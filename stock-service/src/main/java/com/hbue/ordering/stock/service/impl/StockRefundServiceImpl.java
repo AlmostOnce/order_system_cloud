@@ -1,5 +1,6 @@
 package com.hbue.ordering.stock.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.stock.api.dto.StockRefundRequest;
@@ -21,9 +22,12 @@ import java.time.LocalDateTime;
 
 /**
  * 部分退款回补与库存流水及MQ Outbox同库提交，原订单关联可防止多次退款累计超补。
+ *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
  */
 @Service
-public class StockRefundServiceImpl implements StockRefundService {
+public class StockRefundServiceImpl extends ServiceImpl<StockMapper, StockDO> implements StockRefundService {
     private static final Logger LOG = LoggerFactory.getLogger(StockRefundServiceImpl.class);
     private final StockMapper stocks;
     private final StockFlowMapper flows;

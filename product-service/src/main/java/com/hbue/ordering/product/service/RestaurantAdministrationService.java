@@ -1,5 +1,7 @@
 package com.hbue.ordering.product.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.product.model.RestaurantDO;
 import com.hbue.ordering.product.dto.request.RestaurantSaveRequest;
 import com.hbue.ordering.product.vo.RestaurantAdminVO;
 
@@ -13,10 +15,13 @@ import java.util.List;
  * 自己餐厅的名称、位置、电话、门面图与公告。餐厅是公开资源，越权统一返回 403；
  * 无效 ID、资源不存在及停用约束冲突分别按 400、404、409 业务错误返回。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-10-13
  */
-public interface RestaurantAdministrationService {
+public interface RestaurantAdministrationService extends IService<RestaurantDO> {
 
     /**
      * 查询操作者范围内的餐厅，包括已停用餐厅。

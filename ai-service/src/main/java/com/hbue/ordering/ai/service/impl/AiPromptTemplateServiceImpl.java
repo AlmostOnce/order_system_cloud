@@ -1,5 +1,6 @@
 package com.hbue.ordering.ai.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.ai.mapper.AiPromptTemplateMapper;
 import com.hbue.ordering.ai.model.AiPromptTemplateDO;
 import com.hbue.ordering.ai.service.AiPromptTemplateService;
@@ -17,11 +18,16 @@ import org.springframework.stereotype.Service;
  * 本类只做空值与正文校验。取不到时抛出配置缺失错误码，调用方据此决定隐藏入口或走
  * 非 AI 路径，不会带着空系统指令调用模型。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-12-17
  */
 @Service
-public class AiPromptTemplateServiceImpl implements AiPromptTemplateService {
+public class AiPromptTemplateServiceImpl
+        extends ServiceImpl<AiPromptTemplateMapper, AiPromptTemplateDO>
+        implements AiPromptTemplateService {
 
     /**
      * 日志对象；只记录编码和错误事实，不记录 Prompt 正文。

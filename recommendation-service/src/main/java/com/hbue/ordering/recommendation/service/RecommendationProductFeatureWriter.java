@@ -1,13 +1,18 @@
 package com.hbue.ordering.recommendation.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.recommendation.model.RecommendationProductFeatureDO;
 import com.hbue.ordering.product.api.dto.ProductRecommendationDocument;
 
 import java.util.List;
 
 /**
  * 将商品服务确认的完整展示事实事务性写入推荐商品读模型。
+ *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
  */
-public interface RecommendationProductFeatureWriter {
+public interface RecommendationProductFeatureWriter extends IService<RecommendationProductFeatureDO> {
     /**
      * 原子替换一个窗口的完整商品快照并撤下上游未返回的旧商品。
      *

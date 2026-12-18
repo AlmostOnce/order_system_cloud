@@ -1,7 +1,9 @@
 package com.hbue.ordering.notification.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
 import com.hbue.ordering.notification.dto.NotificationPreferenceUpdateRequest;
 import com.hbue.ordering.notification.model.NotificationCategory;
+import com.hbue.ordering.notification.model.NotificationPreferenceDO;
 import com.hbue.ordering.notification.vo.NotificationPreferenceVO;
 
 import java.util.List;
@@ -16,7 +18,7 @@ import java.util.List;
  * @author order-system
  * @date 2026-11-24
  */
-public interface NotificationPreferenceService {
+public interface NotificationPreferenceService extends IService<NotificationPreferenceDO> {
 
     /**
      * 查询当前用户的全部通知分类开关。

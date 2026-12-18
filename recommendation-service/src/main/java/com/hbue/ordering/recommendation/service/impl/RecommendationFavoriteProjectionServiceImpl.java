@@ -1,5 +1,6 @@
 package com.hbue.ordering.recommendation.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.recommendation.mapper.RecommendationFavoriteStateMapper;
 import com.hbue.ordering.recommendation.messaging.FavoriteChangedMessage;
 import com.hbue.ordering.recommendation.model.RecommendationFavoriteStateDO;
@@ -15,7 +16,9 @@ import java.util.regex.Pattern;
  * 应用收藏当前态及取消墓碑；乱序时按 Outbox 自增编号比较而不是按时间猜测。
  */
 @Service
-public class RecommendationFavoriteProjectionServiceImpl implements RecommendationFavoriteProjectionService {
+public class RecommendationFavoriteProjectionServiceImpl
+        extends ServiceImpl<RecommendationFavoriteStateMapper, RecommendationFavoriteStateDO>
+        implements RecommendationFavoriteProjectionService {
     private static final Pattern EVENT_ID = Pattern.compile("favorite:([1-9][0-9]{0,18})");
     private final RecommendationFavoriteStateMapper states;
 

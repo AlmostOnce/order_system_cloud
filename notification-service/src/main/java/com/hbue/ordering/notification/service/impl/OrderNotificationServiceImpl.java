@@ -1,5 +1,7 @@
 package com.hbue.ordering.notification.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.hbue.ordering.notification.model.NotificationDO;
 import com.hbue.ordering.notification.mapper.NotificationMapper;
 import com.hbue.ordering.notification.messaging.OrderNotificationEvent;
 import com.hbue.ordering.notification.model.NotificationCategory;
@@ -21,9 +23,14 @@ import java.util.UUID;
 /**
  * 订单状态事件落库服务。数据库唯一约束吸收MQ重投，只有本地通知事务提交后才尝试在线提示。
  * 实时推送失败保留数据库通知，用户可通过历史和未读查询补齐，不撤销已经发生的订单事实。
+ *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
  */
 @Service
-public class OrderNotificationServiceImpl implements OrderNotificationService {
+public class OrderNotificationServiceImpl
+        extends ServiceImpl<NotificationMapper, NotificationDO>
+        implements OrderNotificationService {
     private final NotificationMapper repository;
     private final NotificationSocketBus socketBus;
     private final NotificationPreferenceService preferences;

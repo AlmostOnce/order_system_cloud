@@ -1,5 +1,7 @@
 package com.hbue.ordering.notification.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.notification.model.ChatConversationDO;
 import com.hbue.ordering.notification.dto.AiChatTurnRequest;
 import com.hbue.ordering.notification.dto.ChatSendRequest;
 import com.hbue.ordering.notification.vo.ChatConversationVO;
@@ -8,8 +10,11 @@ import com.hbue.ordering.notification.vo.ChatPageVO;
 
 /**
  * 聊天应用服务契约。调用方只传认证后的内部用户编号，不能采信客户端发送人、角色或窗口归属。
+ *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
  */
-public interface ChatService {
+public interface ChatService extends IService<ChatConversationDO> {
     /**
      * 显式点击联系商家后获取或创建会话。先验证真实订单与用户归属，再依赖订单唯一索引解决并发；支付本身不触发创建。
      */

@@ -1,5 +1,6 @@
 package com.hbue.ordering.notification.mapper;
 
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.hbue.ordering.notification.model.SystemConversationDO;
 import org.apache.ibatis.annotations.*;
 
@@ -17,7 +18,7 @@ import java.util.List;
  * @date 2026-11-26
  */
 @Mapper
-public interface SystemConversationMapper {
+public interface SystemConversationMapper extends BaseMapper<SystemConversationDO> {
 
     /**
      * 确保会话存在：首次打开消息页时创建订单中心会话，即使还没有通知也常驻。

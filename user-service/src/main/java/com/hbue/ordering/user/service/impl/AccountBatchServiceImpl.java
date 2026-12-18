@@ -1,5 +1,6 @@
 package com.hbue.ordering.user.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.core.role.RoleCode;
@@ -32,11 +33,14 @@ import java.util.Objects;
  * 其余行继续，最终逐行返回结果。整个过程不使用跨行事务：批量操作的目标就是逐行
  * 可报告，单行失败不应回滚已经成功的行。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-12-04
  */
 @Service
-public class AccountBatchServiceImpl implements AccountBatchService {
+public class AccountBatchServiceImpl extends ServiceImpl<UserMapper, UserDO> implements AccountBatchService {
 
     /**
      * 账号状态：启用。

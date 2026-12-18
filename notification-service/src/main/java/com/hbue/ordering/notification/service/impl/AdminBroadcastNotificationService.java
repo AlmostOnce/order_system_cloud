@@ -1,5 +1,7 @@
 package com.hbue.ordering.notification.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.hbue.ordering.notification.model.NotificationDO;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.notification.dto.BroadcastNotificationRequest;
@@ -27,11 +29,14 @@ import java.util.Set;
  * <p>不在本类上声明事务：每个收件人由写入器各自落库，个别失败不会回滚整批。
  * 调用方按 500 人分片，失败分片可在审计后按同批次号重试，已被写入的收件人自动跳过。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-12-04
  */
 @Service
-public class AdminBroadcastNotificationService {
+public class AdminBroadcastNotificationService extends ServiceImpl<NotificationMapper, NotificationDO> {
 
     /** 当前类日志对象。 */
     private static final Logger log = LoggerFactory.getLogger(AdminBroadcastNotificationService.class);

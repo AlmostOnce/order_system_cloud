@@ -1,5 +1,6 @@
 package com.hbue.ordering.user.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
@@ -24,9 +25,12 @@ import java.util.Set;
 
 /**
  * 模拟充值仍保留真实记账的一致性与幂等性，不调用第三方支付。
+ *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
  */
 @Service
-public class UserWalletServiceImpl implements UserWalletService {
+public class UserWalletServiceImpl extends ServiceImpl<UserMapper, UserDO> implements UserWalletService {
     private static final BigDecimal MAX_RECHARGE = new BigDecimal("10000.00");
     private final UserMapper userMapper;
     private final BalanceRecordMapper recordMapper;

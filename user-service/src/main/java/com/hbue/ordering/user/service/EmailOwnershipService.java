@@ -1,5 +1,7 @@
 package com.hbue.ordering.user.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.user.model.UserDO;
 import com.hbue.ordering.user.api.vo.EmailEnrollmentChallengeVO;
 import com.hbue.ordering.user.api.vo.EmailRegistrationGrantVO;
 
@@ -12,10 +14,13 @@ import com.hbue.ordering.user.api.vo.EmailRegistrationGrantVO;
  * <p>凭据一次性使用：注册凭据在注册成功后立即消费，绑定凭据与用户当前 {@code credentialVersion}
  * 绑定，密码变更后旧凭据自动失效，避免被盗凭据在改密后继续生效。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-11-20
  */
-public interface EmailOwnershipService {
+public interface EmailOwnershipService extends IService<UserDO> {
 
     /**
      * 发送注册验证码，邮箱已被占用时直接拒绝。

@@ -1,5 +1,6 @@
 package com.hbue.ordering.ai.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.ai.dto.AiMessageOutboxCommand;
 import com.hbue.ordering.ai.mapper.AiMessageOutboxMapper;
 import com.hbue.ordering.ai.model.AiMessageOutboxDO;
@@ -20,11 +21,16 @@ import java.util.UUID;
  * <p>正文按列宽截断：投递表的用户提问列上限 1000 字符、回答列上限 2000 字符，
  * 通知侧也有同样的列宽与截断规则，两端都截断可以避免超长内容在插入时报错。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-12-17
  */
 @Service
-public class AiMessageOutboxServiceImpl implements AiMessageOutboxService {
+public class AiMessageOutboxServiceImpl
+        extends ServiceImpl<AiMessageOutboxMapper, AiMessageOutboxDO>
+        implements AiMessageOutboxService {
 
     /**
      * 日志对象。只记录标识与异常类型，不记录对话正文。

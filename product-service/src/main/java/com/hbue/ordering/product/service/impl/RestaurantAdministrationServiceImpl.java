@@ -1,5 +1,6 @@
 package com.hbue.ordering.product.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
@@ -33,11 +34,15 @@ import java.util.List;
  * 与调整；餐厅经理只能维护自己餐厅的名称、位置、电话、门面图与公告。
  * 餐厅属于公开资源，越权统一返回 403（不隐藏存在性）。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-10-13
  */
 @Service
 public class RestaurantAdministrationServiceImpl
+        extends ServiceImpl<RestaurantMapper, RestaurantDO>
         implements RestaurantAdministrationService {
 
     /**

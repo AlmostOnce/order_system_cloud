@@ -1,6 +1,8 @@
 package com.hbue.ordering.product.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
 import com.hbue.ordering.product.dto.request.HomeAnnouncementSaveRequest;
+import com.hbue.ordering.product.model.HomeAnnouncementDO;
 import com.hbue.ordering.product.vo.HomeAnnouncementAdminVO;
 import com.hbue.ordering.product.vo.HomeAnnouncementVO;
 
@@ -12,10 +14,14 @@ import java.util.List;
  * <p>学生端只读取"当前应展示的一条"公告；管理端负责草稿、发布、编辑和下线。
  * 是否生效完全由服务端按状态与时间窗口判断，客户端不做二次筛选。</p>
  *
+ * <p>公告是单表聚合，接口继承 {@link IService} 以复用 MyBatis-Plus 的基础单表能力；
+ * 状态流转（草稿/发布/下线）与删除前置校验仍只由本接口的领域方法保证，调用方不要用
+ * 通用 {@code removeById} 绕过「发布中不能删除」等业务约束。</p>
+ *
  * @author order-system
  * @date 2026-11-26
  */
-public interface HomeAnnouncementService {
+public interface HomeAnnouncementService extends IService<HomeAnnouncementDO> {
 
     /**
      * 查询学生端首页当前应展示的公告。

@@ -1,5 +1,7 @@
 package com.hbue.ordering.stock.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.stock.model.StockDO;
 import com.hbue.ordering.stock.api.dto.StockBatchQueryRequest;
 import com.hbue.ordering.stock.api.dto.StockDeductRequest;
 import com.hbue.ordering.stock.api.dto.StockRestoreRequest;
@@ -13,10 +15,13 @@ import java.util.List;
  * <p>对外只服务于内部调用：下单时扣减、取消/退款时回补、按档口菜品查询快照。
  * 所有写操作都在数据库事务内完成，并保证「同一业务单据同一菜品只生效一次」。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-10-19
  */
-public interface StockService {
+public interface StockService extends IService<StockDO> {
 
     /**
      * 通过一次数据库查询复核推荐候选，最多50个不同档口菜品组合；内部调用同样校验边界。

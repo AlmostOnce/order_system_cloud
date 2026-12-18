@@ -1,5 +1,6 @@
 package com.hbue.ordering.notification.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.notification.dto.NotificationPreferenceUpdateRequest;
@@ -31,7 +32,9 @@ import java.util.Map;
  * @date 2026-11-24
  */
 @Service
-public class NotificationPreferenceServiceImpl implements NotificationPreferenceService {
+public class NotificationPreferenceServiceImpl
+        extends ServiceImpl<NotificationPreferenceMapper, NotificationPreferenceDO>
+        implements NotificationPreferenceService {
 
     /**
      * 通知偏好数据访问。

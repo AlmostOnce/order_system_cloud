@@ -1,5 +1,7 @@
 package com.hbue.ordering.notification.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.notification.model.NotificationDO;
 import com.hbue.ordering.notification.vo.NotificationConversationVO;
 import com.hbue.ordering.notification.vo.NotificationPageVO;
 
@@ -7,8 +9,11 @@ import java.util.List;
 
 /**
  * 本人通知查询与阅读契约。接口只操作认证用户的通知，不提供跨用户批量已读入口。
+ *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
  */
-public interface NotificationService {
+public interface NotificationService extends IService<NotificationDO> {
     /**
      * 按当前用户可访问范围查询游标页。游标属于其他用户时拒绝；额外取一条判断下一页，避免加载全部记录。
      */

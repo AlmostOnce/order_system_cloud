@@ -1,5 +1,6 @@
 package com.hbue.ordering.stock.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.stock.api.dto.StockBatchQueryRequest;
@@ -44,11 +45,14 @@ import java.util.Set;
  * <p>Redis 只做加速：访问异常或快照缺失时退化为纯数据库扣减，
  * 数据库事务失败时补偿已预扣的快照，快照与数据库的漂移由定时对账修正。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-10-19
  */
 @Service
-public class StockServiceImpl implements StockService {
+public class StockServiceImpl extends ServiceImpl<StockMapper, StockDO> implements StockService {
 
     /**
      * 推荐展示前的数据库库存复核；只读快照不使用Redis预扣数据，也不预留可售份数。

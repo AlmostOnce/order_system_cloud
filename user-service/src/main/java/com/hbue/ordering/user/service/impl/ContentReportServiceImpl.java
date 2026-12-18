@@ -1,5 +1,6 @@
 package com.hbue.ordering.user.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.response.ApiResponse;
@@ -41,11 +42,16 @@ import java.util.Set;
  * 写入与通知放在同一事务：通知失败则举报回滚，用户重试时由唯一键与通知幂等键收敛，
  * 不会出现"举报记了但管理员没收到"的半状态。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-12-03
  */
 @Service
-public class ContentReportServiceImpl implements ContentReportService {
+public class ContentReportServiceImpl
+        extends ServiceImpl<ContentReportMapper, ContentReportDO>
+        implements ContentReportService {
 
     private static final Logger log = LoggerFactory.getLogger(ContentReportServiceImpl.class);
 

@@ -1,5 +1,6 @@
 package com.hbue.ordering.order.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.core.scope.DataScopeService;
@@ -31,11 +32,14 @@ import java.util.List;
  *
  * <p>频控键按操作者而非 IP 计数：取餐码只有 6 位，必须限制单个账号的尝试次数才能防止穷举。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-10-18
  */
 @Service
-public class OrderPickupServiceImpl implements OrderPickupService {
+public class OrderPickupServiceImpl extends ServiceImpl<OrderMapper, OrderDO> implements OrderPickupService {
 
     /**
      * 订单查询。

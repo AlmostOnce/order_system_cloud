@@ -1,5 +1,6 @@
 package com.hbue.ordering.ai.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.ai.mapper.AiInvocationLogMapper;
 import com.hbue.ordering.ai.model.AiInvocationLogDO;
 import com.hbue.ordering.ai.model.AiTokenUsage;
@@ -18,11 +19,16 @@ import org.springframework.stereotype.Service;
  *
  * <p>按数据库列宽截断字符串，避免超长模型名或请求标识导致整条审计写入失败。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-12-17
  */
 @Service
-public class AiInvocationLogServiceImpl implements AiInvocationLogService {
+public class AiInvocationLogServiceImpl
+        extends ServiceImpl<AiInvocationLogMapper, AiInvocationLogDO>
+        implements AiInvocationLogService {
 
     /**
      * 调用成功状态值。

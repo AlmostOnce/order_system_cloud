@@ -1,5 +1,6 @@
 package com.hbue.ordering.order.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
 import com.hbue.ordering.order.model.OrderDO;
 import com.hbue.ordering.order.model.OrderItemDO;
 
@@ -11,10 +12,13 @@ import java.util.List;
  * <p>封装需要明确事务边界的订单写操作，避免业务编排分别写订单头和明细造成部分提交；
  * 本接口只保证订单服务本地数据库写入原子性，不负责商品核价、用户授权或跨服务事务。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-09-28
  */
-public interface OrderPersistenceService {
+public interface OrderPersistenceService extends IService<OrderDO> {
     String ensurePickupCode(Long orderId, Long userId);
 
     boolean completeWithPickupCode(Long orderId, Integer expectedVersion, String code);

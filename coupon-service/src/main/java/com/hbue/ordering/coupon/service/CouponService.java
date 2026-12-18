@@ -1,5 +1,7 @@
 package com.hbue.ordering.coupon.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.coupon.model.CouponTemplateDO;
 import com.hbue.ordering.coupon.api.dto.CouponLockRequest;
 import com.hbue.ordering.coupon.api.dto.CouponPaidEvent;
 import com.hbue.ordering.coupon.api.vo.CouponLockVO;
@@ -11,8 +13,11 @@ import java.util.List;
 
 /**
  * 优惠券业务边界，聚合学生领取、管理状态变更和订单内部生命周期操作。
+ *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
  */
-public interface CouponService {
+public interface CouponService extends IService<CouponTemplateDO> {
     /**
      * 查询当前处于领取时段且仍有库存的模板。
      */

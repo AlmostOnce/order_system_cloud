@@ -1,5 +1,7 @@
 package com.hbue.ordering.user.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.user.model.UserDO;
 import com.hbue.ordering.user.dto.request.RechargeRequest;
 import com.hbue.ordering.user.vo.BalanceRecordPageVO;
 import com.hbue.ordering.user.vo.BalanceRecordVO;
@@ -14,10 +16,13 @@ import com.hbue.ordering.user.vo.UserProfileVO;
  * <p>流水使用 id 倒序游标分页，避免深分页随数据增长而变慢；类型筛选采用白名单，
  * 非法值直接拒绝而不是退化为全部流水。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-11-20
  */
-public interface UserWalletService {
+public interface UserWalletService extends IService<UserDO> {
 
     /**
      * 充值并返回本次流水。

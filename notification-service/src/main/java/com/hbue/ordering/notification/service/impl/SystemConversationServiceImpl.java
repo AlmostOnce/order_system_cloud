@@ -1,5 +1,7 @@
 package com.hbue.ordering.notification.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.hbue.ordering.notification.model.SystemConversationDO;
 import com.hbue.ordering.notification.mapper.NotificationMapper;
 import com.hbue.ordering.notification.mapper.SystemConversationMapper;
 import com.hbue.ordering.notification.service.SystemConversationService;
@@ -21,11 +23,16 @@ import java.util.List;
  * <p>未读数继续复用通知红点口径（受通知偏好影响），会话实体本身不冗余未读数，
  * 避免“单条已读”与会话计数出现双写不一致。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-11-26
  */
 @Service
-public class SystemConversationServiceImpl implements SystemConversationService {
+public class SystemConversationServiceImpl
+        extends ServiceImpl<SystemConversationMapper, SystemConversationDO>
+        implements SystemConversationService {
 
     /**
      * 订单中心会话类型。

@@ -1,5 +1,6 @@
 package com.hbue.ordering.order.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.order.feign.CartRestoreClient;
@@ -26,11 +27,14 @@ import org.springframework.stereotype.Service;
  * <p>本类同时是超时关单的唯一入口，MQ 延迟消息与数据库兜底扫描都走 {@link #expire(Long)}，
  * 保证两条链路复用同一套判定、回补与回灌逻辑，不会出现口径分叉。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-10-18
  */
 @Service
-public class OrderTimeoutServiceImpl implements OrderTimeoutService {
+public class OrderTimeoutServiceImpl extends ServiceImpl<OrderMapper, OrderDO> implements OrderTimeoutService {
 
     /**
      * 日志对象：回灌失败只记录动作与订单号，不打印订单内容或令牌。

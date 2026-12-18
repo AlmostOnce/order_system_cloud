@@ -1,5 +1,7 @@
 package com.hbue.ordering.order.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.hbue.ordering.order.model.OrderDO;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.core.scope.DataScopeService;
@@ -28,11 +30,14 @@ import java.util.Map;
  * <p>所有查询只读、无事务；范围查询失败会向上抛出 503，不会把失败降级为 0，
  * 因为 0 会被误读成「没有待办」。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-12-03
  */
 @Service
-public class OrderTodoSummaryServiceImpl implements OrderTodoSummaryService {
+public class OrderTodoSummaryServiceImpl extends ServiceImpl<OrderMapper, OrderDO> implements OrderTodoSummaryService {
 
     /**
      * 退款待审批状态：档口负责人处理。

@@ -1,5 +1,7 @@
 package com.hbue.ordering.payment.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.hbue.ordering.payment.model.OrderPaymentGateDO;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.payment.mapper.OrderPaymentGateMapper;
@@ -19,11 +21,16 @@ import java.util.function.Supplier;
  * <p>{@code ensure} 先补出闸门行再 {@code lock} 加行锁，避免两个并发请求都因"行不存在"而各插入
  * 一次的竞态；已被关闭时抛冲突异常让支付回调失败，由上游按幂等规则重试或人工核对。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-10-30
  */
 @Service
-public class PaymentOrderGateServiceImpl implements PaymentOrderGateService {
+public class PaymentOrderGateServiceImpl
+        extends ServiceImpl<OrderPaymentGateMapper, OrderPaymentGateDO>
+        implements PaymentOrderGateService {
 
     /**
      * 闸门状态数据访问。

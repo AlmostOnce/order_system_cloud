@@ -1,5 +1,6 @@
 package com.hbue.ordering.user.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.redis.RedisOperationsService;
@@ -26,11 +27,14 @@ import java.time.Duration;
  *
  * <p>Redis 不可用时按拒绝处理（fail-closed），避免防护失效时被暴力破解。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-10-14
  */
 @Service
-public class PayPasswordServiceImpl implements PayPasswordService {
+public class PayPasswordServiceImpl extends ServiceImpl<UserMapper, UserDO> implements PayPasswordService {
 
     /**
      * 日志对象。

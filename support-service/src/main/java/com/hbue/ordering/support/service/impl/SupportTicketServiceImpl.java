@@ -1,5 +1,6 @@
 package com.hbue.ordering.support.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.response.ApiResponse;
@@ -52,11 +53,16 @@ import java.util.regex.Pattern;
  * 不一致返回 409。数据权限在 SQL 条件中绑定学生编号，
  * 越权访问统一返回「反馈不存在」，不暴露他人工单是否存在。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-11-23
  */
 @Service
-public class SupportTicketServiceImpl implements SupportTicketService {
+public class SupportTicketServiceImpl
+        extends ServiceImpl<SupportTicketMapper, SupportTicketDO>
+        implements SupportTicketService {
 
     /**
      * 当前类日志对象。

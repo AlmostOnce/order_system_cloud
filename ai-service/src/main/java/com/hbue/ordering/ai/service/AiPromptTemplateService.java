@@ -1,5 +1,7 @@
 package com.hbue.ordering.ai.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.ai.model.AiPromptTemplateDO;
 import com.hbue.ordering.ai.support.AiScene;
 import com.hbue.ordering.common.core.exception.BusinessException;
 
@@ -13,10 +15,13 @@ import com.hbue.ordering.common.core.exception.BusinessException;
  * <p>取不到 ACTIVE 模板时按配置缺失失败，不发起模型调用；错误只记录场景编码，
  * 不把 Prompt 正文写入日志。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-12-17
  */
-public interface AiPromptTemplateService {
+public interface AiPromptTemplateService extends IService<AiPromptTemplateDO> {
 
     /**
      * 读取场景当前启用的最新 Prompt，不存在或内容为空时按配置缺失失败。

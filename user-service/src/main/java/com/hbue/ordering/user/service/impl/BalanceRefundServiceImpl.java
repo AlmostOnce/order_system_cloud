@@ -1,5 +1,6 @@
 package com.hbue.ordering.user.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
@@ -17,9 +18,12 @@ import java.time.LocalDateTime;
 
 /**
  * 用户余额退款记账；锁用户行串行化同一账户的退款，与余额变更、流水同库原子提交。
+ *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
  */
 @Service
-public class BalanceRefundServiceImpl implements BalanceRefundService {
+public class BalanceRefundServiceImpl extends ServiceImpl<UserMapper, UserDO> implements BalanceRefundService {
     private final UserMapper users;
     private final BalanceRecordMapper records;
 

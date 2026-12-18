@@ -1,5 +1,6 @@
 package com.hbue.ordering.ai.mapper;
 
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.hbue.ordering.ai.model.AiPromptTemplateDO;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
@@ -21,7 +22,7 @@ import java.util.List;
  * @date 2026-12-17
  */
 @Mapper
-public interface AiPromptTemplateMapper {
+public interface AiPromptTemplateMapper extends BaseMapper<AiPromptTemplateDO> {
 
     /**
      * 查询某编码当前启用的最新版本 Prompt。

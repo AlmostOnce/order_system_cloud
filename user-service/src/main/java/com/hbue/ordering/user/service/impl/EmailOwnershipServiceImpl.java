@@ -1,5 +1,6 @@
 package com.hbue.ordering.user.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.redis.RedisOperationsService;
@@ -25,9 +26,12 @@ import java.util.Locale;
 
 /**
  * 注册授权与旧账号补验严格分开用途；不签发或接受普通登录Token。
+ *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
  */
 @Service
-public class EmailOwnershipServiceImpl implements EmailOwnershipService {
+public class EmailOwnershipServiceImpl extends ServiceImpl<UserMapper, UserDO> implements EmailOwnershipService {
     private static final SecureRandom RANDOM = new SecureRandom();
     private final UserMapper users;
     private final RedisOperationsService redis;

@@ -1,5 +1,7 @@
 package com.hbue.ordering.recommendation.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.hbue.ordering.recommendation.mapper.RecommendationProductFeatureMapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.product.api.dto.ProductRecommendationDocument;
@@ -21,9 +23,14 @@ import java.util.*;
 
 /**
  * 首页推荐查询编排；先读本地投影排序，再批量复核商品当前展示事实。
+ *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
  */
 @Service
-public class RecommendationQueryServiceImpl implements RecommendationQueryService {
+public class RecommendationQueryServiceImpl
+        extends ServiceImpl<RecommendationProductFeatureMapper, RecommendationProductFeatureDO>
+        implements RecommendationQueryService {
     private static final int MAX_CANDIDATES = 2000;
     private static final int MAX_PROFILE_ORDERS = 500;
     private static final int MAX_RANKED_BEFORE_VALIDATION = 50;

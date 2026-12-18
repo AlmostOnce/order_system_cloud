@@ -1,5 +1,7 @@
 package com.hbue.ordering.file.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.file.model.FileObjectDO;
 import com.hbue.ordering.file.model.FileBlacklistDO;
 import com.hbue.ordering.file.model.FileContent;
 import com.hbue.ordering.file.vo.FileMetaVO;
@@ -14,10 +16,13 @@ import java.util.List;
  * <p>串联类型授权、内容摘要、存储介质读写与元数据落库，对上层暴露上传、查询、
  * 内容读取与逻辑删除四个能力；归属与角色判定也在此层完成。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-10-16
  */
-public interface FileStorageService {
+public interface FileStorageService extends IService<FileObjectDO> {
 
     /**
      * 校验并保存上传文件，同时登记文件元数据。

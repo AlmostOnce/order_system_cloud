@@ -1,5 +1,7 @@
 package com.hbue.ordering.user.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.user.model.UserDO;
 import com.hbue.ordering.user.vo.AccountImportResultVO;
 
 /**
@@ -10,10 +12,13 @@ import com.hbue.ordering.user.vo.AccountImportResultVO;
  * 逐行提交，任一行存在校验错误时整份不执行。这样可以避免管理员在一份有问题的文件上
  * 得到「改了一半」的结果。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-12-04
  */
-public interface AccountBatchService {
+public interface AccountBatchService extends IService<UserDO> {
 
     /**
      * 预览导入结果，不写库。

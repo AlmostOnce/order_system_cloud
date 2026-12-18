@@ -1,5 +1,7 @@
 package com.hbue.ordering.ai.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.ai.model.AiVectorDocumentDO;
 import com.hbue.ordering.ai.dto.AiVectorSearchRequest;
 import com.hbue.ordering.ai.dto.AiVectorSearchResponse;
 import com.hbue.ordering.ai.dto.AiVectorSyncResponse;
@@ -21,10 +23,13 @@ import java.util.Optional;
  * <p>入库与检索都按“AI 是增强层”设计：依赖不可用时返回明确的 AI 业务错误码，不
  * 伪造成功结果；检索结果只是候选，调用方需要实时价格或可售状态时仍应回查商品服务。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-12-17
  */
-public interface AiVectorMenuService {
+public interface AiVectorMenuService extends IService<AiVectorDocumentDO> {
 
     /**
      * 手动触发一次菜单向量差量同步；同一时刻已有同步在执行时抛出冲突业务异常。

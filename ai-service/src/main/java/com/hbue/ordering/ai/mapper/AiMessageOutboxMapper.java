@@ -1,5 +1,6 @@
 package com.hbue.ordering.ai.mapper;
 
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.hbue.ordering.ai.model.AiMessageOutboxDO;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
@@ -24,7 +25,7 @@ import java.util.List;
  * @date 2026-12-17
  */
 @Mapper
-public interface AiMessageOutboxMapper {
+public interface AiMessageOutboxMapper extends BaseMapper<AiMessageOutboxDO> {
 
     /**
      * 插入一条投递任务。

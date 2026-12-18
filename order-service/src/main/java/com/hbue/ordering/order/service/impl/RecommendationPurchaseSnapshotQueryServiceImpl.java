@@ -1,5 +1,6 @@
 package com.hbue.ordering.order.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.order.api.recommendation.RecommendationPurchaseSnapshotPageVO;
@@ -20,9 +21,14 @@ import java.util.stream.Collectors;
 /**
  * 通过订单权威库提供有界历史回填，不读取推荐库或其他服务数据库，不允许按客户端userId导出。
  * 每页订单头和明细在同一可重复读事务中获取，防止并发退款让旧版本订单头搭配新退款份数。
+ *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，导出边界仍以本类的领域方法为准。</p>
  */
 @Service
-public class RecommendationPurchaseSnapshotQueryServiceImpl implements RecommendationPurchaseSnapshotQueryService {
+public class RecommendationPurchaseSnapshotQueryServiceImpl
+        extends ServiceImpl<OrderMapper, OrderDO>
+        implements RecommendationPurchaseSnapshotQueryService {
     /**
      * 每页业务上限，额外读取一条仅用于判定是否还有后续订单。
      */

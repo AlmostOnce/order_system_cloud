@@ -1,11 +1,16 @@
 package com.hbue.ordering.recommendation.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.recommendation.model.RecommendationProductFeatureDO;
 import com.hbue.ordering.recommendation.vo.RecommendationHomeVO;
 
 /**
  * 为当前已认证顾客编排首页推荐读取、排序及当前商品/库存复核。
+ *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
  */
-public interface RecommendationQueryService {
+public interface RecommendationQueryService extends IService<RecommendationProductFeatureDO> {
     /**
      * 查询本人在可选餐厅范围内的有界菜品推荐列表，并由商品/库存服务复核当前展示事实。
      *

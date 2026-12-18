@@ -1,5 +1,6 @@
 package com.hbue.ordering.user.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.redis.RedisOperationsService;
@@ -53,11 +54,14 @@ import java.util.UUID;
  *     发起前检查剩余管理员，到期处理再兜底检查一次，保证并发下也不会注销掉最后一个管理员。</li>
  * </ul>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-11-24
  */
 @Service
-public class AccountDeletionServiceImpl implements AccountDeletionService {
+public class AccountDeletionServiceImpl extends ServiceImpl<UserMapper, UserDO> implements AccountDeletionService {
 
     /**
      * 日志对象；不记录邮箱、验证码、令牌或密码。

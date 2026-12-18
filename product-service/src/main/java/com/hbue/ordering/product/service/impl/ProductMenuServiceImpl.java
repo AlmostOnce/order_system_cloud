@@ -1,5 +1,6 @@
 package com.hbue.ordering.product.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
@@ -31,11 +32,14 @@ import java.util.*;
  * 和空值缓存挡住无效 ID，再使用 Redis 缓存；缓存击穿时用按窗口区分的分布式锁合并重建，
  * 最终菜单内容仍以商品数据库中的启停、分类和售卖状态为准。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-09-28
  */
 @Service
-public class ProductMenuServiceImpl implements ProductMenuService {
+public class ProductMenuServiceImpl extends ServiceImpl<ProductMapper, ProductDO> implements ProductMenuService {
 
     /**
      * 启用状态值。

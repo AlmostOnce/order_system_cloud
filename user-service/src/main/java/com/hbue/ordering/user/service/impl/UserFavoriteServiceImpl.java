@@ -1,5 +1,6 @@
 package com.hbue.ordering.user.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.user.mapper.FavoriteEventOutboxMapper;
@@ -22,9 +23,14 @@ import java.util.List;
  *
  * <p>收藏只维护用户库内关系，不同步复制商品目录；目标下架后关系仍可读取和删除。
  * 去重由数据库唯一键保障；真实关系变更与推荐事件在同一本地事务中提交。</p>
+ *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
  */
 @Service
-public class UserFavoriteServiceImpl implements UserFavoriteService {
+public class UserFavoriteServiceImpl
+        extends ServiceImpl<UserFavoriteMapper, UserFavoriteDO>
+        implements UserFavoriteService {
     /**
      * 批量状态查询的最大目标数，限制动态 IN 查询的 SQL 与参数规模。
      */

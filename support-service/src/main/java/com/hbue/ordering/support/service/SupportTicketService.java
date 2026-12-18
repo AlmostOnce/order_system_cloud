@@ -1,5 +1,7 @@
 package com.hbue.ordering.support.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.support.model.SupportTicketDO;
 import com.hbue.ordering.support.dto.AddSupportMessageRequest;
 import com.hbue.ordering.support.dto.CreateSupportTicketRequest;
 import com.hbue.ordering.support.dto.SupportCloseRequest;
@@ -16,10 +18,13 @@ import com.hbue.ordering.support.vo.SupportTicketPageVO;
  * <p>创建与补充说明要求幂等键；实现类需保证同一键重放返回首次结果，同键不同内容
  * 不得静默覆盖。具体事务边界、跨服务调用顺序与异常映射由实现类负责。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-11-23
  */
-public interface SupportTicketService {
+public interface SupportTicketService extends IService<SupportTicketDO> {
 
     /**
      * 提交反馈工单。

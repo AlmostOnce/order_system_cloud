@@ -1,5 +1,7 @@
 package com.hbue.ordering.user.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.user.model.UserDO;
 import com.hbue.ordering.user.api.vo.AccountDeletionCancelTokenVO;
 import com.hbue.ordering.user.dto.request.AccountDeletionAuthorizationRequest;
 import com.hbue.ordering.user.dto.request.AccountDeletionCancelRequest;
@@ -20,10 +22,13 @@ import java.time.Instant;
  * （无法登录、需要人工协助）的场景。管理员流程复用同一套冷静期与到期处理，但不要求
  * 邮箱验证码，并在事务内强制「不能注销自己」「不能注销最后一个启用的系统管理员」。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-11-24
  */
-public interface AccountDeletionService {
+public interface AccountDeletionService extends IService<UserDO> {
 
     /**
      * 查询当前账号的注销资格与阻断项。

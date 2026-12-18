@@ -1,5 +1,6 @@
 package com.hbue.ordering.order.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.order.api.error.OrderErrorCode;
@@ -24,11 +25,14 @@ import java.util.List;
 /**
  * 订单及其明细的原子持久化服务实现。
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-09-28
  */
 @Service
-public class OrderPersistenceServiceImpl implements OrderPersistenceService {
+public class OrderPersistenceServiceImpl extends ServiceImpl<OrderMapper, OrderDO> implements OrderPersistenceService {
     private static final java.security.SecureRandom PICKUP_RANDOM = new java.security.SecureRandom();
 
     /**

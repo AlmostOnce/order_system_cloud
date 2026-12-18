@@ -1,5 +1,6 @@
 package com.hbue.ordering.support.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.response.ApiResponse;
@@ -47,11 +48,16 @@ import java.util.UUID;
  * 详情，先查后改之间的并发变化通过受影响行数发现并返回冲突提示。公开回复提交后
  * 才异步通知学生，通知失败不回滚回复。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-11-23
  */
 @Service
-public class SupportManagementServiceImpl implements SupportManagementService {
+public class SupportManagementServiceImpl
+        extends ServiceImpl<SupportTicketMapper, SupportTicketDO>
+        implements SupportManagementService {
 
     /**
      * 当前类日志对象。

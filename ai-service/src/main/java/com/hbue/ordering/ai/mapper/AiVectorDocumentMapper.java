@@ -1,5 +1,6 @@
 package com.hbue.ordering.ai.mapper;
 
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.hbue.ordering.ai.model.AiVectorDocumentDO;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
@@ -24,7 +25,7 @@ import java.util.List;
  * @date 2026-12-17
  */
 @Mapper
-public interface AiVectorDocumentMapper {
+public interface AiVectorDocumentMapper extends BaseMapper<AiVectorDocumentDO> {
 
     /**
      * 查询指定集合的全部向量登记行。

@@ -1,5 +1,7 @@
 package com.hbue.ordering.user.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.user.model.UserDO;
 import com.hbue.ordering.user.vo.AdminUserDirectorySummaryVO;
 import com.hbue.ordering.user.vo.AdminUserPageVO;
 import com.hbue.ordering.user.vo.AdminUserSummaryVO;
@@ -13,10 +15,13 @@ import com.hbue.ordering.user.vo.AdminUserSummaryVO;
  * “已持有本餐厅（或其下属档口）范围”的账号。任何检索都不返回密码、支付密码、
  * 完整邮箱等敏感字段，也不承担改角色、改状态、写范围的职责。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-11-28
  */
-public interface UserDirectoryService {
+public interface UserDirectoryService extends IService<UserDO> {
 
     /**
      * 系统管理员检索账号目录。

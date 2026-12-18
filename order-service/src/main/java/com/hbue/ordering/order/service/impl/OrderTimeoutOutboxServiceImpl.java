@@ -1,5 +1,6 @@
 package com.hbue.ordering.order.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.order.dto.OrderTimeoutEvent;
 import com.hbue.ordering.order.mapper.OrderTimeoutOutboxMapper;
 import com.hbue.ordering.order.model.OrderTimeoutOutboxDO;
@@ -24,7 +25,9 @@ import java.util.List;
  * @date 2026-10-18
  */
 @Service
-public class OrderTimeoutOutboxServiceImpl implements OrderTimeoutOutboxService {
+public class OrderTimeoutOutboxServiceImpl
+        extends ServiceImpl<OrderTimeoutOutboxMapper, OrderTimeoutOutboxDO>
+        implements OrderTimeoutOutboxService {
 
     /**
      * 超时事件存储。

@@ -1,5 +1,6 @@
 package com.hbue.ordering.statistics.mapper;
 
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.hbue.ordering.statistics.model.SalesEventDO;
 import com.hbue.ordering.statistics.model.SalesEventItemDO;
 import com.hbue.ordering.statistics.model.SalesProductTotalDO;
@@ -14,7 +15,7 @@ import java.util.List;
  * <p>所有写操作只访问 statistics_db；订单事实由上游消息/内部契约提供，本 Mapper 不连接其他服务数据库。</p>
  */
 @Mapper
-public interface SalesProjectionMapper {
+public interface SalesProjectionMapper extends BaseMapper<SalesEventDO> {
     /**
      * 以两个唯一键原子判重；返回0表示该订单事实已在本地保存。
      *

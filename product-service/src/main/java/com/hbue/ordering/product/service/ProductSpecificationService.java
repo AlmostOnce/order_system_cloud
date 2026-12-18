@@ -1,5 +1,7 @@
 package com.hbue.ordering.product.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.product.model.ProductDO;
 import com.hbue.ordering.product.dto.request.ProductSpecificationsSaveRequest;
 import com.hbue.ordering.product.vo.ProductSpecificationGroupVO;
 
@@ -9,8 +11,11 @@ import java.util.Map;
 
 /**
  * 商品规格边界；管理读写必须核对操作者范围，菜单与核价只读取数据库启用配置。
+ *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
  */
-public interface ProductSpecificationService {
+public interface ProductSpecificationService extends IService<ProductDO> {
     /**
      * 读取目标菜品的启用配置；越过操作者窗口范围时返回403。
      */

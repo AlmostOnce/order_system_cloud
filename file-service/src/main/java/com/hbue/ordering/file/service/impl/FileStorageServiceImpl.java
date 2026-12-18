@@ -1,5 +1,6 @@
 package com.hbue.ordering.file.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
@@ -54,11 +55,14 @@ import java.util.UUID;
  * 避免误删仍被其它元数据引用的内容。物理回收失败不会让逻辑删除表现为失败，
  * 残留文件由运维按日志清理。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-10-16
  */
 @Service
-public class FileStorageServiceImpl implements FileStorageService {
+public class FileStorageServiceImpl extends ServiceImpl<FileObjectMapper, FileObjectDO> implements FileStorageService {
 
     /**
      * 本地存储介质标识。

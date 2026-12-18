@@ -1,5 +1,6 @@
 package com.hbue.ordering.product.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
@@ -29,9 +30,14 @@ import java.util.*;
 /**
  * 菜品规格管理与批量读取；完整替换在商品行锁下执行，防止并发管理请求交叉停用彼此的配置。
  * 组和选项只软停用；任何校验或Outbox写入失败都会回滚整次替换，历史订单仍依赖自身快照。
+ *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
  */
 @Service
-public class ProductSpecificationServiceImpl implements ProductSpecificationService {
+public class ProductSpecificationServiceImpl
+        extends ServiceImpl<ProductMapper, ProductDO>
+        implements ProductSpecificationService {
     /**
      * 商品Mapper，用于读取归属及锁住单个菜品，串行化规格更新。
      */

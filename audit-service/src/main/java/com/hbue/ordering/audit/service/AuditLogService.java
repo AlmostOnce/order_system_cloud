@@ -1,5 +1,7 @@
 package com.hbue.ordering.audit.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.audit.model.ManagementAuditLogDO;
 import com.hbue.ordering.audit.model.AuditLogQuery;
 import com.hbue.ordering.audit.vo.AuditLogPageVO;
 import com.hbue.ordering.audit.vo.AuditLogVO;
@@ -13,10 +15,13 @@ import java.util.List;
  * <p>写入只做追加：不提供任何带修改或删除语义的方法，数据库账号也没有
  * {@code UPDATE} / {@code DELETE} 权限，代码与数据两层都堵住。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-12-01
  */
-public interface AuditLogService {
+public interface AuditLogService extends IService<ManagementAuditLogDO> {
 
     /**
      * 写入一条审计事件。同一 {@code eventId} 重复投递时幂等跳过。

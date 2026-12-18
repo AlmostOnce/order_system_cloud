@@ -1,5 +1,6 @@
 package com.hbue.ordering.user.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.redis.RedisOperationsService;
@@ -35,11 +36,14 @@ import java.time.Duration;
  *       计数最迟由 TTL 到期自然失效。</li>
  * </ul>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-11-23
  */
 @Service
-public class PasswordChangeServiceImpl implements PasswordChangeService {
+public class PasswordChangeServiceImpl extends ServiceImpl<UserMapper, UserDO> implements PasswordChangeService {
 
     /**
      * 日志对象。

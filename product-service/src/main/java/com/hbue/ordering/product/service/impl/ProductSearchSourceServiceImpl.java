@@ -1,5 +1,6 @@
 package com.hbue.ordering.product.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.hbue.ordering.common.web.media.FileReferences;
 import com.hbue.ordering.product.api.dto.ProductSearchDocument;
@@ -22,10 +23,15 @@ import java.util.stream.Collectors;
 
 /**
  * 从商品主库构造搜索服务可消费的当前菜单快照。
+ *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
  */
 @Service
 @Transactional(readOnly = true)
-public class ProductSearchSourceServiceImpl implements ProductSearchSourceService {
+public class ProductSearchSourceServiceImpl
+        extends ServiceImpl<ProductMapper, ProductDO>
+        implements ProductSearchSourceService {
     private final DiningWindowMapper windows;
     private final ProductMapper products;
     private final ProductCategoryMapper categories;

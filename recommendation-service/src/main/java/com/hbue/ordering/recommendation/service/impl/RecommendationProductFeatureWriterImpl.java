@@ -1,5 +1,6 @@
 package com.hbue.ordering.recommendation.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.product.api.dto.ProductRecommendationDocument;
 import com.hbue.ordering.recommendation.mapper.RecommendationProductFeatureMapper;
@@ -15,9 +16,14 @@ import java.util.Set;
 
 /**
  * 原子替换商品窗口的推荐读模型；只在上游给出完整成功快照后撤下缺失商品。
+ *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
  */
 @Service
-public class RecommendationProductFeatureWriterImpl implements RecommendationProductFeatureWriter {
+public class RecommendationProductFeatureWriterImpl
+        extends ServiceImpl<RecommendationProductFeatureMapper, RecommendationProductFeatureDO>
+        implements RecommendationProductFeatureWriter {
     private final RecommendationProductFeatureMapper products;
     private final ObjectMapper json;
 

@@ -1,5 +1,7 @@
 package com.hbue.ordering.order.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.hbue.ordering.order.model.OrderDO;
 import com.hbue.ordering.order.mapper.OrderMapper;
 import com.hbue.ordering.order.mapper.OrderRefundMapper;
 import com.hbue.ordering.order.service.OrderAccountDeletionService;
@@ -13,11 +15,16 @@ import org.springframework.stereotype.Service;
  * 本服务只读，不修改订单或退款状态；调用方在每次资格校验和到期处理时重新查询，
  * 不使用缓存，避免用户在处理间隙产生新订单后被误注销。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-11-24
  */
 @Service
-public class OrderAccountDeletionServiceImpl implements OrderAccountDeletionService {
+public class OrderAccountDeletionServiceImpl
+        extends ServiceImpl<OrderMapper, OrderDO>
+        implements OrderAccountDeletionService {
 
     /**
      * 订单主表数据访问。

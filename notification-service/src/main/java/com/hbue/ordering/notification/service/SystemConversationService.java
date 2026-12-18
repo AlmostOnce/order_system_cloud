@@ -1,5 +1,7 @@
 package com.hbue.ordering.notification.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.notification.model.SystemConversationDO;
 import com.hbue.ordering.notification.vo.NotificationConversationVO;
 
 import java.time.LocalDateTime;
@@ -11,10 +13,13 @@ import java.util.List;
  * <p>系统会话是持久化实体而不是查询时临时拼装：通知写入时推进摘要，消息页只读取会话表。
  * 订单中心由服务端在首次访问时创建，保证会话一旦出现便常驻，已读也不会消失。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-11-26
  */
-public interface SystemConversationService {
+public interface SystemConversationService extends IService<SystemConversationDO> {
 
     /**
      * 推进系统会话的最新摘要与时间。

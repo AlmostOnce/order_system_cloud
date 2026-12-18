@@ -1,5 +1,7 @@
 package com.hbue.ordering.notification.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.hbue.ordering.notification.model.NotificationDO;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.notification.dto.NotificationDraft;
@@ -31,11 +33,16 @@ import java.util.UUID;
  * <p>偏好只影响提交后的实时提示与未读角标，通知记录一律落库；这样学生关闭提醒后
  * 仍能在消息中心看到历史内容，重新打开也不会丢失。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-11-25
  */
 @Service
-public class SystemNotificationWriterImpl implements SystemNotificationWriter {
+public class SystemNotificationWriterImpl
+        extends ServiceImpl<NotificationMapper, NotificationDO>
+        implements SystemNotificationWriter {
 
     /**
      * 当前类日志对象。

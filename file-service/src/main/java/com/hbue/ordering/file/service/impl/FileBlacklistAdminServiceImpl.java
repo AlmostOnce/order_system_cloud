@@ -1,5 +1,6 @@
 package com.hbue.ordering.file.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
@@ -38,11 +39,16 @@ import java.util.regex.Pattern;
  * 来源校验、幂等、证据快照与逻辑删除都在存储服务内完成，本类只负责把管理端输入
  * （图片地址、文件键或内容摘要）解析成文件键，并在需要时恢复来源引用。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-12-01
  */
 @Service
-public class FileBlacklistAdminServiceImpl implements FileBlacklistAdminService {
+public class FileBlacklistAdminServiceImpl
+        extends ServiceImpl<FileBlacklistMapper, FileBlacklistDO>
+        implements FileBlacklistAdminService {
 
     /**
      * 当前类日志对象。

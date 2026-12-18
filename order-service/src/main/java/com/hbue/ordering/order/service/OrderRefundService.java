@@ -1,5 +1,7 @@
 package com.hbue.ordering.order.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.order.model.OrderRefundDO;
 import com.hbue.ordering.order.dto.request.RefundApplyRequest;
 import com.hbue.ordering.order.dto.request.RefundDecisionRequest;
 import com.hbue.ordering.order.vo.RefundPageVO;
@@ -7,8 +9,11 @@ import com.hbue.ordering.order.vo.RefundVO;
 
 /**
  * 售后工作流；商家与经理由受信JWT角色区分，不能在请求体伪造审批范围。
+ *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
  */
-public interface OrderRefundService {
+public interface OrderRefundService extends IService<OrderRefundDO> {
     /**
      * 本人按订单明细及份数申请；key绑定本次内容，金额由实付快照计算，返回当前持久化进度。
      */

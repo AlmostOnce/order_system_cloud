@@ -1,5 +1,6 @@
 package com.hbue.ordering.notification.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.redis.RedisOperationsService;
@@ -28,9 +29,12 @@ import java.util.UUID;
 /**
  * 订单聊天业务实现。负责会话创建、消息幂等、会话内序号、阅读水位和事务事件；所有用户身份来自认证结果。
  * 消息、会话摘要和outbox在同一个本地事务内提交，WebSocket成功不等于对方已读。
+ *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
  */
 @Service
-public class ChatServiceImpl implements ChatService {
+public class ChatServiceImpl extends ServiceImpl<ChatConversationMapper, ChatConversationDO> implements ChatService {
 
     /**
      * AI 助手会话类型。会话没有订单，靠类型与归属顾客区分。

@@ -1,5 +1,6 @@
 package com.hbue.ordering.ai.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.ai.dto.AiPromptCreateRequest;
 import com.hbue.ordering.ai.dto.AiPromptTemplateVO;
 import com.hbue.ordering.ai.dto.AiSceneConfigVO;
@@ -30,11 +31,16 @@ import java.util.List;
  * <p><b>安全边界</b>：场景编码先经 {@link AiScene#fromCode(String)} 校验，管理端
  * 无法写入枚举之外的孤立配置；Prompt 正文只写入配置表，不进入日志。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-12-18
  */
 @Service
-public class AiAdminConfigServiceImpl implements AiAdminConfigService {
+public class AiAdminConfigServiceImpl
+        extends ServiceImpl<AiSceneConfigMapper, AiSceneConfigDO>
+        implements AiAdminConfigService {
 
     /**
      * 日志对象：只记录场景、版本与操作结果，不记录 Prompt 正文。

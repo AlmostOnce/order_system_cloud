@@ -1,5 +1,6 @@
 package com.hbue.ordering.ai.mapper;
 
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.hbue.ordering.ai.model.AiInvocationLogDO;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
@@ -14,7 +15,7 @@ import org.apache.ibatis.annotations.Mapper;
  * @date 2026-12-17
  */
 @Mapper
-public interface AiInvocationLogMapper {
+public interface AiInvocationLogMapper extends BaseMapper<AiInvocationLogDO> {
 
     /**
      * 插入一条模型调用审计行。

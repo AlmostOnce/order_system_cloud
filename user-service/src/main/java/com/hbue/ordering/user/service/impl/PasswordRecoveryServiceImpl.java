@@ -1,5 +1,7 @@
 package com.hbue.ordering.user.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.hbue.ordering.user.model.UserDO;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.redis.RedisOperationsService;
@@ -35,11 +37,14 @@ import java.util.Locale;
  * <p>未配置签名密钥（{@code email.verification.secret}）时拒绝服务而不是降级为无签名校验，
  * 否则任何人都能伪造有效的验证码摘要。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-11-20
  */
 @Service
-public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
+public class PasswordRecoveryServiceImpl extends ServiceImpl<UserMapper, UserDO> implements PasswordRecoveryService {
 
     /**
      * 当前类日志对象。

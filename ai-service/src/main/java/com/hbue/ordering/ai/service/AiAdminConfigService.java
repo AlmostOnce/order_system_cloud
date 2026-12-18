@@ -1,5 +1,7 @@
 package com.hbue.ordering.ai.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.ai.model.AiSceneConfigDO;
 import com.hbue.ordering.ai.dto.AiPromptCreateRequest;
 import com.hbue.ordering.ai.dto.AiPromptTemplateVO;
 import com.hbue.ordering.ai.dto.AiSceneConfigVO;
@@ -16,10 +18,13 @@ import java.util.List;
  *
  * <p>本服务不修改已产生的调用审计，也不回滚历史版本正文；配置变更只影响后续请求。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-12-18
  */
-public interface AiAdminConfigService {
+public interface AiAdminConfigService extends IService<AiSceneConfigDO> {
 
     /**
      * 查询全部场景配置。

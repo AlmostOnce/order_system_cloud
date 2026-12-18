@@ -1,5 +1,7 @@
 package com.hbue.ordering.support.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.support.model.SupportTicketDO;
 import com.hbue.ordering.support.dto.SupportCloseRequest;
 import com.hbue.ordering.support.dto.SupportInternalNoteRequest;
 import com.hbue.ordering.support.dto.SupportReplyRequest;
@@ -18,10 +20,13 @@ import com.hbue.ordering.support.vo.SupportManagementTicketVO;
  * 并发变化通过受影响行数发现并转为可展示冲突提示。公开回复在事务提交后发送
  * 站内通知，通知失败不回滚回复。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-11-23
  */
-public interface SupportManagementService {
+public interface SupportManagementService extends IService<SupportTicketDO> {
 
     /**
      * 查询管理端工单队列。

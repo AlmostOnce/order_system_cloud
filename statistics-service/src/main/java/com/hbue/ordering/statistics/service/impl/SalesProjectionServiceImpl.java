@@ -1,5 +1,6 @@
 package com.hbue.ordering.statistics.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.order.api.vo.OrderPaidSalesSnapshotVO;
@@ -31,9 +32,14 @@ import java.util.Map;
  *
  * <p>读取方法放在本类而不是编排层，是为了让"投影数据只能经投影服务访问"这条边界成立：
  * 编排层不再直接注入 Mapper，避免同一模块出现第二个数据访问入口。</p>
+ *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
  */
 @Service
-public class SalesProjectionServiceImpl implements SalesProjectionService {
+public class SalesProjectionServiceImpl
+        extends ServiceImpl<SalesProjectionMapper, SalesEventDO>
+        implements SalesProjectionService {
 
     /**
      * 累计（全时段）汇总的周期类型标识，与写入时的 period_type 列取值保持一致。

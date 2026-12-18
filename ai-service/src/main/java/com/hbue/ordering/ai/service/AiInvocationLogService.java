@@ -1,5 +1,7 @@
 package com.hbue.ordering.ai.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.ai.model.AiInvocationLogDO;
 import com.hbue.ordering.ai.model.AiTokenUsage;
 
 /**
@@ -13,10 +15,13 @@ import com.hbue.ordering.ai.model.AiTokenUsage;
  * <p>日志只记录内部用户编号、场景、提供方、模型、token 和错误码，不记录用户原始
  * 输入、Prompt 正文或模型回答，避免把对话隐私写进成本审计表。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-12-17
  */
-public interface AiInvocationLogService {
+public interface AiInvocationLogService extends IService<AiInvocationLogDO> {
 
     /**
      * 记录一次成功的模型调用。

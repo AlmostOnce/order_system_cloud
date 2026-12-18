@@ -1,5 +1,6 @@
 package com.hbue.ordering.ai.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.ai.config.AiProperties;
 import com.hbue.ordering.ai.dto.AiVectorSearchHit;
 import com.hbue.ordering.ai.dto.AiVectorSearchRequest;
@@ -76,11 +77,16 @@ import java.util.concurrent.TimeUnit;
  * Milvus 或 embedding 异常统一收敛为 {@link AiErrorCode#VECTOR_UNAVAILABLE}，具体
  * 异常只记录服务端日志，不向调用方暴露内部地址或堆栈。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-12-17
  */
 @Service
-public class AiVectorMenuServiceImpl implements AiVectorMenuService {
+public class AiVectorMenuServiceImpl
+        extends ServiceImpl<AiVectorDocumentMapper, AiVectorDocumentDO>
+        implements AiVectorMenuService {
 
     /**
      * 日志对象。

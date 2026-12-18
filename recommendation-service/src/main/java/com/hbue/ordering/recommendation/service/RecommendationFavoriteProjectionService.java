@@ -1,11 +1,13 @@
 package com.hbue.ordering.recommendation.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
 import com.hbue.ordering.recommendation.messaging.FavoriteChangedMessage;
+import com.hbue.ordering.recommendation.model.RecommendationFavoriteStateDO;
 
 /**
  * 将实时收藏事件和权威收藏历史快照应用到推荐服务当前态投影。
  */
-public interface RecommendationFavoriteProjectionService {
+public interface RecommendationFavoriteProjectionService extends IService<RecommendationFavoriteStateDO> {
     /**
      * 应用含Outbox数值版本的实时收藏变更或取消墓碑。
      *

@@ -1,6 +1,8 @@
 package com.hbue.ordering.order.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
 import com.hbue.ordering.order.dto.OrderTimeoutEvent;
+import com.hbue.ordering.order.model.OrderTimeoutOutboxDO;
 
 import java.util.List;
 
@@ -16,7 +18,7 @@ import java.util.List;
  * @author order-system
  * @date 2026-10-18
  */
-public interface OrderTimeoutOutboxService {
+public interface OrderTimeoutOutboxService extends IService<OrderTimeoutOutboxDO> {
 
     /**
      * 在调用方事务内记录待发布的超时事件。

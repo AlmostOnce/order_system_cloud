@@ -1,5 +1,6 @@
 package com.hbue.ordering.ai.mapper;
 
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.hbue.ordering.ai.model.AiSceneConfigDO;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -18,7 +19,7 @@ import java.util.List;
  * @date 2026-12-17
  */
 @Mapper
-public interface AiSceneConfigMapper {
+public interface AiSceneConfigMapper extends BaseMapper<AiSceneConfigDO> {
 
     /**
      * 按场景编码查询配置。

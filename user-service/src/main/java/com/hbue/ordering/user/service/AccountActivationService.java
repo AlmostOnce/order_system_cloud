@@ -1,5 +1,7 @@
 package com.hbue.ordering.user.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.user.model.UserDO;
 import com.hbue.ordering.user.api.vo.AccountActivationGrantVO;
 
 /**
@@ -13,10 +15,13 @@ import com.hbue.ordering.user.api.vo.AccountActivationGrantVO;
  * 版本校验、原子消费），有效期 72 小时；重新生成会作废旧链接。学生账号不经此
  * 流程：学生端只能本人用邮箱验证码自助注册。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-12-04
  */
-public interface AccountActivationService {
+public interface AccountActivationService extends IService<UserDO> {
 
     /**
      * 为待开通的管理端账号签发开通链接。

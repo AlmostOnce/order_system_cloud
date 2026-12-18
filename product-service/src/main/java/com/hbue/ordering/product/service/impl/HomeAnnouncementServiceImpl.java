@@ -2,6 +2,7 @@ package com.hbue.ordering.product.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.product.dto.request.HomeAnnouncementSaveRequest;
@@ -27,11 +28,17 @@ import java.util.List;
  * [startAt, endAt) 区间；endAt 为空表示长期有效。因此"到期自动消失"不需要定时任务，
  * 查询条件本身就会把过期记录过滤掉。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；现有 Mapper 字段与
+ * 构造器保留，一是领域方法本来就依赖它，二是单元测试直接 {@code new} 本类时仍能注入
+ * 替身，不依赖 Spring 给父类 {@code baseMapper} 赋值。</p>
+ *
  * @author order-system
  * @date 2026-11-26
  */
 @Service
-public class HomeAnnouncementServiceImpl implements HomeAnnouncementService {
+public class HomeAnnouncementServiceImpl
+        extends ServiceImpl<HomeAnnouncementMapper, HomeAnnouncementDO>
+        implements HomeAnnouncementService {
 
     /**
      * 草稿状态：可反复编辑，学生端不可见。

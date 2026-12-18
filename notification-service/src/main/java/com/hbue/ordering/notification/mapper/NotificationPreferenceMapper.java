@@ -1,5 +1,6 @@
 package com.hbue.ordering.notification.mapper;
 
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.hbue.ordering.notification.model.NotificationPreferenceDO;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
@@ -18,7 +19,7 @@ import java.util.List;
  * @date 2026-11-24
  */
 @Mapper
-public interface NotificationPreferenceMapper {
+public interface NotificationPreferenceMapper extends BaseMapper<NotificationPreferenceDO> {
 
     /**
      * 查询指定用户已经显式保存的偏好记录。

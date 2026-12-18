@@ -1,5 +1,6 @@
 package com.hbue.ordering.user.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.core.role.RoleCode;
@@ -38,11 +39,14 @@ import java.util.Set;
  * 候选账号集合，绝不接受客户端传入的范围参数；响应只返回脱敏字段，不返回
  * 内部主键、密码哈希或完整邮箱。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-11-28
  */
 @Service
-public class UserDirectoryServiceImpl implements UserDirectoryService {
+public class UserDirectoryServiceImpl extends ServiceImpl<UserMapper, UserDO> implements UserDirectoryService {
 
     /**
      * 默认每页条数，与前端首屏请求保持一致。

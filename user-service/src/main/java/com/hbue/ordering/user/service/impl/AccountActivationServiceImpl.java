@@ -1,5 +1,6 @@
 package com.hbue.ordering.user.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.redis.RedisOperationsService;
@@ -43,11 +44,14 @@ import java.util.Locale;
  * 因此不存在「邮件发送失败」分支，生成失败（如链接地址未配置）直接抛给调用方。
  * 学生账号不经此流程，只能手机端邮箱自助注册。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-12-04
  */
 @Service
-public class AccountActivationServiceImpl implements AccountActivationService {
+public class AccountActivationServiceImpl extends ServiceImpl<UserMapper, UserDO> implements AccountActivationService {
 
     /**
      * 凭据生成的安全随机源。

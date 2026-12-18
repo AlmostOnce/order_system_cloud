@@ -1,5 +1,6 @@
 package com.hbue.ordering.payment.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
@@ -22,9 +23,12 @@ import java.util.Map;
 
 /**
  * 支付单保留SUCCESS这一支付事实；退款事实单独记账，不把部分退款篡改成支付失败。
+ *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
  */
 @Service
-public class PaymentRefundServiceImpl implements PaymentRefundService {
+public class PaymentRefundServiceImpl extends ServiceImpl<PaymentMapper, PaymentDO> implements PaymentRefundService {
 
     /**
      * 本类日志对象。

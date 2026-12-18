@@ -1,5 +1,7 @@
 package com.hbue.ordering.product.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.product.model.ProductDO;
 import com.hbue.ordering.product.dto.request.ProductCategorySaveRequest;
 import com.hbue.ordering.product.dto.request.ProductSaveRequest;
 import com.hbue.ordering.product.dto.request.WindowSaveRequest;
@@ -17,10 +19,13 @@ import java.util.List;
  * 确认"这条数据能不能碰"；档口与菜单属于公开资源，越权统一返回 403。
  * 参数无效、目标记录不存在和唯一键冲突分别由统一业务异常映射为 400、404 和 409。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-09-28
  */
-public interface ProductAdministrationService {
+public interface ProductAdministrationService extends IService<ProductDO> {
     /**
      * 仅更新图片，不覆盖其他目录字段；沿用当前管理范围与缓存规则。
      */

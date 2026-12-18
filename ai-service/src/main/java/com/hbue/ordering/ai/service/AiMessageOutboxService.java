@@ -1,5 +1,7 @@
 package com.hbue.ordering.ai.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.ai.model.AiMessageOutboxDO;
 import com.hbue.ordering.ai.dto.AiMessageOutboxCommand;
 
 /**
@@ -11,10 +13,13 @@ import com.hbue.ordering.ai.dto.AiMessageOutboxCommand;
  * <p>入队失败不影响本轮回答：回答已经返回给用户，消息只是暂时不出现在消息页，
  * 后续由对账或重投补齐。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-12-17
  */
-public interface AiMessageOutboxService {
+public interface AiMessageOutboxService extends IService<AiMessageOutboxDO> {
 
     /**
      * 入队一次 AI 对话的展示投递任务。

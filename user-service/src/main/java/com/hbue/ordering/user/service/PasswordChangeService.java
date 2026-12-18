@@ -1,5 +1,7 @@
 package com.hbue.ordering.user.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.user.model.UserDO;
 import com.hbue.ordering.user.dto.request.ChangeOwnPasswordRequest;
 
 /**
@@ -12,10 +14,13 @@ import com.hbue.ordering.user.dto.request.ChangeOwnPasswordRequest;
  * <p>修改成功后必须递增凭据版本，使旧访问令牌与刷新令牌全部失效；失败次数
  * 通过 Redis 固定窗口计数限制，避免持有被盗会话的攻击者在线爆破当前密码。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-11-23
  */
-public interface PasswordChangeService {
+public interface PasswordChangeService extends IService<UserDO> {
 
     /**
      * 校验当前密码后修改本人登录密码。

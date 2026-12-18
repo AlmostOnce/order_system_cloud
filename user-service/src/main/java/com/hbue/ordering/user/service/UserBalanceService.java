@@ -1,5 +1,7 @@
 package com.hbue.ordering.user.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.user.model.UserDO;
 import com.hbue.ordering.user.api.dto.UserBalanceDeductCommand;
 import com.hbue.ordering.user.api.vo.UserBalanceDeductResultVO;
 import com.hbue.ordering.user.vo.UserBalanceVO;
@@ -11,10 +13,13 @@ import com.hbue.ordering.user.vo.UserBalanceVO;
  * 改 {@code users.balance} 与写 {@code balance_records} 在同一本地事务内完成，
  * 不跨服务做分布式事务（见架构文档 §6.4）。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-10-14
  */
-public interface UserBalanceService {
+public interface UserBalanceService extends IService<UserDO> {
     /**
      * 与扣款同一持久屏障互斥；返回 PAID 或 CLOSED，异常不能当作未扣款。
      */

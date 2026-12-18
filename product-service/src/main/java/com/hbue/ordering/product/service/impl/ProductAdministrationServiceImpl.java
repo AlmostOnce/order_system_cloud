@@ -1,5 +1,6 @@
 package com.hbue.ordering.product.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
@@ -45,11 +46,15 @@ import java.util.Objects;
  * <p>所有方法在执行前都按 {@code operatorId} 做数据范围校验：
  * 档口与菜单属于公开资源，越权统一返回 403（不隐藏存在性）。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-09-28
  */
 @Service
 public class ProductAdministrationServiceImpl
+        extends ServiceImpl<ProductMapper, ProductDO>
         implements ProductAdministrationService {
 
     /**

@@ -1,5 +1,7 @@
 package com.hbue.ordering.payment.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.payment.model.OrderPaymentGateDO;
 import java.util.function.Supplier;
 
 /**
@@ -11,10 +13,13 @@ import java.util.function.Supplier;
  *
  * <p>闸门状态按订单各占一行，首次使用时自动补行，因此不依赖订单服务先建记录。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-10-30
  */
-public interface PaymentOrderGateService {
+public interface PaymentOrderGateService extends IService<OrderPaymentGateDO> {
 
     /**
      * 在确认支付入口开放的前提下执行动作。

@@ -1,5 +1,8 @@
 package com.hbue.ordering.product.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.product.model.DiningWindowDO;
+
 import java.util.List;
 import java.util.Map;
 
@@ -14,7 +17,7 @@ import java.util.Map;
  * @author order-system
  * @date 2026-10-18
  */
-public interface WindowCatalogService {
+public interface WindowCatalogService extends IService<DiningWindowDO> {
 
     /**
      * 批量查询店铺名称。

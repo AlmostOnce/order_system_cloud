@@ -1,5 +1,6 @@
 package com.hbue.ordering.user.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.redis.RedisOperationsService;
@@ -25,9 +26,14 @@ import java.util.Locale;
 
 /**
  * 独立用途的支付密码恢复；所有凭据均绑定当前用户和账号凭据快照。
+ *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
  */
 @Service
-public class PayPasswordRecoveryServiceImpl implements PayPasswordRecoveryService {
+public class PayPasswordRecoveryServiceImpl
+        extends ServiceImpl<UserMapper, UserDO>
+        implements PayPasswordRecoveryService {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final String PREFIX = "pay-password-recovery:";
     private final UserMapper users;

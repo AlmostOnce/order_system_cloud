@@ -1,5 +1,7 @@
 package com.hbue.ordering.user.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.user.model.UserFavoriteDO;
 import com.hbue.ordering.user.model.FavoriteTargetType;
 import com.hbue.ordering.user.vo.FavoriteStatusVO;
 import com.hbue.ordering.user.vo.UserFavoritePageVO;
@@ -11,8 +13,11 @@ import java.util.List;
  *
  * <p>调用方必须传入从 JWT 解析出的当前用户 ID；实现不允许用客户端提供的用户号
  * 替代身份上下文，也不跨库读取商品服务数据。</p>
+ *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
  */
-public interface UserFavoriteService {
+public interface UserFavoriteService extends IService<UserFavoriteDO> {
 
     /**
      * 幂等收藏一个窗口或菜品；重复调用不会新增重复关系。

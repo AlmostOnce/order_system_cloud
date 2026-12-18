@@ -1,5 +1,6 @@
 package com.hbue.ordering.user.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.core.role.RoleCode;
@@ -31,11 +32,16 @@ import java.util.Set;
  * <p>调用通知服务失败时直接报错，不把部分成功伪装成全部成功；提示文案明确告诉
  * 管理员可以用同一批次重试，避免重复建批次造成真正的重复群发。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
+ *
  * @author order-system
  * @date 2026-12-04
  */
 @Service
-public class AdminNotificationBroadcastServiceImpl implements AdminNotificationBroadcastService {
+public class AdminNotificationBroadcastServiceImpl
+        extends ServiceImpl<UserMapper, UserDO>
+        implements AdminNotificationBroadcastService {
 
     /** 当前类日志对象。 */
     private static final Logger log = LoggerFactory.getLogger(AdminNotificationBroadcastServiceImpl.class);

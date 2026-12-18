@@ -1,5 +1,7 @@
 package com.hbue.ordering.product.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.product.model.ProductDO;
 import com.hbue.ordering.product.api.dto.ProductQuoteDiagnosticRequest;
 import com.hbue.ordering.product.api.dto.ProductQuoteDiagnosticResponse;
 import com.hbue.ordering.product.api.dto.ProductQuoteRequest;
@@ -11,10 +13,13 @@ import com.hbue.ordering.product.api.dto.ProductQuoteResponse;
  * <p>仅供后端服务在订单创建前核验商品事实，不能把客户端提交价格作为可信输入；
  * 实现应以商品服务数据库中的窗口、售卖、分类和启用规格为准。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-09-28
  */
-public interface ProductQuoteService {
+public interface ProductQuoteService extends IService<ProductDO> {
 
     /**
      * 查询启用窗口内可售菜品的当前价格。

@@ -1,5 +1,6 @@
 package com.hbue.ordering.order.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
@@ -40,9 +41,12 @@ import java.util.UUID;
  * 按订单菜品份数的售后编排。所有变更先锁订单再锁退款，金额及数量只取数据库快照。
  * 申请占用额度不暂停制作；只有批准的份数退出履约。资金/库存步骤由独立持久化任务重试，
  * 此处没有跨服务长事务，也不会因为一个远程超时就撤销已经实际到账的资金事实。
+ *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
  */
 @Service
-public class OrderRefundServiceImpl implements OrderRefundService {
+public class OrderRefundServiceImpl extends ServiceImpl<OrderRefundMapper, OrderRefundDO> implements OrderRefundService {
     private final OrderMapper orders;
     private final OrderItemMapper items;
     private final OrderRefundMapper refunds;
@@ -263,7 +267,7 @@ public class OrderRefundServiceImpl implements OrderRefundService {
         row.setDecidedBy(operatorId);
         if (request.approve()) requireOne(items.approveRefund(row.getItemId(), row.getQuantity()));
         else if (manager) requireOne(items.releaseRefund(row.getItemId(), row.getQuantity()));
-        save(row);
+        persist(row);
         requireOne(orders.bumpRefundVersion(order.getOrderId()));
         audit(row, operatorId, request.approve() ? "APPROVE" : manager ? "MANAGER_REJECT" : "REJECT", request.reason().trim());
         if (!request.approve()) signal(order.getOrderId(), "退款申请被拒绝");
@@ -281,7 +285,7 @@ public class OrderRefundServiceImpl implements OrderRefundService {
         if ("APPEALED".equals(row.getStatus())) return RefundVO.from(row);
         if (!"REJECTED".equals(row.getStatus())) throw bad("只有商家拒绝的申请可以请求介入");
         row.setStatus("APPEALED");
-        save(row);
+        persist(row);
         audit(row, userId, "APPEAL", "请求食堂经理或总经理介入");
         return RefundVO.from(row);
     }
@@ -301,7 +305,7 @@ public class OrderRefundServiceImpl implements OrderRefundService {
         requireOne(items.releaseRefund(row.getItemId(), row.getQuantity()));
         row.setStatus("CLOSED");
         row.setDecisionReason("学生撤回申请");
-        save(row);
+        persist(row);
         requireOne(orders.bumpRefundVersion(orderId));
         audit(row, userId, "WITHDRAW", "学生撤回申请");
         return RefundVO.from(row);
@@ -323,7 +327,7 @@ public class OrderRefundServiceImpl implements OrderRefundService {
         row.setStatus("APPROVED");
         row.setRestock(0);
         row.setDecisionReason("商家72小时未处理，自动同意退款，不自动回补已接单餐品");
-        save(row);
+        persist(row);
         requireOne(orders.bumpRefundVersion(order.getOrderId()));
         audit(row, null, "AUTO_APPROVE", row.getDecisionReason());
     }
@@ -343,7 +347,7 @@ public class OrderRefundServiceImpl implements OrderRefundService {
         if (!Set.of("PROCESSING", "APPROVED").contains(row.getStatus())) throw bad("退款状态不允许确认到账");
         requireOne(items.finishRefund(row.getItemId(), row.getQuantity()));
         row.setStatus("SUCCESS");
-        save(row);
+        persist(row);
         if (orders.finishRefundedOrder(order.getOrderId()) == 0)
             requireOne(orders.bumpRefundVersion(order.getOrderId()));
         // 必须在成功份数和源版本更新后写全订单快照；若落盘失败，本地SUCCESS和计数一起回滚供幂等重试。
@@ -372,8 +376,12 @@ public class OrderRefundServiceImpl implements OrderRefundService {
 
     /**
      * 工作流变更清除旧租约，获批可立即执行；重试领取本身由独立原子SQL管理。
+     *
+     * <p>方法名刻意不用 {@code save}：本类继承 {@code ServiceImpl} 后已存在
+     * {@code save(OrderRefundDO)}，同签名方法的返回类型必须与通用方法一致，
+     * 这里用独立名称避免与 MyBatis-Plus 的通用保存语义混淆。</p>
      */
-    private void save(OrderRefundDO row) {
+    private void persist(OrderRefundDO row) {
         row.setUpdatedAt(LocalDateTime.now());
         row.setNextAttemptAt(LocalDateTime.now());
         requireOne(refunds.updateById(row));

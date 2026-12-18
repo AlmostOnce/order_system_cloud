@@ -1,5 +1,6 @@
 package com.hbue.ordering.recommendation.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import tools.jackson.databind.ObjectMapper;
 import com.hbue.ordering.recommendation.dto.SearchIntentRequest;
 import com.hbue.ordering.recommendation.mapper.RecommendationSearchIntentMapper;
@@ -15,9 +16,14 @@ import java.util.Locale;
 
 /**
  * 保存搜索服务转发的成功首屏意图并按约定删除过期原文。
+ *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
  */
 @Service
-public class RecommendationSearchIntentServiceImpl implements RecommendationSearchIntentService {
+public class RecommendationSearchIntentServiceImpl
+        extends ServiceImpl<RecommendationSearchIntentMapper, RecommendationSearchIntentDO>
+        implements RecommendationSearchIntentService {
     private final RecommendationSearchIntentMapper intents;
     private final ObjectMapper json;
 

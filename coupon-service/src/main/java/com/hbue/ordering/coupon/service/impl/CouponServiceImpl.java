@@ -1,5 +1,7 @@
 package com.hbue.ordering.coupon.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.hbue.ordering.coupon.mapper.CouponTemplateMapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
@@ -31,9 +33,12 @@ import java.util.*;
 
 /**
  * 优惠券业务实现；数据库条件更新与唯一索引承担并发控制，不使用缓存作为库存事实。
+ *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
  */
 @Service
-public class CouponServiceImpl implements CouponService {
+public class CouponServiceImpl extends ServiceImpl<CouponTemplateMapper, CouponTemplateDO> implements CouponService {
     /**
      * 模板及可领取窗口关系访问入口。
      */

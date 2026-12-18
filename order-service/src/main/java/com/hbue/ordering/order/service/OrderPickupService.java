@@ -1,5 +1,7 @@
 package com.hbue.ordering.order.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.order.model.OrderDO;
 import com.hbue.ordering.order.vo.PickupVerifyVO;
 
 /**
@@ -11,10 +13,13 @@ import com.hbue.ordering.order.vo.PickupVerifyVO;
  *
  * <p>核销失败会写审计日志但不在日志中记录取餐码明文，避免凭日志即可冒领。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-10-18
  */
-public interface OrderPickupService {
+public interface OrderPickupService extends IService<OrderDO> {
 
     /**
      * 读取当前用户名下订单的取餐码，不存在时按需生成。

@@ -1,5 +1,7 @@
 package com.hbue.ordering.statistics.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.statistics.model.SalesEventDO;
 import com.hbue.ordering.order.api.vo.OrderPaidSalesSnapshotVO;
 import com.hbue.ordering.statistics.messaging.SalesPaidEvent;
 import com.hbue.ordering.statistics.vo.WindowMonthlySalesVO;
@@ -14,8 +16,11 @@ import com.hbue.ordering.statistics.vo.WindowProductMonthlySalesVO;
  *
  * <p>跨实例幂等由数据库唯一键负责：重复消息必须与既有快照一致，否则抛出异常交由 MQ 重试和
  * 死信排查，不能把不同业务载荷误当成正常重复而静默吞掉。</p>
+ *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
  */
-public interface SalesProjectionService {
+public interface SalesProjectionService extends IService<SalesEventDO> {
 
     /**
      * 判断稳定事件键是否已通过历史迁移或先前消费写入。

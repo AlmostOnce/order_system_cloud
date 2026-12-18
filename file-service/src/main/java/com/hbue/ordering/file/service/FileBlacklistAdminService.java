@@ -1,5 +1,7 @@
 package com.hbue.ordering.file.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.file.model.FileBlacklistDO;
 import com.hbue.ordering.file.model.FileContent;
 import com.hbue.ordering.file.vo.FileBlacklistItemVO;
 import com.hbue.ordering.file.vo.FileBlacklistPageVO;
@@ -15,10 +17,13 @@ import com.hbue.ordering.file.vo.FileBlacklistPageVO;
  * <p>预览必须走认证接口：被封图片不能继续公开可读，而 {@code <img>} 无法携带
  * Authorization 头，因此管理端用带令牌的二进制请求取流，再在本地生成对象 URL。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-12-01
  */
-public interface FileBlacklistAdminService {
+public interface FileBlacklistAdminService extends IService<FileBlacklistDO> {
 
     /**
      * 按条件检索黑名单记录。

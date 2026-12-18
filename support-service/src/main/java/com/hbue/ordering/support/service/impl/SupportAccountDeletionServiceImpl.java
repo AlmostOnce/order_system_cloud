@@ -1,6 +1,8 @@
 package com.hbue.ordering.support.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.support.mapper.SupportTicketMapper;
+import com.hbue.ordering.support.model.SupportTicketDO;
 import com.hbue.ordering.support.service.SupportAccountDeletionService;
 import com.hbue.ordering.support.vo.AccountDeletionBlockersVO;
 import org.springframework.stereotype.Service;
@@ -12,7 +14,9 @@ import org.springframework.stereotype.Service;
  * 缓存在这里会把"有未关闭工单"误判为可注销。</p>
  */
 @Service
-public class SupportAccountDeletionServiceImpl implements SupportAccountDeletionService {
+public class SupportAccountDeletionServiceImpl
+        extends ServiceImpl<SupportTicketMapper, SupportTicketDO>
+        implements SupportAccountDeletionService {
 
     /**
      * 工单数据访问。

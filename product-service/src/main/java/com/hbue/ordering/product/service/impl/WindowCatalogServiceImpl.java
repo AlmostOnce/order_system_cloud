@@ -1,6 +1,7 @@
 package com.hbue.ordering.product.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.product.mapper.DiningWindowMapper;
@@ -24,7 +25,9 @@ import java.util.Map;
  * @date 2026-10-18
  */
 @Service
-public class WindowCatalogServiceImpl implements WindowCatalogService {
+public class WindowCatalogServiceImpl
+        extends ServiceImpl<DiningWindowMapper, DiningWindowDO>
+        implements WindowCatalogService {
 
     /**
      * 店铺数据访问。

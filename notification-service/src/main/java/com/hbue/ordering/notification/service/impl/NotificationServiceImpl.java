@@ -1,5 +1,7 @@
 package com.hbue.ordering.notification.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.hbue.ordering.notification.model.NotificationDO;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.notification.mapper.NotificationMapper;
@@ -15,9 +17,14 @@ import java.util.regex.Pattern;
 
 /**
  * 系统订单通知查询和已读服务。分页游标必须属于本人，不存在与越权保持同样的资源不可见语义。
+ *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；原有字段、构造器与领域方法
+ * 保持不变，调用边界仍以本类的领域方法为准。</p>
  */
 @Service
-public class NotificationServiceImpl implements NotificationService {
+public class NotificationServiceImpl
+        extends ServiceImpl<NotificationMapper, NotificationDO>
+        implements NotificationService {
     private static final Pattern UUID = Pattern.compile("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}");
     private final NotificationMapper repository;
 

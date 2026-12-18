@@ -1,5 +1,7 @@
 package com.hbue.ordering.order.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.order.model.OrderDO;
 import com.hbue.ordering.order.vo.OrderQueueSummaryVO;
 import com.hbue.ordering.order.vo.RefundQueueSummaryVO;
 
@@ -10,10 +12,13 @@ import com.hbue.ordering.order.vo.RefundQueueSummaryVO;
  * 计数口径必须与对应队列页一致：同一个数字点进列表后能看到同量的待处理记录。
  * 数据范围不由客户端传入，全部按操作者在 user-service 的范围快照解析。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-12-03
  */
-public interface OrderTodoSummaryService {
+public interface OrderTodoSummaryService extends IService<OrderDO> {
 
     /**
      * 统计档口订单待办。

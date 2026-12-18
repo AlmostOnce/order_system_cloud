@@ -1,5 +1,7 @@
 package com.hbue.ordering.product.service;
 
+import com.baomidou.mybatisplus.spring.service.IService;
+import com.hbue.ordering.product.model.ProductDO;
 import com.hbue.ordering.product.vo.ProductImageVO;
 import com.hbue.ordering.product.vo.RestaurantSummaryVO;
 import com.hbue.ordering.product.vo.WindowMenuVO;
@@ -13,10 +15,13 @@ import java.util.List;
  * <p>定义菜单查询用例，不暴露数据库 DO，也不承担管理端目录写入；具体缓存、布隆过滤器、
  * 分布式锁和数据库回源策略由实现类负责。</p>
  *
+ * <p>接口继承 {@link IService} 复用 MyBatis-Plus 的基础单表能力；业务规则仍由下列领域方法保证，
+ * 调用方不要用通用 CRUD 绕过状态与权限判断。</p>
+ *
  * @author order-system
  * @date 2026-09-28
  */
-public interface ProductMenuService {
+public interface ProductMenuService extends IService<ProductDO> {
 
     /**
      * 查询所有启用餐厅的摘要，按展示排序值升序返回。
