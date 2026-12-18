@@ -118,9 +118,12 @@ spring:
         # AI_OLLAMA_CHAT_MODEL 切换到 qwen3:8b 等已安装模型。
         model: ${AI_OLLAMA_CHAT_MODEL:qwen2.5:1.5b}
       embedding:
-        # 语义向量固定使用本机已下载的本地 batiai/qwen3-embedding:0.6b（1024 维），不随聊天模型切换，
+        # 语义向量固定使用本机 Ollama 官方仓库的 qwen3-embedding:0.6b（1024 维），不随聊天模型切换，
         # 保证向量空间稳定；更换 embedding 模型必须新建集合并全量重建，不能只改这里指向旧集合。
-        model: ${AI_OLLAMA_EMBEDDING_MODEL:batiai/qwen3-embedding:0.6b}
+        # 2026-12-18 由社区转包 batiai/qwen3-embedding:0.6b 换成官方 qwen3-embedding:0.6b：
+        # 两者维度同为 1024，但量化精度不同、向量空间互不兼容，旧集合里的向量不能沿用，
+        # 必须在新集合全量重算后再切流，否则同一集合内混用两套向量空间会召回错乱。
+        model: ${AI_OLLAMA_EMBEDDING_MODEL:qwen3-embedding:0.6b}
 
     dashscope:
       # 密钥只从环境变量注入；未启用 dashscope 通路时为空不会触发该自动配置。
@@ -178,8 +181,11 @@ spring:
         database-name: ${MILVUS_DATABASE:default}
         # Milvus 集合名只允许字母、数字和下划线；后续可按版本使用新集合名并切流，
         # 不在运行中修改 embedding 维度，更换模型时全量重建。
-        collection-name: ${MILVUS_COLLECTION:ai_menu_vectors_v1}
-        # 与当前本地 embedding 模型 batiai/qwen3-embedding:0.6b 的 1024 维保持一致；该值创建集合后不可直接修改。
+        # 2026-12-18 换官方 qwen3-embedding:0.6b 时按该约定切到 v2 集合：旧集合 v1 里的向量
+        # 来自 batiai/qwen3-embedding:0.6b，与新模型向量空间不兼容，需向 v2 全量重算后再切流，
+        # 校验通过后再删除 v1；期间两套集合并存，不在 v1 上混写。
+        collection-name: ${MILVUS_COLLECTION:ai_menu_vectors_v2}
+        # 与当前本地 embedding 模型 qwen3-embedding:0.6b 的 1024 维保持一致；该值创建集合后不可直接修改。
         embedding-dimension: 1024
         # HNSW + COSINE 适合后续菜品文本向量的语义召回；参数按 Milvus HNSW 规范提供。
         index-type: HNSW
@@ -213,9 +219,49 @@ ai:
     max-input-chars: ${AI_MAX_INPUT_CHARS:500}
     mask-phone: ${AI_MASK_PHONE:true}
   quota:
+    # 用户级每日 token 上限（跨场景兜底）。
     user-daily-tokens: ${AI_USER_DAILY_TOKENS:20000}
+    # 单用户单场景每日 token 上限，必须不大于用户级上限；防止重场景挤占其它场景额度。
+    scene-daily-tokens: ${AI_SCENE_DAILY_TOKENS:15000}
+    # 全平台每日 token 上限，最后一道成本兜底。
     global-daily-tokens: ${AI_GLOBAL_DAILY_TOKENS:5000000}
+    # 调用前预留的 token 估算值；调用后按实际用量多退少补。
+    reservation-tokens: ${AI_QUOTA_RESERVATION_TOKENS:800}
+    # 单用户同时在途的模型请求上限；超出直接返回 429，不排队。
+    user-max-concurrency: ${AI_USER_MAX_CONCURRENCY:1}
+    # 全平台同时在途的模型请求上限；本地 Ollama 单实例不宜开大。
+    global-max-concurrency: ${AI_GLOBAL_MAX_CONCURRENCY:4}
+    # 并发槽位存活秒数；实例异常退出未释放时，槽位最多占用该时长。
+    concurrency-slot-ttl-seconds: ${AI_CONCURRENCY_SLOT_TTL_SECONDS:180}
     zone: ${AI_QUOTA_ZONE:Asia/Shanghai}
+  # 模型调用韧性：单跳重试、按提供方熔断与整条降级链的总时长预算。
+  resilience:
+    # 重试与熔断总开关；关闭后每个跳只调用一次，但备用模型仍然生效。
+    enabled: ${AI_RESILIENCE_ENABLED:true}
+    # 单跳遇到瞬时失败时的最大尝试次数（含首次），只对连接失败/超时/429/5xx 生效。
+    max-attempts-per-hop: ${AI_RESILIENCE_MAX_ATTEMPTS_PER_HOP:2}
+    # 同一跳两次尝试之间的固定退避（毫秒）。
+    retry-backoff-ms: ${AI_RESILIENCE_RETRY_BACKOFF_MS:300}
+    # 整条降级链的总时长预算（毫秒）；超过后不再发起新的尝试。
+    total-timeout-ms: ${AI_RESILIENCE_TOTAL_TIMEOUT_MS:120000}
+    # 连续失败多少次后打开熔断。
+    failure-threshold: ${AI_RESILIENCE_FAILURE_THRESHOLD:3}
+    # 熔断打开后的冷却时长（毫秒），到期后允许一个半开探测请求。
+    open-cooldown-ms: ${AI_RESILIENCE_OPEN_COOLDOWN_MS:60000}
+    # 半开探测租约时长（秒）；同一时刻只允许一个探测请求。
+    half-open-probe-ttl-seconds: ${AI_RESILIENCE_HALF_OPEN_PROBE_TTL_SECONDS:30}
+  # 备用模型：仅在启用且提供端点、密钥、模型名时加入降级链，否则链长为 1。
+  fallback:
+    enabled: ${AI_FALLBACK_ENABLED:false}
+    # 备用跳的提供方标识，必须与主提供方区分，避免熔断状态混用。
+    provider-name: ${AI_FALLBACK_PROVIDER_NAME:openai-compatible}
+    # OpenAI 兼容端点，必须包含版本段（如 /compatible-mode/v1）。
+    base-url: ${AI_FALLBACK_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
+    # 密钥只从环境变量注入，不写入配置文件。
+    api-key: ${AI_FALLBACK_API_KEY:}
+    model: ${AI_FALLBACK_MODEL:qwen-plus}
+    # 备用模型单次调用超时（毫秒），独立于主模型超时。
+    timeout-ms: ${AI_FALLBACK_TIMEOUT_MS:30000}
   memory:
     # 会话记忆总开关：关闭后退化为无上下文单轮问答，其余记忆参数不再生效。
     enabled: ${AI_MEMORY_ENABLED:true}

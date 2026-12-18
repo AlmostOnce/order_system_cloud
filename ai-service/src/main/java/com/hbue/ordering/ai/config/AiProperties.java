@@ -51,6 +51,16 @@ public class AiProperties {
     private MessageOutbox messageOutbox = new MessageOutbox();
 
     /**
+     * 模型调用韧性参数：单跳重试、按提供方熔断与整条降级链的总时长预算。
+     */
+    private Resilience resilience = new Resilience();
+
+    /**
+     * 备用模型配置：主模型不可用时按 OpenAI 兼容协议调用第二个端点。
+     */
+    private Fallback fallback = new Fallback();
+
+    /**
      * 绑定完成后立即校验配置，避免服务启动成功后才在请求路径上才发现非法参数。
      *
      * <p>非法输入长度、非正配额或无效时区都属于配置错误，启动即失败比放行到线上
@@ -64,6 +74,7 @@ public class AiProperties {
         if (quota == null || quota.getUserDailyTokens() <= 0 || quota.getGlobalDailyTokens() <= 0) {
             throw new IllegalArgumentException("AI 每日 token 配额必须为正数");
         }
+        validateQuotaDetails();
         try {
             // ZoneId.of 在时区名称非法时抛出异常，这里统一包装成可读的启动错误。
             ZoneId.of(quota.getZone());
@@ -73,6 +84,38 @@ public class AiProperties {
         validateVector();
         validateMemory();
         validateMessageOutbox();
+        validateResilience();
+        validateFallback();
+    }
+
+    /**
+     * 校验配额预留与并发控制参数，避免非法值在运行期造成「永远拒绝」或「限流失效」。
+     *
+     * <p>场景额度必须为正且不大于用户总量：大于用户总量时场景维度永远不会先触发，
+     * 配置看起来有约束但实际无效。预留 token 限制在 100~8000：过小会让并发越界幅度
+     * 变大，过大则让额度接近上限的用户被过早拒绝。用户并发不得大于全局并发，否则
+     * 用户维度先于全局维度失效。槽位存活时长下限 30 秒、上限 600 秒：过短会让仍在
+     * 执行的长请求丢失槽位，过长则实例崩溃后长期占用容量。</p>
+     */
+    private void validateQuotaDetails() {
+        if (quota.getSceneDailyTokens() <= 0 || quota.getSceneDailyTokens() > quota.getUserDailyTokens()) {
+            throw new IllegalArgumentException(
+                    "ai.quota.scene-daily-tokens 必须为正且不大于 user-daily-tokens");
+        }
+        if (quota.getReservationTokens() < 100 || quota.getReservationTokens() > 8000) {
+            throw new IllegalArgumentException("ai.quota.reservation-tokens 必须在 100~8000 之间");
+        }
+        if (quota.getUserMaxConcurrency() < 1 || quota.getUserMaxConcurrency() > 20) {
+            throw new IllegalArgumentException("ai.quota.user-max-concurrency 必须在 1~20 之间");
+        }
+        if (quota.getGlobalMaxConcurrency() < quota.getUserMaxConcurrency()
+                || quota.getGlobalMaxConcurrency() > 100) {
+            throw new IllegalArgumentException(
+                    "ai.quota.global-max-concurrency 必须不小于用户并发上限且不超过 100");
+        }
+        if (quota.getConcurrencySlotTtlSeconds() < 30 || quota.getConcurrencySlotTtlSeconds() > 600) {
+            throw new IllegalArgumentException("ai.quota.concurrency-slot-ttl-seconds 必须在 30~600 之间");
+        }
     }
 
     /**
@@ -167,6 +210,70 @@ public class AiProperties {
     }
 
     /**
+     * 校验重试与熔断参数，避免保护机制被错误配置成故障放大器。
+     *
+     * <p>单跳尝试次数上限 3：上游持续故障时继续重试只会放大等待与重复计费；退避上限
+     * 5 秒，避免重试把用户请求拖过网关超时。总预算必须大于单次调用超时，否则第一次
+     * 尝试结束后就不会再有任何重试机会。熔断阈值上限 20，过大会让故障提供方被持续
+     * 打到；冷却时长上限 10 分钟，过短则熔断形同虚设。半开探测租约必须短于冷却时长，
+     * 否则探测请求还没结束，租约就覆盖了下一个冷却窗口。</p>
+     */
+    private void validateResilience() {
+        if (resilience == null) {
+            throw new IllegalArgumentException("ai.resilience 配置不能为空");
+        }
+        if (resilience.getMaxAttemptsPerHop() < 1 || resilience.getMaxAttemptsPerHop() > 3) {
+            throw new IllegalArgumentException("ai.resilience.max-attempts-per-hop 必须在 1~3 之间");
+        }
+        if (resilience.getRetryBackoffMs() < 0 || resilience.getRetryBackoffMs() > 5000) {
+            throw new IllegalArgumentException("ai.resilience.retry-backoff-ms 必须在 0~5000 之间");
+        }
+        if (resilience.getTotalTimeoutMs() < 5000 || resilience.getTotalTimeoutMs() > 600000) {
+            throw new IllegalArgumentException("ai.resilience.total-timeout-ms 必须在 5000~600000 之间");
+        }
+        if (resilience.getFailureThreshold() < 1 || resilience.getFailureThreshold() > 20) {
+            throw new IllegalArgumentException("ai.resilience.failure-threshold 必须在 1~20 之间");
+        }
+        if (resilience.getOpenCooldownMs() < 1000 || resilience.getOpenCooldownMs() > 600000) {
+            throw new IllegalArgumentException("ai.resilience.open-cooldown-ms 必须在 1000~600000 之间");
+        }
+        if (resilience.getHalfOpenProbeTtlSeconds() < 5 || resilience.getHalfOpenProbeTtlSeconds() > 300) {
+            throw new IllegalArgumentException("ai.resilience.half-open-probe-ttl-seconds 必须在 5~300 之间");
+        }
+        if (resilience.getHalfOpenProbeTtlSeconds() * 1000L > resilience.getOpenCooldownMs()) {
+            throw new IllegalArgumentException(
+                    "ai.resilience.half-open-probe-ttl-seconds 不能大于 open-cooldown-ms");
+        }
+    }
+
+    /**
+     * 校验备用模型配置，避免备用链在真正需要降级时才发现不可用。
+     *
+     * <p>启用时必须同时提供 base-url、api-key 与 model：缺任何一项都会在第一次降级时
+     * 才暴露成调用失败，备用链等于形同虚设。超时限制在 1~120 秒，避免备用端点的慢响应
+     * 把整条链拖过总预算。未启用时不校验其余字段，便于保留占位配置而不用填写密钥。</p>
+     */
+    private void validateFallback() {
+        if (fallback == null) {
+            throw new IllegalArgumentException("ai.fallback 配置不能为空");
+        }
+        if (!fallback.isEnabled()) {
+            return;
+        }
+        if (fallback.getProviderName() == null || fallback.getProviderName().isBlank()) {
+            throw new IllegalArgumentException("ai.fallback.provider-name 不能为空");
+        }
+        if (fallback.getBaseUrl() == null || fallback.getBaseUrl().isBlank()
+                || fallback.getApiKey() == null || fallback.getApiKey().isBlank()
+                || fallback.getModel() == null || fallback.getModel().isBlank()) {
+            throw new IllegalArgumentException("启用 ai.fallback 时必须配置 base-url、api-key 与 model");
+        }
+        if (fallback.getTimeoutMs() < 1000 || fallback.getTimeoutMs() > 120000) {
+            throw new IllegalArgumentException("ai.fallback.timeout-ms 必须在 1000~120000 之间");
+        }
+    }
+
+    /**
      * 校验向量同步与检索参数，避免非法 topK、阈值或批量大小在运行期造成越界请求。
      *
      * <p>批量大小限制在 1~256：过大时单次 embedding 请求携带的文本可能超过本地
@@ -230,24 +337,68 @@ public class AiProperties {
     }
 
     /**
-     * token 配额参数。
+     * token 配额与并发控制参数。
      *
-     * <p>token 用量按模型返回的 Usage 记账：调用前只做余额预检，调用后按实际输出与
-     * 输入 token 合计回写。预检与扣减之间不是严格原子预留，极端并发下可能有一小段
-     * 越界；这是为了不因预估 token 而误伤正常请求，后续引入并发信号量再收紧。</p>
+     * <p>token 用量按模型返回的 Usage 记账，但调用前先按配置的预估值做原子预留：
+     * 预留同时计入「用户 + 场景」「用户总量」「全局总量」三个计数，任一超限即拒绝；
+     * 调用完成后按实际用量校正（多退少补），失败调用释放预留。这样并发窗口内也不
+     * 会越界太多，最多越界「实际用量 - 预估值」的单次差额。</p>
+     *
+     * <p>并发上限按「在途模型请求数」统计，用户级与全局级同时生效，超出直接拒绝
+     * 而不排队：本地 Ollama 是单实例，排队只会把所有请求一起拖慢。</p>
      */
     @Data
     public static class Quota {
 
         /**
-         * 单个用户每个自然日允许消耗的 token 总数。
+         * 单个用户每个自然日允许消耗的 token 总数（跨场景的用户级兜底）。
          */
         private long userDailyTokens = 20_000L;
+
+        /**
+         * 单个用户单个场景每个自然日允许消耗的 token 总数。
+         *
+         * <p>防止某个重场景（例如长文档总结）挤占同一用户的其它轻场景额度；
+         * 它不能大于用户总量，否则永远不生效，反而让配置看起来有约束。</p>
+         */
+        private long sceneDailyTokens = 15_000L;
 
         /**
          * 全平台每个自然日允许消耗的 token 总数，用于兜底成本上限。
          */
         private long globalDailyTokens = 5_000_000L;
+
+        /**
+         * 单次模型调用前预留的 token 数（估算值）。
+         *
+         * <p>预留值不追求精确：偏大能让并发更保守，但会让接近上限的用户提前被拒；
+         * 偏小则放大并发越界幅度。默认 800 覆盖一次常规单轮问答，调用后按实际用量校正。</p>
+         */
+        private int reservationTokens = 800;
+
+        /**
+         * 单用户同时在途的模型请求上限。
+         *
+         * <p>默认 1：单轮对话是同步调用，同一用户并发提问只会争抢同一个本地模型实例。
+         * 用户级槽位与全局槽位同时占用，任一超限都返回「繁忙」。</p>
+         */
+        private int userMaxConcurrency = 1;
+
+        /**
+         * 全平台同时在途的模型请求上限。
+         *
+         * <p>默认 4：本地 Ollama 单实例在并发压测下延迟增长很快，超过后请求排队等待
+         * 只会拖垮所有人；宁可快速失败让调用方走非 AI 路径。</p>
+         */
+        private int globalMaxConcurrency = 4;
+
+        /**
+         * 并发槽位的存活时长（秒）。
+         *
+         * <p>槽位写入 Redis 有序集合并按到期分数清理：实例崩溃没来得及释放时，槽位
+         * 最多占用该时长后自动作废。取值必须大于一次模型调用的最大耗时（含超时）。</p>
+         */
+        private int concurrencySlotTtlSeconds = 180;
 
         /**
          * 计算自然日边界的时区，默认按北京时间跨天。
@@ -532,5 +683,110 @@ public class AiProperties {
          * 查询词最大字符数（按码点计数），与输入防护保持一致的边界思路。
          */
         private int maxQueryChars = 200;
+    }
+
+    /**
+     * 模型调用韧性参数。
+     *
+     * <p>重试只针对可归类的瞬时失败（连接失败、超时、429/5xx），且受整条链的总时长
+     * 预算约束；参数错误、鉴权失败等非瞬时失败不重试。熔断按提供方维度计数，状态存
+     * Redis，多实例共享同一份判断。</p>
+     */
+    @Data
+    public static class Resilience {
+
+        /**
+         * 重试与熔断总开关。
+         *
+         * <p>关闭后每个跳只尝试一次且不再熔断，但备用链仍然生效；用于在保护机制本身
+         * 出现异常时快速退回「直连主模型」的行为。</p>
+         */
+        private boolean enabled = true;
+
+        /**
+         * 单个模型跳遇到瞬时失败时的最大尝试次数（含首次）。
+         */
+        private int maxAttemptsPerHop = 2;
+
+        /**
+         * 同一跳两次尝试之间的固定退避（毫秒）。
+         *
+         * <p>固定退避而不是指数退避：单跳最多尝试 3 次，指数增长没有必要，固定小退避
+         * 更容易控制总耗时。</p>
+         */
+        private long retryBackoffMs = 300;
+
+        /**
+         * 整条降级链的总时长预算（毫秒）。
+         *
+         * <p>每发起一次新尝试前检查是否已超预算，超过后不再打向任何提供方。预算不是
+         * 硬中断：已经发出的调用仍由各提供方自己的超时控制。</p>
+         */
+        private long totalTimeoutMs = 120000;
+
+        /**
+         * 连续失败多少次后打开熔断。
+         */
+        private int failureThreshold = 3;
+
+        /**
+         * 熔断打开后的冷却时长（毫秒），到期后允许一个半开探测请求。
+         */
+        private long openCooldownMs = 60000;
+
+        /**
+         * 半开探测租约时长（秒）。
+         *
+         * <p>冷却结束后同一时刻只允许一个请求作为探测；其它请求继续按熔断处理，
+         * 避免故障提供方在恢复瞬间被并发请求再次打垮。</p>
+         */
+        private int halfOpenProbeTtlSeconds = 30;
+    }
+
+    /**
+     * 备用模型配置（OpenAI 兼容端点）。
+     *
+     * <p>备用模型只在主模型不可用或熔断打开时按顺序尝试，不参与日常流量分配。未启用
+     * 时降级链长度为 1，行为与单模型直连一致，不影响既有部署。密钥只从环境变量注入，
+     * 不写入配置文件。</p>
+     */
+    @Data
+    public static class Fallback {
+
+        /**
+         * 是否启用备用模型；默认关闭。
+         */
+        private boolean enabled = false;
+
+        /**
+         * 备用跳在审计与指标中的提供方标识。
+         *
+         * <p>必须与主提供方区分：熔断按提供方维度计数，共用标识会让主备互相影响。
+         * 主提供方为 openai 时应改成另一个名字。</p>
+         */
+        private String providerName = "openai-compatible";
+
+        /**
+         * OpenAI 兼容端点的完整地址，需要包含版本段（如 /compatible-mode/v1）。
+         */
+        private String baseUrl = "";
+
+        /**
+         * 备用端点密钥；只从环境变量注入，不写入配置文件。
+         */
+        private String apiKey = "";
+
+        /**
+         * 备用模型名。
+         */
+        private String model = "";
+
+        /**
+         * 备用模型单次调用超时（毫秒）。
+         *
+         * <p>独立于主模型超时：备用端点通常走公网，给更短的超时可以避免降级请求把
+         * 用户等待拖得过长。</p>
+         */
+        private long timeoutMs = 30000;
     }
 }
