@@ -58,7 +58,7 @@ services:
       - ./docker/mongo/01-comment-init.js:/docker-entrypoint-initdb.d/01-comment-init.js:ro
 
   redis:
-    image: redis:7.4-alpine
+    image: redis:8.12-alpine
     restart: unless-stopped
     command:
       - redis-server

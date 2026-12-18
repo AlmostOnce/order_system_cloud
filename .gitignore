@@ -82,3 +82,16 @@ jmeter/__pycache__/
 
 # 本地 AI 向量库验证工作台（不提交）
 .local/ai-workbench/
+
+# 本地中间件安装包与排查脚本：体积大且与机器相关，不属于项目产物
+.local/attu/
+
+# 本地服务启动与依赖闭包解析脚本（不提交）
+.local/verify-ai/
+
+# 本地临时配置文件与运行日志（不提交）
+.local/*.txt
+.local/*.log
+.local/*.py
+.local/*.ps1
+.local/*.yaml
