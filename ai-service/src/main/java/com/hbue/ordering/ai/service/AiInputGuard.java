@@ -24,7 +24,7 @@ public interface AiInputGuard {
      *
      * @param rawInput 客户端原始输入
      * @return 校验并脱敏后的输入
-     * @throws BusinessException 输入为空或超过长度限制时抛出
+     * @throws BusinessException 输入为空时抛 {@code AI_400_01}，超过长度上限时抛 {@code AI_400_02}
      */
     String prepare(String rawInput);
 

@@ -36,7 +36,8 @@ class AiInputGuardTest {
     }
 
     /**
-     * 空输入与超长输入必须被拒绝，并且抛出的是统一的 400 业务错误码。
+     * 空输入与超长输入必须被拒绝，且分别返回不同的 400 业务错误码：
+     * 空输入提示补内容，超长提示删减，调用方的处理动作不同。
      */
     @Test
     void shouldRejectBlankAndOverlongInput() {
@@ -47,7 +48,7 @@ class AiInputGuardTest {
 
         BusinessException tooLong = assertThrows(BusinessException.class,
                 () -> guard.prepare("一二三四五六"));
-        assertEquals(AiErrorCode.INVALID_INPUT, tooLong.getErrorCode());
+        assertEquals(AiErrorCode.INPUT_TOO_LONG, tooLong.getErrorCode());
     }
 
     /**

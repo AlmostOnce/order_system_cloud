@@ -20,9 +20,18 @@ import com.hbue.ordering.common.core.error.ErrorCode;
 public enum AiErrorCode implements ErrorCode {
 
     /**
-     * 请求内容为空、超过配置的长度上限，或不满足输入防护约束。
+     * 请求内容为空，或缺少必填的输入参数。
      */
-    INVALID_INPUT("AI_400_01", "输入内容为空或超过长度限制", 400),
+    INVALID_INPUT("AI_400_01", "输入内容不能为空", 400),
+
+    /**
+     * 输入超过配置的长度上限。
+     *
+     * <p>与 {@link #INVALID_INPUT} 分开的原因：两者对调用方的修正动作不同，空输入要
+     * 补内容，超长要删减；前端也能据此在输入框上做字数提示，而不是笼统报
+     * 「输入不合法」。长度按 Unicode 码点计算，emoji 等代理对不会被算成两个字符。</p>
+     */
+    INPUT_TOO_LONG("AI_400_02", "输入内容超过长度限制", 400),
 
     /**
      * 管理端操作的 AI 配置不存在：场景行缺失或 Prompt 版本已被删除。

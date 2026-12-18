@@ -15,8 +15,8 @@ import java.util.regex.Pattern;
  * 计数，避免 emoji 等代理对被算成两个字符。包装使用纯文本拼接，不经过模板渲染，
  * 避免用户输入中的花括号被误当成模板变量。</p>
  *
- * <p>本实现不记录用户原始输入，长度或空值校验失败时只抛出统一业务异常，由全局
- * 异常处理返回 400，不产生模型调用与配额消耗。</p>
+ * <p>本实现不记录用户原始输入；空值与超长分别抛出 {@code AI_400_01} 与
+ * {@code AI_400_02}，由全局异常处理返回 400，不产生模型调用与配额消耗。</p>
  *
  * @author order-system
  * @date 2026-12-17
@@ -70,7 +70,7 @@ public class AiInputGuardImpl implements AiInputGuard {
      *
      * @param rawInput 客户端原始输入
      * @return 校验并脱敏后的输入
-     * @throws BusinessException 输入为空或超过长度限制时抛出
+     * @throws BusinessException 输入为空时抛 {@code AI_400_01}，超过长度上限时抛 {@code AI_400_02}
      */
     @Override
     public String prepare(String rawInput) {
@@ -83,7 +83,8 @@ public class AiInputGuardImpl implements AiInputGuard {
         }
         int chars = trimmed.codePointCount(0, trimmed.length());
         if (chars > properties.getGuard().getMaxInputChars()) {
-            throw new BusinessException(AiErrorCode.INVALID_INPUT);
+            // 超长单独用 AI_400_02：调用方据此提示删减字数，而不是当成「内容为空」。
+            throw new BusinessException(AiErrorCode.INPUT_TOO_LONG);
         }
         // 只在展示/发送前脱敏，不修改数据库中的原始业务记录，也不改写调用方传入对象。
         return properties.getGuard().isMaskPhone() ? maskPhone(trimmed) : trimmed;
