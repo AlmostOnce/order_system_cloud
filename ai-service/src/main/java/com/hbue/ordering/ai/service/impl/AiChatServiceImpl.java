@@ -5,7 +5,9 @@ import com.hbue.ordering.ai.dto.AiMemoryMessage;
 import com.hbue.ordering.ai.dto.AiMessageOutboxCommand;
 import com.hbue.ordering.ai.mapper.AiSceneConfigMapper;
 import com.hbue.ordering.ai.model.AiSceneConfigDO;
+import com.hbue.ordering.ai.service.AiChatGateway;
 import com.hbue.ordering.ai.service.AiChatService;
+import com.hbue.ordering.ai.service.AiConcurrencyLimiter;
 import com.hbue.ordering.ai.service.AiConversationMemory;
 import com.hbue.ordering.ai.service.AiInputGuard;
 import com.hbue.ordering.ai.service.AiInvocationLogService;
@@ -13,13 +15,13 @@ import com.hbue.ordering.ai.service.AiMessageOutboxService;
 import com.hbue.ordering.ai.service.AiModelCatalog;
 import com.hbue.ordering.ai.service.AiPromptTemplateService;
 import com.hbue.ordering.ai.service.AiQuotaService;
-import com.hbue.ordering.ai.service.AiTokenUsage;
+import com.hbue.ordering.ai.model.AiTokenUsage;
 import com.hbue.ordering.ai.support.AiErrorCode;
+import com.hbue.ordering.ai.support.AiMetrics;
 import com.hbue.ordering.ai.support.AiScene;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
@@ -37,11 +39,11 @@ import java.util.concurrent.TimeUnit;
 /**
  * 助手对话链路实现。
  *
- * <p>执行顺序固定为：输入防护 → 场景开关 → 配额预检 → Prompt 版本解析 → 会话打开
- * → 历史装载 → 模型调用 → token 回写 → 会话回写 → 展示投递入队 → 调用审计。顺序本身
- * 是成本与安全控制的一部分：在调用模型前拦截非法输入、关闭的场景与超额用户，不消耗模型额度；
- * Prompt 在调用前解析，取不到版本就不发起调用，因此审计行里不会出现「没有版本的
- * 模糊回答」。</p>
+ * <p>执行顺序固定为：输入防护 → 场景开关 → 配额原子预留 → Prompt 版本解析 → 会话打开
+ * → 历史装载 → 并发槽位 → 模型调用 → 按实际用量结算预留 → 会话回写 → 展示投递入队
+ * → 调用审计与指标。顺序本身是成本、并发与安全控制的一部分：在调用模型前拦截非法输入、
+ * 关闭的场景、超额用户与超限并发，不消耗模型额度；Prompt 在调用前解析，取不到版本
+ * 就不发起调用，因此审计行里不会出现「没有版本的模糊回答」。</p>
  *
  * <p>会话部分遵循两条边界：</p>
  *
@@ -67,9 +69,9 @@ public class AiChatServiceImpl implements AiChatService {
     private static final Logger log = LoggerFactory.getLogger(AiChatServiceImpl.class);
 
     /**
-     * Spring AI 对话客户端，已由配置类基于当前唯一生效的 ChatModel 构建。
+     * 模型调用网关：按提供方熔断、对瞬时失败重试，并按降级链切换主备模型。
      */
-    private final ChatClient aiChatClient;
+    private final AiChatGateway chatGateway;
 
     /**
      * 场景配置数据访问。
@@ -85,6 +87,16 @@ public class AiChatServiceImpl implements AiChatService {
      * token 配额服务。
      */
     private final AiQuotaService quotaService;
+
+    /**
+     * 在途请求并发限流器：用户级与全局级槽位同时生效。
+     */
+    private final AiConcurrencyLimiter concurrencyLimiter;
+
+    /**
+     * 运行指标：调用量、耗时、token、失败原因。
+     */
+    private final AiMetrics metrics;
 
     /**
      * 输入防护组件。
@@ -114,29 +126,35 @@ public class AiChatServiceImpl implements AiChatService {
     /**
      * 创建助手对话服务。
      *
-     * @param aiChatClient           Spring AI 对话客户端
+     * @param chatGateway            模型调用网关（降级链、重试与熔断）
      * @param sceneConfigMapper      场景配置数据访问
      * @param promptTemplateService  Prompt 版本读取服务
      * @param quotaService           token 配额服务
+     * @param concurrencyLimiter     在途请求并发限流器
+     * @param metrics                运行指标
      * @param inputGuard             输入防护组件
      * @param invocationLogService   模型调用审计服务
      * @param modelCatalog           当前生效模型信息解析器
      * @param conversationMemory     会话记忆端口
      * @param outboxService          展示消息投递任务服务
      */
-    public AiChatServiceImpl(ChatClient aiChatClient,
+    public AiChatServiceImpl(AiChatGateway chatGateway,
                              AiSceneConfigMapper sceneConfigMapper,
                              AiPromptTemplateService promptTemplateService,
                              AiQuotaService quotaService,
+                             AiConcurrencyLimiter concurrencyLimiter,
+                             AiMetrics metrics,
                              AiInputGuard inputGuard,
                              AiInvocationLogService invocationLogService,
                              AiModelCatalog modelCatalog,
                              AiConversationMemory conversationMemory,
                              AiMessageOutboxService outboxService) {
-        this.aiChatClient = aiChatClient;
+        this.chatGateway = chatGateway;
         this.sceneConfigMapper = sceneConfigMapper;
         this.promptTemplateService = promptTemplateService;
         this.quotaService = quotaService;
+        this.concurrencyLimiter = concurrencyLimiter;
+        this.metrics = metrics;
         this.inputGuard = inputGuard;
         this.invocationLogService = invocationLogService;
         this.modelCatalog = modelCatalog;
@@ -151,8 +169,8 @@ public class AiChatServiceImpl implements AiChatService {
      * @param message               用户消息原文
      * @param requestedConversationId 客户端携带的对话标识，可为空
      * @return 模型回答与调用元数据
-     * @throws BusinessException 输入非法、场景关闭、配额不足、Prompt 缺失、会话不属于
-     *                          当前用户或模型不可用时抛出
+     * @throws BusinessException 输入非法、场景关闭、配额不足、并发超限、Prompt 缺失、
+     *                          会话不属于当前用户或模型不可用时抛出
      */
     @Override
     public AiChatResponse chat(long userId, String message, String requestedConversationId) {
@@ -167,106 +185,137 @@ public class AiChatServiceImpl implements AiChatService {
             throw new BusinessException(AiErrorCode.SCENE_DISABLED);
         }
 
-        // 3. 预检用户与全平台配额，超限在调用模型前拒绝。
-        quotaService.assertWithinQuota(userId);
-
-        // 4. 取启用中的 Prompt；取不到就不发起模型调用，避免产生无法追溯版本的消费。
-        AiPromptTemplateService.ActivePrompt prompt = promptTemplateService.requireActive(scene);
-        String systemPrompt = inputGuard.systemPrompt(prompt.content());
-        String userPrompt = inputGuard.wrapForModel(guardedInput);
-        String provider = modelCatalog.provider();
-        String configuredModel = modelCatalog.model();
-
-        // 5. 解析对话标识并打开会话。客户端未带标识时由服务端生成；记忆不可用时
-        //    sessionId 为 null，本轮按无上下文继续，但对话标识依然用于展示侧关联。
-        String conversationId = resolveConversationId(requestedConversationId);
-        String sessionId = conversationMemory.openSession(userId, scene.getCode(), conversationId);
-        List<AiMemoryMessage> history = sessionId == null
-                ? List.of()
-                : conversationMemory.loadHistory(sessionId, userId);
-
-        // 6. 装配消息：系统指令 → 历史 → 本轮输入。历史中的用户消息已是模型视图，
-        //    原样入模即可保持输入边界成立；系统指令不入历史，每次由版本化 Prompt 注入。
-        List<Message> messages = new ArrayList<>(history.size() + 2);
-        messages.add(new SystemMessage(systemPrompt));
-        for (AiMemoryMessage item : history) {
-            messages.add(AiMemoryMessage.ROLE_USER.equals(item.role())
-                    ? new UserMessage(item.content())
-                    : new AssistantMessage(item.content()));
-        }
-        messages.add(new UserMessage(userPrompt));
-
-        // 7. 发起模型调用。同步调用在当前请求线程完成，异常统一转成对外的 503。
-        long startedAt = System.nanoTime();
-        ChatResponse response;
+        // 3. 原子预留配额：场景、用户总量与全平台三个计数一次扣减，任一项超限整体拒绝，
+        //    避免并发窗口内多个请求各自通过预检后一起超额。调用结束后按实际用量校正。
+        AiQuotaService.QuotaReservation reservation = quotaService.reserve(userId, scene.getCode());
+        // settled 区分「已按实际用量结算」与「尚未结算」：结算后即使后续步骤异常，
+        // 也不能再释放预留，否则已产生的用量会被错误退回，平台成本被低估。
+        boolean settled = false;
         try {
-            response = aiChatClient.prompt()
-                    // 直接传 Message 列表而不是 system()/user() 字符串，避免用户输入中的花括号被模板渲染。
-                    .messages(messages)
-                    .call()
-                    .chatResponse();
-        } catch (RuntimeException exception) {
-            long durationMs = elapsedMillis(startedAt);
-            invocationLogService.recordFailure(
-                    userId, scene.getCode(), provider, configuredModel,
-                    prompt.version(), AiErrorCode.MODEL_UNAVAILABLE.code(), durationMs);
-            // 只记录异常类型，不输出可能携带输入正文或提供方响应体的原始异常文本。
-            log.warn("AI 模型调用失败，scene={}，provider={}，model={}，durationMs={}，exceptionType={}",
-                    scene.getCode(), provider, configuredModel, durationMs,
-                    exception.getClass().getSimpleName());
-            throw new BusinessException(AiErrorCode.MODEL_UNAVAILABLE);
-        }
-        long durationMs = elapsedMillis(startedAt);
+            // 4. 取启用中的 Prompt；取不到就不发起模型调用，避免产生无法追溯版本的消费。
+            AiPromptTemplateService.ActivePrompt prompt = promptTemplateService.requireActive(scene);
+            String systemPrompt = inputGuard.systemPrompt(prompt.content());
+            String userPrompt = inputGuard.wrapForModel(guardedInput);
+            String provider = modelCatalog.provider();
+            String configuredModel = modelCatalog.model();
 
-        if (response == null || response.getResults() == null || response.getResults().isEmpty()
-                || response.getResult() == null
-                || response.getResult().getOutput() == null) {
-            invocationLogService.recordFailure(
-                    userId, scene.getCode(), provider, configuredModel,
-                    prompt.version(), AiErrorCode.MODEL_UNAVAILABLE.code(), durationMs);
-            log.warn("AI 模型返回空响应，scene={}，provider={}，model={}",
-                    scene.getCode(), provider, configuredModel);
-            throw new BusinessException(AiErrorCode.MODEL_UNAVAILABLE);
-        }
+            // 5. 解析对话标识并打开会话。客户端未带标识时由服务端生成；记忆不可用时
+            //    sessionId 为 null，本轮按无上下文继续，但对话标识依然用于展示侧关联。
+            String conversationId = resolveConversationId(requestedConversationId);
+            String sessionId = conversationMemory.openSession(userId, scene.getCode(), conversationId);
+            List<AiMemoryMessage> history = sessionId == null
+                    ? List.of()
+                    : conversationMemory.loadHistory(sessionId, userId);
 
-        // 8. 先按实际用量回写配额。即使回答内容为空，模型调用已经计费，也必须计入。
-        AiTokenUsage usage = extractUsage(response);
-        quotaService.recordUsage(userId, usage.totalTokens());
-        String responseModel = resolveResponseModel(response, configuredModel);
-        String answer = response.getResult().getOutput().getText();
+            // 6. 装配消息：系统指令 → 历史 → 本轮输入。历史中的用户消息已是模型视图，
+            //    原样入模即可保持输入边界成立；系统指令不入历史，每次由版本化 Prompt 注入。
+            List<Message> messages = new ArrayList<>(history.size() + 2);
+            messages.add(new SystemMessage(systemPrompt));
+            for (AiMemoryMessage item : history) {
+                messages.add(AiMemoryMessage.ROLE_USER.equals(item.role())
+                        ? new UserMessage(item.content())
+                        : new AssistantMessage(item.content()));
+            }
+            messages.add(new UserMessage(userPrompt));
 
-        if (answer == null || answer.isBlank()) {
-            invocationLogService.recordFailure(
+            // 7. 先取并发槽位，再发起模型调用：槽位只覆盖模型调用本身，避免把 Prompt 读取与
+            //    会话装载也算进在途时间。取不到槽位立即返回 429「繁忙」，不排队等待。
+            String answer;
+            String responseModel;
+            AiTokenUsage usage;
+            long durationMs;
+            long startedAt = System.nanoTime();
+            try (AiConcurrencyLimiter.Slot slot = concurrencyLimiter.acquire(userId)) {
+                AiChatGateway.Result result;
+                try {
+                    // 网关负责按提供方熔断、对瞬时失败重试并逐跳写失败审计；
+                    // 这里只处理整条链的最终结果。
+                    result = chatGateway.call(messages,
+                            new AiChatGateway.CallContext(userId, scene.getCode(), prompt.version()));
+                } catch (RuntimeException exception) {
+                    durationMs = elapsedMillis(startedAt);
+                    // 失败审计已由网关按跳写入，这里只登记整体失败指标，避免同一失败重复计数。
+                    metrics.chatFailure(scene.getCode(), provider, configuredModel,
+                            errorCode(exception), durationMs);
+                    // 只记录异常类型，不输出可能携带输入正文或提供方响应体的原始异常文本。
+                    log.warn("AI 模型调用失败，scene={}，provider={}，model={}，durationMs={}，exceptionType={}",
+                            scene.getCode(), provider, configuredModel, durationMs,
+                            exception.getClass().getSimpleName());
+                    throw exception instanceof BusinessException
+                            ? exception : new BusinessException(AiErrorCode.MODEL_UNAVAILABLE);
+                }
+                durationMs = elapsedMillis(startedAt);
+                ChatResponse response = result.response();
+                // 审计、指标与响应都使用实际生效的那一跳，而不是配置里的主模型。
+                provider = result.provider();
+                configuredModel = result.model();
+
+                if (response == null || response.getResults() == null || response.getResults().isEmpty()
+                        || response.getResult() == null
+                        || response.getResult().getOutput() == null) {
+                    invocationLogService.recordFailure(
+                            userId, scene.getCode(), provider, configuredModel,
+                            prompt.version(), AiErrorCode.MODEL_UNAVAILABLE.code(), durationMs);
+                    metrics.chatFailure(scene.getCode(), provider, configuredModel,
+                            AiErrorCode.MODEL_UNAVAILABLE.code(), durationMs);
+                    log.warn("AI 模型返回空响应，scene={}，provider={}，model={}",
+                            scene.getCode(), provider, configuredModel);
+                    throw new BusinessException(AiErrorCode.MODEL_UNAVAILABLE);
+                }
+
+                // 8. 先按实际用量结算预留。即使回答内容为空，模型调用已经计费，也必须计入；
+                //    结算后置 settled，后续任何异常都不再释放预留。
+                usage = extractUsage(response);
+                responseModel = resolveResponseModel(response, configuredModel);
+                quotaService.settle(reservation, usage.totalTokens());
+                settled = true;
+                answer = response.getResult().getOutput().getText();
+
+                if (answer == null || answer.isBlank()) {
+                    invocationLogService.recordFailure(
+                            userId, scene.getCode(), provider, responseModel,
+                            prompt.version(), AiErrorCode.MODEL_UNAVAILABLE.code(), durationMs);
+                    metrics.chatFailure(scene.getCode(), provider, responseModel,
+                            AiErrorCode.MODEL_UNAVAILABLE.code(), durationMs);
+                    log.warn("AI 模型返回空回答，scene={}，provider={}，model={}，totalTokens={}",
+                            scene.getCode(), provider, responseModel, usage.totalTokens());
+                    throw new BusinessException(AiErrorCode.MODEL_UNAVAILABLE);
+                }
+            }
+
+            // 9. 回写会话：用户消息存模型视图（已包装），助手消息存原文。
+            //    写入失败不影响本轮回答，适配器内部只记录日志。
+            conversationMemory.appendTurn(sessionId, userId, userPrompt, answer);
+
+            // 10. 触发异步压缩：超预算时把更早的对话折成摘要。压缩要额外调用一次模型，
+            //     因此在回答生成之后异步进行，不占用本次请求的响应时间，也不计入用户配额。
+            conversationMemory.compactAsync(sessionId, userId);
+
+            // 11. 展示侧投递入队：用户可见消息异步落到通知服务。存的是人视图正文
+            //     （已脱敏），与会话里的模型视图分开。入队失败不影响本轮回答。
+            outboxService.enqueueTurn(new AiMessageOutboxCommand(
+                    conversationId, userId, guardedInput, answer,
+                    scene.getCode(), responseModel, usage.inputTokens(), usage.outputTokens()));
+
+            // 12. 成功调用写审计与指标，返回回答与可排查的配置元数据。
+            invocationLogService.recordSuccess(
                     userId, scene.getCode(), provider, responseModel,
-                    prompt.version(), AiErrorCode.MODEL_UNAVAILABLE.code(), durationMs);
-            log.warn("AI 模型返回空回答，scene={}，provider={}，model={}，totalTokens={}",
-                    scene.getCode(), provider, responseModel, usage.totalTokens());
-            throw new BusinessException(AiErrorCode.MODEL_UNAVAILABLE);
+                    prompt.version(), usage, durationMs);
+            metrics.chatSuccess(scene.getCode(), provider, responseModel, usage, durationMs);
+            log.info("AI 模型调用成功，scene={}，provider={}，model={}，promptVersion={}，totalTokens={}，durationMs={}",
+                    scene.getCode(), provider, responseModel, prompt.version(), usage.totalTokens(), durationMs);
+            return new AiChatResponse(
+                    scene.getCode(), conversationId, answer, provider, responseModel, prompt.version(),
+                    usage.inputTokens(), usage.outputTokens(), usage.totalTokens(), durationMs);
+        } catch (RuntimeException exception) {
+            // 尚未结算就退出的路径（Prompt 缺失、会话校验失败、模型异常、空回答等）释放预留：
+            // 这些请求没有可信的实际用量，不能让用户额度被白占。限流与配额拒绝发生在
+            // reserve/acquire 内部，不会进入本 try 块，因此不会被误释放。
+            if (!settled) {
+                quotaService.release(reservation);
+            }
+            throw exception;
         }
-
-        // 9. 回写会话：用户消息存模型视图（已包装），助手消息存原文。
-        //    写入失败不影响本轮回答，适配器内部只记录日志。
-        conversationMemory.appendTurn(sessionId, userId, userPrompt, answer);
-
-        // 10. 触发异步压缩：超预算时把更早的对话折成摘要。压缩要额外调用一次模型，
-        //     因此在回答生成之后异步进行，不占用本次请求的响应时间，也不计入用户配额。
-        conversationMemory.compactAsync(sessionId, userId);
-
-        // 11. 展示侧投递入队：用户可见消息异步落到通知服务。存的是人视图正文
-        //     （已脱敏），与会话里的模型视图分开。入队失败不影响本轮回答。
-        outboxService.enqueueTurn(new AiMessageOutboxCommand(
-                conversationId, userId, guardedInput, answer,
-                scene.getCode(), responseModel, usage.inputTokens(), usage.outputTokens()));
-
-        // 12. 成功调用写审计，返回回答与可排查的配置元数据。
-        invocationLogService.recordSuccess(
-                userId, scene.getCode(), provider, responseModel,
-                prompt.version(), usage, durationMs);
-        log.info("AI 模型调用成功，scene={}，provider={}，model={}，promptVersion={}，totalTokens={}，durationMs={}",
-                scene.getCode(), provider, responseModel, prompt.version(), usage.totalTokens(), durationMs);
-        return new AiChatResponse(
-                scene.getCode(), conversationId, answer, provider, responseModel, prompt.version(),
-                usage.inputTokens(), usage.outputTokens(), usage.totalTokens(), durationMs);
     }
 
     /**
@@ -328,6 +377,24 @@ public class AiChatServiceImpl implements AiChatService {
                 ? null : response.getMetadata().getModel();
         return responseModel == null || responseModel.isBlank()
                 ? configuredModel : responseModel.trim();
+    }
+
+    /**
+     * 取异常对应的对外错误码。
+     *
+     * <p>网关抛出的 {@link BusinessException} 已携带明确错误码（如整条链失败的
+     * AI_503_07）；其它运行时异常属于未预期失败，统一按模型不可用记录，避免把
+     * 提供方原始错误码暴露给调用方。</p>
+     *
+     * @param exception 运行时异常
+     * @return 对外错误码字符串
+     */
+    private String errorCode(RuntimeException exception) {
+        if (exception instanceof BusinessException businessException
+                && businessException.getErrorCode() != null) {
+            return businessException.getErrorCode().code();
+        }
+        return AiErrorCode.MODEL_UNAVAILABLE.code();
     }
 
     /**

@@ -1,6 +1,6 @@
 package com.hbue.ordering.ai.support;
 
-import com.hbue.ordering.ai.service.AiTokenUsage;
+import com.hbue.ordering.ai.model.AiTokenUsage;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;

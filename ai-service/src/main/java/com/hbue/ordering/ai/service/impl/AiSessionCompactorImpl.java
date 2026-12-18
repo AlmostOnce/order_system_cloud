@@ -4,7 +4,7 @@ import com.hbue.ordering.ai.config.AiProperties;
 import com.hbue.ordering.ai.service.AiInvocationLogService;
 import com.hbue.ordering.ai.service.AiModelCatalog;
 import com.hbue.ordering.ai.service.AiSessionCompactor;
-import com.hbue.ordering.ai.service.AiTokenUsage;
+import com.hbue.ordering.ai.model.AiTokenUsage;
 import com.hbue.ordering.ai.support.UsageCapturingChatModel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
