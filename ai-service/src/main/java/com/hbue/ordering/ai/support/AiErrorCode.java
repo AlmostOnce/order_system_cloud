@@ -25,6 +25,20 @@ public enum AiErrorCode implements ErrorCode {
     INVALID_INPUT("AI_400_01", "输入内容为空或超过长度限制", 400),
 
     /**
+     * 管理端操作的 AI 配置不存在：场景行缺失或 Prompt 版本已被删除。
+     */
+    ADMIN_CONFIG_NOT_FOUND("AI_404_01", "AI 配置不存在或已被删除", 404),
+
+    /**
+     * 管理端并发修改冲突：同一场景的 Prompt 版本号被其它请求抢先占用。
+     *
+     * <p>版本号由「当前最大值 + 1」生成，多实例并发创建时可能撞上唯一键
+     * {@code (code, version)}。返回 409 让调用方刷新后重试，而不是把数据库异常
+     * 暴露成 500。</p>
+     */
+    ADMIN_CONFIG_CONFLICT("AI_409_01", "AI 配置已被其它操作修改，请刷新后重试", 409),
+
+    /**
      * 当前用户的每日 token 配额已用完；次日零点（配额时区）重置。
      */
     USER_QUOTA_EXCEEDED("AI_429_01", "今日 AI 使用额度已用完，请明天再试", 429),

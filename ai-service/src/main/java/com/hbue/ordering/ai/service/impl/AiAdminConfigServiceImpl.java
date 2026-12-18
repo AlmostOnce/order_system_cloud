@@ -1,0 +1,219 @@
+package com.hbue.ordering.ai.service.impl;
+
+import com.hbue.ordering.ai.dto.AiPromptCreateRequest;
+import com.hbue.ordering.ai.dto.AiPromptTemplateVO;
+import com.hbue.ordering.ai.dto.AiSceneConfigVO;
+import com.hbue.ordering.ai.mapper.AiPromptTemplateMapper;
+import com.hbue.ordering.ai.mapper.AiSceneConfigMapper;
+import com.hbue.ordering.ai.model.AiPromptTemplateDO;
+import com.hbue.ordering.ai.model.AiSceneConfigDO;
+import com.hbue.ordering.ai.service.AiAdminConfigService;
+import com.hbue.ordering.ai.support.AiErrorCode;
+import com.hbue.ordering.ai.support.AiScene;
+import com.hbue.ordering.common.core.exception.BusinessException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+
+/**
+ * AI 管理端配置实现。
+ *
+ * <p><b>版本规则</b>：新建版本号取当前最大值 + 1，状态固定 DRAFT；启用时在同一个
+ * 事务中先锁场景配置行，再把同场景 ACTIVE 归档，最后把目标版本置为 ACTIVE。
+ * 行锁串行化同场景启用，避免并发操作留下两个 ACTIVE；数据库唯一键
+ * {@code (code, version)} 兜底并发创建，冲突转换为 409 而不是 500。</p>
+ *
+ * <p><b>安全边界</b>：场景编码先经 {@link AiScene#fromCode(String)} 校验，管理端
+ * 无法写入枚举之外的孤立配置；Prompt 正文只写入配置表，不进入日志。</p>
+ *
+ * @author order-system
+ * @date 2026-12-18
+ */
+@Service
+public class AiAdminConfigServiceImpl implements AiAdminConfigService {
+
+    /**
+     * 日志对象：只记录场景、版本与操作结果，不记录 Prompt 正文。
+     */
+    private static final Logger log = LoggerFactory.getLogger(AiAdminConfigServiceImpl.class);
+
+    /**
+     * 草稿状态。
+     */
+    private static final String STATUS_DRAFT = "DRAFT";
+
+    /**
+     * 启用状态。
+     */
+    private static final String STATUS_ACTIVE = "ACTIVE";
+
+    /**
+     * 场景配置数据访问。
+     */
+    private final AiSceneConfigMapper sceneConfigMapper;
+
+    /**
+     * Prompt 模板数据访问。
+     */
+    private final AiPromptTemplateMapper promptTemplateMapper;
+
+    /**
+     * 创建管理端配置实现。
+     *
+     * @param sceneConfigMapper    场景配置数据访问
+     * @param promptTemplateMapper Prompt 数据访问
+     */
+    public AiAdminConfigServiceImpl(AiSceneConfigMapper sceneConfigMapper,
+                                    AiPromptTemplateMapper promptTemplateMapper) {
+        this.sceneConfigMapper = sceneConfigMapper;
+        this.promptTemplateMapper = promptTemplateMapper;
+    }
+
+    /**
+     * 查询全部场景配置。
+     *
+     * @return 场景配置列表
+     */
+    @Override
+    public List<AiSceneConfigVO> listScenes() {
+        return sceneConfigMapper.selectAll().stream().map(this::toSceneVO).toList();
+    }
+
+    /**
+     * 切换场景启用状态。
+     *
+     * @param sceneCode 场景编码
+     * @param enabled   是否启用
+     * @return 更新后的场景配置
+     */
+    @Override
+    public AiSceneConfigVO updateSceneEnabled(String sceneCode, boolean enabled) {
+        AiScene scene = requireScene(sceneCode);
+        int updated = sceneConfigMapper.updateEnabled(scene.getCode(), enabled ? 1 : 0);
+        if (updated == 0) {
+            // 枚举已登记但数据库缺行，属于部署/迁移缺失，按配置不存在返回 404。
+            throw new BusinessException(AiErrorCode.ADMIN_CONFIG_NOT_FOUND);
+        }
+        AiSceneConfigDO row = sceneConfigMapper.selectBySceneCode(scene.getCode());
+        if (row == null) {
+            throw new BusinessException(AiErrorCode.ADMIN_CONFIG_NOT_FOUND);
+        }
+        log.info("AI 场景启停已更新，scene={}, enabled={}", scene.getCode(), enabled);
+        return toSceneVO(row);
+    }
+
+    /**
+     * 查询 Prompt 版本列表。
+     *
+     * @param sceneCode 场景编码；为空时返回全部
+     * @return 版本列表
+     */
+    @Override
+    public List<AiPromptTemplateVO> listPrompts(String sceneCode) {
+        List<AiPromptTemplateDO> rows;
+        if (sceneCode == null || sceneCode.isBlank()) {
+            rows = promptTemplateMapper.selectAll();
+        } else {
+            AiScene scene = requireScene(sceneCode);
+            rows = promptTemplateMapper.selectByCode(scene.getCode());
+        }
+        return rows.stream().map(this::toPromptVO).toList();
+    }
+
+    /**
+     * 新建一个 DRAFT 状态的 Prompt 版本。
+     *
+     * @param request 新建请求
+     * @return 新建的版本
+     */
+    @Override
+    public AiPromptTemplateVO createPrompt(AiPromptCreateRequest request) {
+        AiScene scene = requireScene(request.getSceneCode());
+        int nextVersion = promptTemplateMapper.selectMaxVersion(scene.getCode()) + 1;
+        AiPromptTemplateDO row = new AiPromptTemplateDO();
+        row.setCode(scene.getCode());
+        row.setVersion(nextVersion);
+        row.setContent(request.getContent().strip());
+        row.setStatus(STATUS_DRAFT);
+        row.setRemark(request.getRemark() == null ? null : request.getRemark().strip());
+        try {
+            promptTemplateMapper.insert(row);
+        } catch (DuplicateKeyException exception) {
+            // 多实例并发创建时版本号可能撞唯一键，提示刷新后重试，避免暴露 500。
+            log.warn("AI Prompt 版本并发冲突，scene={}, version={}", scene.getCode(), nextVersion);
+            throw new BusinessException(AiErrorCode.ADMIN_CONFIG_CONFLICT);
+        }
+        log.info("AI Prompt 草稿已创建，scene={}, version={}, id={}",
+                scene.getCode(), nextVersion, row.getId());
+        return toPromptVO(row);
+    }
+
+    /**
+     * 启用指定 Prompt 版本。
+     *
+     * <p>事务内先归档同场景旧 ACTIVE，再激活目标版本；任一步失败整体回滚，
+     * 不会留下两个 ACTIVE 或没有 ACTIVE 的中间状态。</p>
+     *
+     * @param id 版本主键
+     * @return 启用后的版本
+     */
+    @Override
+    @Transactional
+    public AiPromptTemplateVO activatePrompt(long id) {
+        AiPromptTemplateDO row = promptTemplateMapper.selectById(id);
+        if (row == null) {
+            throw new BusinessException(AiErrorCode.ADMIN_CONFIG_NOT_FOUND);
+        }
+        // 历史数据可能包含已下线场景的 Prompt，这里再次校验，避免启用不可达配置。
+        requireScene(row.getCode());
+        // 锁场景配置行，串行化同场景启用；否则两个并发事务可能各激活一个版本，留下两个 ACTIVE。
+        // 场景行是每个场景固定存在的一行，比锁 Prompt 行更可靠（没有 ACTIVE 时也有稳定锁对象）。
+        if (sceneConfigMapper.selectBySceneCodeForUpdate(row.getCode()) == null) {
+            throw new BusinessException(AiErrorCode.ADMIN_CONFIG_NOT_FOUND);
+        }
+        promptTemplateMapper.archiveActiveByCode(row.getCode());
+        promptTemplateMapper.activateById(id);
+        row.setStatus(STATUS_ACTIVE);
+        log.info("AI Prompt 版本已启用，scene={}, version={}, id={}",
+                row.getCode(), row.getVersion(), id);
+        return toPromptVO(row);
+    }
+
+    /**
+     * 校验场景编码必须来自枚举。
+     *
+     * @param sceneCode 场景编码
+     * @return 匹配的场景
+     */
+    private AiScene requireScene(String sceneCode) {
+        return AiScene.fromCode(sceneCode)
+                .orElseThrow(() -> new BusinessException(AiErrorCode.INVALID_INPUT, "未知的 AI 场景编码"));
+    }
+
+    /**
+     * 场景配置行转视图。
+     *
+     * @param row 配置行
+     * @return 视图
+     */
+    private AiSceneConfigVO toSceneVO(AiSceneConfigDO row) {
+        return new AiSceneConfigVO(
+                row.getSceneCode(), row.isEnabledFlag(), row.getDescription(), row.getUpdatedAt());
+    }
+
+    /**
+     * Prompt 行转视图。
+     *
+     * @param row Prompt 行
+     * @return 视图
+     */
+    private AiPromptTemplateVO toPromptVO(AiPromptTemplateDO row) {
+        return new AiPromptTemplateVO(
+                row.getId(), row.getCode(), row.getVersion(), row.getContent(),
+                row.getStatus(), row.getRemark(), row.getCreatedAt());
+    }
+}
