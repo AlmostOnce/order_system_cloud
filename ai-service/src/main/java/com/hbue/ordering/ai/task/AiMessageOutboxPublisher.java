@@ -1,4 +1,4 @@
-package com.hbue.ordering.ai.service.impl;
+package com.hbue.ordering.ai.task;
 
 import com.hbue.ordering.ai.client.AiNotificationChatClient;
 import com.hbue.ordering.ai.client.dto.AiChatTurnPayload;
