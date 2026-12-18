@@ -16,7 +16,7 @@
 | 会话压缩与摘要 | ✅ | 轮数超 `context-turns` 或 token 超 `context-max-tokens` 即触发：窗口内保留最近 `summary-keep-turns` 轮原文，更早的对话由模型折成会话内合成摘要。压缩在回答返回后异步执行，不计入用户配额，按 `assistant_compact` 场景码单独记审计 |
 | 展示侧消息通道 | ✅ | 回答生成后写入 `ai_db.ai_message_outbox`（一条任务含用户消息与 AI 回答），投递器定时扫描并送到通知侧 `/internal/chat/ai-turn` 落库；前端用 HTTP 响应渲染，消息页是异步补齐后的收敛结果 |
 | 输入防护 | ✅ | 长度上限（按 Unicode 码点）、手机号掩码、`<user_input>` 数据边界与固定安全说明 |
-| 场景开关 | ✅ | `ai_scene_config.enabled`；关闭后直接 503，不调用模型 |
+| 场景开关 | ✅ | `ai_scene_config.enabled`；关闭后直接 503，不调用模型。对话请求可带 `scene` 选择已登记场景，默认 `assistant`，未知编码按输入错误拒绝 |
 | Prompt 版本化 | ✅ | `ai_prompt_template`，按 `status=ACTIVE` 且 `version` 最大者读取，版本号写入调用日志 |
 | token 配额与并发限流 | ✅ | 用户 + 场景、用户总量、全平台三级每日 token 上限；调用前用 Lua 原子预留、调用后按实际用量校正，失败调用释放预留。另设用户级与全平台级在途请求上限，超出直接 429，不排队 |
 | 模型降级与熔断 | ✅ | 按提供方维度在 Redis 记录连续失败与半开探测：瞬时失败（连接、超时、429/5xx）在同一跳内有限重试，确定性失败不重试；主模型不可用时按配置切换 OpenAI 兼容备用端点；每次尝试写失败审计，整条链失败返回 `AI_503_07` |
@@ -67,11 +67,12 @@ POST /api/ai/chat
 Authorization: Bearer <accessToken>
 Content-Type: application/json
 
-{ "message": "今天食堂有什么清淡不辣的推荐？", "conversationId": "上一次响应返回的 36 位 UUID" }
+{ "message": "今天食堂有什么清淡不辣的推荐？", "conversationId": "上一次响应返回的 36 位 UUID", "scene": "assistant" }
 ```
 
 - `message` 必填，静态校验上限 4000 字符；实际放行还受 `ai.guard.max-input-chars`（默认 500）约束。
 - `conversationId` 可选，必须是 36 位 UUID：为空时服务端生成一个；带值时先校验会话归属，不属于本人直接拒绝（`COMMON_403`），不会读到他人历史。它同时是会话标识与展示会话的关联键，客户端原样回传即可延续上下文。
+- `scene` 可选，默认 `assistant`；只接受已登记的场景编码（忽略大小写），未知编码返回 `AI_400_01`，已知但关闭返回 `AI_503_02`。该字段只选择服务端配置的 Prompt 与配额维度，不能指定模型、Prompt 或用户身份。
 - 用户身份只取自已验签 JWT 的 `sub`（内部用户编号），请求体不能指定用户、模型或 Prompt。
 - 当前没有业务工具，模型只能给出通用建议并说明无法查询实时数据，不会编造具体菜品/金额。
 
@@ -413,12 +414,13 @@ VALUES ('assistant', 2, '新的系统指令……', 'ACTIVE', '变更说明');
 | 会话记忆、投递与压缩链路的离线校验（2026-12-17） | ✅ 按依赖顺序离线编译 10 个模块（common-core / common-response / common-web / common-redis / product-api / user-api / order-api / comment-api / ai-service / notification-service）全部退出码 0、无错误（ai-service 56 个源文件、notification-service 71 个）；期间修掉 `ChatService` 漏 import `AiChatTurnRequest` 的真实编译错误 |
 | 会话压缩的运行时行为 | ❌ 未验证：压缩触发、摘要生成、合成事件写入与失败降级均未经运行期验证（约定禁止启动服务）；摘要走真实对话模型，本机 Ollama 下会与用户请求争抢同一模型资源 |
 | 展示侧投递的运行时行为 | ❌ 未验证：投递扫描、租约串行、退避重试与通知侧落库均未经运行期验证（约定禁止启动服务）；投递依赖 Nacos 上的 notification-service 实例与 `INTERNAL_SCOPE_TOKEN` |
-| 测试源码 | ✅ 2026-12-18 `mvn -pl ai-service test`：48 个测试全部通过（`AiInputGuardTest` 4、`AiErrorCodeConventionTest` 2、`AiVectorMenuServiceSearchTest` 4、`AiVectorMenuServiceCleanupTest` 2、`AiVectorControllerSecurityTest` 1、`AiChatServiceImplTest` 6、`AiQuotaServiceImplTest` 7、`AiConcurrencyLimiterImplTest` 4、`AiChatGatewayTest` 6、`AiCircuitBreakerTest` 6、`AiTransientFailureClassifierTest` 6） |
+| 测试源码 | ✅ 2026-12-18 `mvn -pl ai-service test`：50 个测试全部通过（`AiInputGuardTest` 4、`AiErrorCodeConventionTest` 2、`AiVectorMenuServiceSearchTest` 4、`AiVectorMenuServiceCleanupTest` 2、`AiVectorControllerSecurityTest` 1、`AiChatServiceImplTest` 8、`AiQuotaServiceImplTest` 7、`AiConcurrencyLimiterImplTest` 4、`AiChatGatewayTest` 6、`AiCircuitBreakerTest` 6、`AiTransientFailureClassifierTest` 6） |
 | P0-1 / P0-4 / P1-11 改动（2026-12-18） | ✅ 主源码编译通过（`mvn -pl ai-service -am -DskipTests compile`，58 个源文件）且单测通过；❌ 服务启动、真实 Redis Lua 记账、并发压测与 `/actuator/metrics` 暴露未验证 |
 | P0-3 改动（2026-12-18） | ✅ 主源码编译通过且 27 个单测通过；❌ 服务启动、真实 Redis 熔断状态机、半开探测与云端备用模型调用均未验证 |
 | service 层结构整改（2026-12-18） | ✅ `service` 包只保留接口，实现统一迁入 `service.impl`（`AiInputGuard`、`AiInvocationLogService`、`AiModelCatalog`、`AiPromptTemplateService`、`AiQuotaService`、`AiConcurrencyLimiter`、`AiChatGateway`、`AiCircuitBreaker`）；值对象 `AiTokenUsage` 迁至 `model`，定时投递器迁至 `task`；编译与 27 个单测通过 |
 | P0-5 改动（2026-12-18） | ✅ 新增测试向量显式清理接口（管理员角色 + 管理审计）；菜单检索过滤 ID 服务层二次校验；新增角色注解与清理回归测试，31 个测试通过；❌ JWT 角色 403、网关路径与真实 Milvus 删除未运行期验证 |
 | P1-1 核心分支单测（2026-12-18） | ✅ 新增对话编排 6、配额 7、并发 4，累计 48 个测试通过；❌ 向量同步差异/force/下线清理、会话压缩、消息投递失败重试与 JaCoCo 覆盖率度量未补 |
+| P1-2 场景参数化（2026-12-18） | ✅ 对话请求支持可选 `scene`，未知编码在配额与模型调用前拒绝，大小写不敏感；50 个测试通过；❌ 模板变量校验、TTL 缓存、场景级超时/并发与真实多场景未验证 |
 | 开发库迁移与幂等复跑 | ✅ 通过（见 §4） |
 | `ai_service` 账号连通与授权 | ✅ 仅 `ai_db` 的 SELECT/INSERT/UPDATE/DELETE |
 | Maven 构建与单元测试运行 | ✅ 2026-12-18 经用户授权执行：`mvn -pl ai-service -am -DskipTests compile` 与 `mvn -pl ai-service test` 均 BUILD SUCCESS |

@@ -38,4 +38,15 @@ public class AiChatRequest {
     @Pattern(regexp = "^$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             message = "会话标识必须是 36 位 UUID")
     private String conversationId;
+
+    /**
+     * 场景编码，可选；为空时按智能点餐助手（{@code assistant}）处理。
+     *
+     * <p>只接受已登记的场景编码，且场景必须处于启用状态。客户端不能借此指定任意
+     * Prompt 或模型：场景只用于选择服务端配置的模板与配额维度，未知编码按输入错误
+     * 拒绝，不会静默回退到其它场景。</p>
+     */
+    @Size(max = 32, message = "场景编码最长 32 个字符")
+    @Pattern(regexp = "^$|^[a-zA-Z][a-zA-Z0-9_]{0,31}$", message = "场景编码格式不正确")
+    private String scene;
 }

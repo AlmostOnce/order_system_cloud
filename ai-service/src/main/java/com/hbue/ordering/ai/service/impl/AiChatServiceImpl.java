@@ -168,15 +168,18 @@ public class AiChatServiceImpl implements AiChatService {
      * @param userId                从已验证 JWT 解析出的内部用户编号
      * @param message               用户消息原文
      * @param requestedConversationId 客户端携带的对话标识，可为空
+     * @param sceneCode             场景编码，可为空；为空按 assistant 处理
      * @return 模型回答与调用元数据
-     * @throws BusinessException 输入非法、场景关闭、配额不足、并发超限、Prompt 缺失、
+     * @throws BusinessException 输入非法、场景未知或关闭、配额不足、并发超限、Prompt 缺失、
      *                          会话不属于当前用户或模型不可用时抛出
      */
     @Override
-    public AiChatResponse chat(long userId, String message, String requestedConversationId) {
+    public AiChatResponse chat(long userId, String message, String requestedConversationId,
+                               String sceneCode) {
         // 1. 输入防护必须在任何模型或配额操作之前，非法输入不消耗资源。
         String guardedInput = inputGuard.prepare(message);
-        AiScene scene = AiScene.ASSISTANT;
+        // 场景只决定服务端配置与配额维度，不接受客户端指定 Prompt、模型或用户身份。
+        AiScene scene = resolveScene(sceneCode);
 
         // 2. 场景关闭时直接失败，让调用方退回非 AI 路径；不查询 Prompt、不调用模型。
         AiSceneConfigDO sceneConfig = sceneConfigMapper.selectBySceneCode(scene.getCode());
@@ -377,6 +380,25 @@ public class AiChatServiceImpl implements AiChatService {
                 ? null : response.getMetadata().getModel();
         return responseModel == null || responseModel.isBlank()
                 ? configuredModel : responseModel.trim();
+    }
+
+    /**
+     * 解析客户端传入的场景编码。
+     *
+     * <p>为空时回退到助手场景，保持旧客户端兼容；非空但未登记时按输入错误拒绝，
+     * 不静默回退——静默回退会把一次配置错误变成「扣了其它场景额度」的问题。已知
+     * 场景是否启用仍在后续查表判断，关闭时返回场景关闭错误码而不是输入错误。</p>
+     *
+     * @param sceneCode 场景编码，可为空
+     * @return 匹配的场景枚举
+     * @throws BusinessException 编码格式合法但未登记时抛出输入错误
+     */
+    private AiScene resolveScene(String sceneCode) {
+        if (sceneCode == null || sceneCode.isBlank()) {
+            return AiScene.ASSISTANT;
+        }
+        return AiScene.fromCode(sceneCode)
+                .orElseThrow(() -> new BusinessException(AiErrorCode.INVALID_INPUT, "未知的 AI 场景编码"));
     }
 
     /**

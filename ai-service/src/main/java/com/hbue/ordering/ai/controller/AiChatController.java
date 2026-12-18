@@ -68,6 +68,7 @@ public class AiChatController {
         } catch (RuntimeException exception) {
             throw new BusinessException(CommonErrorCode.UNAUTHORIZED, "登录身份无效，请重新登录");
         }
-        return ApiResponse.success(aiChatService.chat(userId, request.getMessage(), request.getConversationId()));
+        return ApiResponse.success(aiChatService.chat(
+                userId, request.getMessage(), request.getConversationId(), request.getScene()));
     }
 }

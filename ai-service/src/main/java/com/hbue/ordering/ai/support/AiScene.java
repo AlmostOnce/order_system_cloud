@@ -1,5 +1,7 @@
 package com.hbue.ordering.ai.support;
 
+import java.util.Optional;
+
 /**
  * AI 场景编码。
  *
@@ -55,5 +57,29 @@ public enum AiScene {
      */
     public String getLabel() {
         return label;
+    }
+
+    /**
+     * 按稳定编码查找场景。
+     *
+     * <p>编码比较忽略大小写并去除首尾空白，但数据库与审计仍写入枚举中的稳定小写值，
+     * 避免同一场景出现多种大小写形态。未知编码返回空，由调用方决定按输入错误拒绝，
+     * 而不是静默回退到助手场景——静默回退会让配置错误以「额度被扣在别的场景」的
+     * 形式出现，难以排查。</p>
+     *
+     * @param code 场景编码，可为空
+     * @return 匹配的场景；未知或空值返回空
+     */
+    public static Optional<AiScene> fromCode(String code) {
+        if (code == null || code.isBlank()) {
+            return Optional.empty();
+        }
+        String normalized = code.trim();
+        for (AiScene scene : values()) {
+            if (scene.code.equalsIgnoreCase(normalized)) {
+                return Optional.of(scene);
+            }
+        }
+        return Optional.empty();
     }
 }

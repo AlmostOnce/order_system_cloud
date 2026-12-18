@@ -173,7 +173,7 @@ class AiChatServiceImplTest {
         when(sceneConfigMapper.selectBySceneCode(AiScene.ASSISTANT.getCode())).thenReturn(disabled);
 
         BusinessException exception = assertThrows(BusinessException.class,
-                () -> chatService.chat(7L, "你好", "conv-1"));
+                () -> chatService.chat(7L, "你好", "conv-1", AiScene.ASSISTANT.getCode()));
 
         assertEquals(AiErrorCode.SCENE_DISABLED.code(), exception.getErrorCode().code());
         verifyNoInteractions(quotaService);
@@ -189,7 +189,7 @@ class AiChatServiceImplTest {
                 .thenThrow(new BusinessException(AiErrorCode.PROMPT_MISSING));
 
         BusinessException exception = assertThrows(BusinessException.class,
-                () -> chatService.chat(7L, "你好", "conv-1"));
+                () -> chatService.chat(7L, "你好", "conv-1", AiScene.ASSISTANT.getCode()));
 
         assertEquals(AiErrorCode.PROMPT_MISSING.code(), exception.getErrorCode().code());
         verify(quotaService).release(reservation);
@@ -206,7 +206,7 @@ class AiChatServiceImplTest {
                 .thenThrow(new BusinessException(AiErrorCode.MODEL_DEGRADED));
 
         BusinessException exception = assertThrows(BusinessException.class,
-                () -> chatService.chat(7L, "你好", "conv-1"));
+                () -> chatService.chat(7L, "你好", "conv-1", AiScene.ASSISTANT.getCode()));
 
         assertEquals(AiErrorCode.MODEL_DEGRADED.code(), exception.getErrorCode().code());
         verify(quotaService).release(reservation);
@@ -225,7 +225,7 @@ class AiChatServiceImplTest {
                 .thenReturn(new AiChatGateway.Result(
                         answer("建议试试青菜粥"), "ollama", "qwen2.5:1.5b"));
 
-        AiChatResponse response = chatService.chat(7L, "你好", "conv-1");
+        AiChatResponse response = chatService.chat(7L, "你好", "conv-1", AiScene.ASSISTANT.getCode());
 
         assertEquals(AiScene.ASSISTANT.getCode(), response.scene());
         assertEquals("conv-1", response.conversationId());
@@ -253,7 +253,7 @@ class AiChatServiceImplTest {
                         answer("   "), "ollama", "qwen2.5:1.5b"));
 
         BusinessException exception = assertThrows(BusinessException.class,
-                () -> chatService.chat(7L, "你好", "conv-1"));
+                () -> chatService.chat(7L, "你好", "conv-1", AiScene.ASSISTANT.getCode()));
 
         assertEquals(AiErrorCode.MODEL_UNAVAILABLE.code(), exception.getErrorCode().code());
         verify(quotaService).settle(reservation, 0L);
@@ -275,13 +275,41 @@ class AiChatServiceImplTest {
                         new ChatResponse(List.of()), "ollama", "qwen2.5:1.5b"));
 
         BusinessException exception = assertThrows(BusinessException.class,
-                () -> chatService.chat(7L, "你好", "conv-1"));
+                () -> chatService.chat(7L, "你好", "conv-1", AiScene.ASSISTANT.getCode()));
 
         assertEquals(AiErrorCode.MODEL_UNAVAILABLE.code(), exception.getErrorCode().code());
         verify(quotaService).release(reservation);
         verify(quotaService, never()).settle(any(), anyLong());
         verify(conversationMemory, never()).appendTurn(any(), anyLong(), anyString(), anyString());
         verifyNoInteractions(outboxService);
+    }
+
+    /**
+     * 校验未登记的场景编码在任何配额或模型操作前被拒绝。
+     */
+    @Test
+    void shouldRejectUnknownSceneBeforeQuota() {
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> chatService.chat(7L, "你好", "conv-1", "unknown_scene"));
+
+        assertEquals(AiErrorCode.INVALID_INPUT.code(), exception.getErrorCode().code());
+        verifyNoInteractions(quotaService);
+        verifyNoInteractions(chatGateway);
+    }
+
+    /**
+     * 校验场景编码大小写不敏感，但落库与配额仍使用枚举中的稳定小写编码。
+     */
+    @Test
+    void shouldAcceptSceneCodeIgnoringCase() {
+        when(chatGateway.call(anyList(), any(AiChatGateway.CallContext.class)))
+                .thenReturn(new AiChatGateway.Result(
+                        answer("回答"), "ollama", "qwen2.5:1.5b"));
+
+        AiChatResponse response = chatService.chat(7L, "你好", "conv-1", "ASSISTANT");
+
+        assertEquals(AiScene.ASSISTANT.getCode(), response.scene());
+        verify(quotaService).reserve(7L, AiScene.ASSISTANT.getCode());
     }
 
     /**

@@ -22,7 +22,9 @@ public interface AiChatService {
      * @param message               用户消息原文；方法内部会做长度校验与脱敏
      * @param conversationId        客户端携带的对话标识（36 位 UUID），可为空；为空时新建，
      *                              非空时复用并校验归属。它同时是会话标识与展示会话的关联键
+     * @param sceneCode             场景编码，可为空；为空按 {@code assistant} 处理。只接受
+     *                              已登记的场景，未知编码按输入错误拒绝，不静默回退
      * @return 模型回答与调用元数据
      */
-    AiChatResponse chat(long userId, String message, String conversationId);
+    AiChatResponse chat(long userId, String message, String conversationId, String sceneCode);
 }
