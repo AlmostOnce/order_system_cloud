@@ -29,6 +29,7 @@
 | 菜单语义检索 | ✅ | `POST /api/ai/vectors/menu/search`：COSINE 相似度召回，支持 `windowId` / `restaurantId` / `categoryId` 过滤与 `minSimilarity`、`topK` 阈值；只读，结果仅作候选，命中带 `sourceType` 与 `snapshotAt` 供调用方判断新鲜度 |
 | 单条测试入库 | ✅ | `POST /api/ai/vectors/test/ingest`：不依赖商品服务，直接按请求文本调用 Ollama embedding 并写入 Milvus，用于单独验证向量链路；来源类型 `test_ingest`，不进入菜单检索 |
 | 测试向量检索 | ✅ | `POST /api/ai/vectors/test/search`：与测试入库配套，只检索 `test_ingest` 来源文档，用于验证写入后能被语义命中；只读、管理员角色 |
+| 测试向量清理 | ✅ | `POST /api/ai/vectors/test/cleanup`：只删除 `test_ingest` 来源的向量与登记，先删向量再删登记；管理员角色，写入管理审计 |
 | 向量同步定时任务 | ✅ | 启动后差量同步一次（失败按间隔重试，直到成功一次），默认每天 `04:10` 增量对账；Redis 分布式租约防止多实例并发同步 |
 
 ### 1.1 当前明确未实现
@@ -45,7 +46,7 @@
 - **备用模型默认未启用**：降级链、重试与熔断已实现，但备用端点默认关闭（`AI_FALLBACK_ENABLED=false`），未配置云端 Key 时链长为 1，主模型不可用时仍返回 503；熔断与半开探测的真实 Redis 行为、云端备用端点的真实调用均未验证。
 - **Prompt / 场景的后台管理接口未实现**：当前由迁移脚本或运维 SQL 维护；对应管理写接口尚未设计。
 - **反馈接口未实现**：`ai_feedback` 表已预建，但暂无 `/feedback` 接口与汇总任务。
-- **角色控制仅覆盖向量写接口及测试接口**：`/ai/vectors/menu/sync` 与 `/ai/vectors/test/**` 通过 `@PreAuthorize` 限制 `SYSTEM_ADMIN` / `GENERAL_MANAGER`，写接口写入管理操作审计，测试检索只读豁免审计；`/ai/chat` 与 `/ai/vectors/menu/search` 仍只要求已认证用户。
+- **角色控制覆盖当前管理侧向量接口**：`/ai/vectors/menu/sync`、`/ai/vectors/test/**`（含 `test/cleanup`）通过 `@PreAuthorize` 限制 `SYSTEM_ADMIN` / `GENERAL_MANAGER`，写接口写入管理操作审计，测试检索只读豁免审计；`/ai/chat` 与 `/ai/vectors/menu/search` 保持已认证用户可用。菜单检索的窗口/餐厅/分类过滤 ID 在服务层再次校验为正数，防止内部调用绕过 Bean Validation。后续 Prompt 管理等管理接口须沿用同一方法级角色限制。
 
 ## 2. 接口
 
@@ -192,7 +193,7 @@ Content-Type: application/json
 ```
 
 - 不读取 `product-service` 快照、不依赖 `internal.scope.token`，直接调用当前配置的本地 Ollama embedding 写入 Milvus，适合单独排查向量链路。
-- 每次生成独立主键 `t:<32 位十六进制>` 与来源类型 `test_ingest`，不会覆盖 `menu:{productId}` 菜品向量，也不会出现在菜单语义检索结果中；下一次菜单向量同步会把它当作过期登记清理。
+- 每次生成独立主键 `t:<32 位十六进制>` 与来源类型 `test_ingest`，不会覆盖 `menu:{productId}` 菜品向量，也不会出现在菜单语义检索结果中；下一次菜单向量同步会把它当作过期登记清理，也可调用 `POST /api/ai/vectors/test/cleanup` 立即清理。
 - `content` 必填，按 Unicode 码点不超过 2000 字符；`title` 可选，不超过 100 字符。写入使用 `delete-before-add` 顺序并同步登记 `ai_vector_document`，任一步失败统一返回 `AI_503_06` 并记录服务端日志。
 - 管理写操作，受 `@Audited(action="AI_VECTOR_TEST_INGEST")` 审计。
 
@@ -229,6 +230,17 @@ Content-Type: application/json
 - 过滤表达式固定限定 `sourceType == test_ingest`，只返回测试入库写入的文档，不会召回真实菜单菜品；`query` 长度、`topK` 与 `minSimilarity` 校验和默认值沿用菜单检索配置。
 - 返回 `hits` 每项包含 `docId`、`title`、`text`、`contentHash`、`score`，其中 `docId` 与 `contentHash` 可与入库响应核对，`score` 为 COSINE 相似度。
 - 只读诊断接口，显式 `@AuditCoverageExempt` 不计入管理操作审计；Milvus/embedding 异常返回 `AI_503_05`。
+
+显式清理测试向量：
+
+```http
+POST /api/ai/vectors/test/cleanup
+Authorization: Bearer <accessToken>  // 角色须为 SYSTEM_ADMIN 或 GENERAL_MANAGER
+```
+
+- 只删除 `sourceType == test_ingest` 的向量与登记，不触碰真实菜单文档；删除顺序为先删 Milvus 向量、再删登记行，失败后仍能通过登记重新定位残留。
+- 返回 `collectionName`、`deletedDocuments` 与 `durationMs`；管理写操作，受 `@Audited(action="AI_VECTOR_TEST_CLEANUP")` 审计。
+- 诊断结束后可立即清理，不必等待下一次菜单同步；Milvus 异常统一返回 `AI_503_06`。
 
 ### 2.6 错误码
 
@@ -401,10 +413,11 @@ VALUES ('assistant', 2, '新的系统指令……', 'ACTIVE', '变更说明');
 | 会话记忆、投递与压缩链路的离线校验（2026-12-17） | ✅ 按依赖顺序离线编译 10 个模块（common-core / common-response / common-web / common-redis / product-api / user-api / order-api / comment-api / ai-service / notification-service）全部退出码 0、无错误（ai-service 56 个源文件、notification-service 71 个）；期间修掉 `ChatService` 漏 import `AiChatTurnRequest` 的真实编译错误 |
 | 会话压缩的运行时行为 | ❌ 未验证：压缩触发、摘要生成、合成事件写入与失败降级均未经运行期验证（约定禁止启动服务）；摘要走真实对话模型，本机 Ollama 下会与用户请求争抢同一模型资源 |
 | 展示侧投递的运行时行为 | ❌ 未验证：投递扫描、租约串行、退避重试与通知侧落库均未经运行期验证（约定禁止启动服务）；投递依赖 Nacos 上的 notification-service 实例与 `INTERNAL_SCOPE_TOKEN` |
-| 测试源码 | ✅ 2026-12-18 `mvn -pl ai-service test`：testCompile 通过，27 个测试全部通过（`AiInputGuardTest` 4、`AiErrorCodeConventionTest` 2、`AiVectorMenuServiceSearchTest` 3、`AiChatGatewayTest` 6、`AiCircuitBreakerTest` 6、`AiTransientFailureClassifierTest` 6） |
+| 测试源码 | ✅ 2026-12-18 `mvn -pl ai-service test`：31 个测试全部通过（`AiInputGuardTest` 4、`AiErrorCodeConventionTest` 2、`AiVectorMenuServiceSearchTest` 4、`AiVectorMenuServiceCleanupTest` 2、`AiVectorControllerSecurityTest` 1、`AiChatGatewayTest` 6、`AiCircuitBreakerTest` 6、`AiTransientFailureClassifierTest` 6） |
 | P0-1 / P0-4 / P1-11 改动（2026-12-18） | ✅ 主源码编译通过（`mvn -pl ai-service -am -DskipTests compile`，58 个源文件）且单测通过；❌ 服务启动、真实 Redis Lua 记账、并发压测与 `/actuator/metrics` 暴露未验证 |
 | P0-3 改动（2026-12-18） | ✅ 主源码编译通过且 27 个单测通过；❌ 服务启动、真实 Redis 熔断状态机、半开探测与云端备用模型调用均未验证 |
 | service 层结构整改（2026-12-18） | ✅ `service` 包只保留接口，实现统一迁入 `service.impl`（`AiInputGuard`、`AiInvocationLogService`、`AiModelCatalog`、`AiPromptTemplateService`、`AiQuotaService`、`AiConcurrencyLimiter`、`AiChatGateway`、`AiCircuitBreaker`）；值对象 `AiTokenUsage` 迁至 `model`，定时投递器迁至 `task`；编译与 27 个单测通过 |
+| P0-5 改动（2026-12-18） | ✅ 新增测试向量显式清理接口（管理员角色 + 管理审计）；菜单检索过滤 ID 服务层二次校验；新增角色注解与清理回归测试，31 个测试通过；❌ JWT 角色 403、网关路径与真实 Milvus 删除未运行期验证 |
 | 开发库迁移与幂等复跑 | ✅ 通过（见 §4） |
 | `ai_service` 账号连通与授权 | ✅ 仅 `ai_db` 的 SELECT/INSERT/UPDATE/DELETE |
 | Maven 构建与单元测试运行 | ✅ 2026-12-18 经用户授权执行：`mvn -pl ai-service -am -DskipTests compile` 与 `mvn -pl ai-service test` 均 BUILD SUCCESS |

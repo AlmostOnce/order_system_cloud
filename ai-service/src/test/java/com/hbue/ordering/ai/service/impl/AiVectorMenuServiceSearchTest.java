@@ -27,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -144,5 +145,22 @@ class AiVectorMenuServiceSearchTest {
                 () -> newService(vectorStore).searchMenu(request));
 
         assertEquals(AiErrorCode.INVALID_INPUT.code(), exception.getErrorCode().code());
+    }
+
+    /**
+     * 校验非正的过滤 ID 在调用向量库前被拒绝，避免内部调用绕过 Bean Validation。
+     */
+    @Test
+    void shouldRejectNonPositiveFilterIdsBeforeCallingVectorStore() {
+        VectorStore vectorStore = mock(VectorStore.class);
+        AiVectorSearchRequest request = new AiVectorSearchRequest();
+        request.setQuery("清淡的粥");
+        request.setWindowId(0L);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> newService(vectorStore).searchMenu(request));
+
+        assertEquals(AiErrorCode.INVALID_INPUT.code(), exception.getErrorCode().code());
+        verifyNoInteractions(vectorStore);
     }
 }

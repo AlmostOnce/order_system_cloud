@@ -3,6 +3,7 @@ package com.hbue.ordering.ai.service;
 import com.hbue.ordering.ai.dto.AiVectorSearchRequest;
 import com.hbue.ordering.ai.dto.AiVectorSearchResponse;
 import com.hbue.ordering.ai.dto.AiVectorSyncResponse;
+import com.hbue.ordering.ai.dto.AiVectorTestCleanupResponse;
 import com.hbue.ordering.ai.dto.AiVectorTestIngestRequest;
 import com.hbue.ordering.ai.dto.AiVectorTestIngestResponse;
 import com.hbue.ordering.ai.dto.AiVectorTestSearchRequest;
@@ -67,6 +68,18 @@ public interface AiVectorMenuService {
      * @return 按相似度降序排列的测试文档命中
      */
     AiVectorTestSearchResponse searchTestVectors(AiVectorTestSearchRequest request);
+
+    /**
+     * 显式清理测试入库写入的向量文档。
+     *
+     * <p>只删除来源类型为 {@code test_ingest} 的文档及其登记行，不触碰真实菜单向量；
+     * 删除顺序为先删 Milvus 向量、再删登记行，避免丢失主键后无法定位残留向量。提供
+     * 该入口是为了让管理端在诊断结束后可以立即清理测试数据，而不是只能等下一次菜单
+     * 同步顺带清理。</p>
+     *
+     * @return 实际删除的测试文档数量与耗时
+     */
+    AiVectorTestCleanupResponse cleanupTestDocuments();
 
     /**
      * 按自然语言或关键词检索菜单菜品向量。

@@ -16,8 +16,9 @@ import java.util.List;
  * {@code <script>} 与 {@code <foreach>} 生成占位符，不拼接 docId 值，避免 SQL 注入。
  * 调用方按分块大小控制列表长度，防止单条 SQL 过长。</p>
  *
- * <p>当前只支持按集合读取全量登记与按 docId 批量删除/写入，不支持按集合清空：
- * 同步流程必须逐批维护 Milvus 与登记表的一致性，不能出现登记已清空但向量残留。</p>
+ * <p>当前支持按集合读取全量登记、按集合与来源类型读取子集，以及按 docId 批量删除/写入；
+ * 不支持按集合清空：同步流程必须逐批维护 Milvus 与登记表的一致性，不能出现登记已清空
+ * 但向量残留。</p>
  *
  * @author order-system
  * @date 2026-12-17
@@ -42,6 +43,27 @@ public interface AiVectorDocumentMapper {
             WHERE collection_name = #{collectionName}
             """)
     List<AiVectorDocumentDO> selectByCollection(@Param("collectionName") String collectionName);
+
+    /**
+     * 查询指定集合中某个来源类型的全部登记行。
+     *
+     * <p>用于清理诊断用的测试向量：只按来源类型读取测试文档，不加载真实菜单登记。
+     * 来源类型与集合名都走 {@code #{...}} 参数绑定，调用方不得拼接字符串。</p>
+     *
+     * @param collectionName Milvus 集合名
+     * @param sourceType     来源类型，当前只使用 {@code test_ingest}
+     * @return 符合条件的登记行；无记录时为空列表
+     */
+    @Select("""
+            SELECT id, collection_name, source_type, source_id, doc_id, content_hash,
+                   embedding_model, embedding_dimension, schema_version, created_at, updated_at
+            FROM ai_vector_document
+            WHERE collection_name = #{collectionName}
+              AND source_type = #{sourceType}
+            """)
+    List<AiVectorDocumentDO> selectByCollectionAndSourceType(
+            @Param("collectionName") String collectionName,
+            @Param("sourceType") String sourceType);
 
     /**
      * 按集合与 docId 批量删除登记行。

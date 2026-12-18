@@ -5,6 +5,7 @@ import com.hbue.ordering.ai.dto.AiVectorSearchHit;
 import com.hbue.ordering.ai.dto.AiVectorSearchRequest;
 import com.hbue.ordering.ai.dto.AiVectorSearchResponse;
 import com.hbue.ordering.ai.dto.AiVectorSyncResponse;
+import com.hbue.ordering.ai.dto.AiVectorTestCleanupResponse;
 import com.hbue.ordering.ai.dto.AiVectorTestIngestRequest;
 import com.hbue.ordering.ai.dto.AiVectorTestIngestResponse;
 import com.hbue.ordering.ai.dto.AiVectorTestSearchHit;
@@ -443,6 +444,39 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
      * {@inheritDoc}
      */
     @Override
+    public AiVectorTestCleanupResponse cleanupTestDocuments() {
+        long startedNanos = System.nanoTime();
+        VectorStore vectorStore = requireVectorStore(AiErrorCode.VECTOR_SYNC_FAILED);
+        String collectionName = modelCatalog.collectionName();
+        try {
+            // 只读取 test_ingest 来源的登记行：真实菜单文档不在清理范围内，即使清理
+            // 中断也不会影响菜单检索与下一次同步。
+            List<AiVectorDocumentDO> rows = vectorDocumentMapper.selectByCollectionAndSourceType(
+                    collectionName, SOURCE_TYPE_TEST_INGEST);
+            List<String> docIds = rows.stream()
+                    .map(AiVectorDocumentDO::getDocId)
+                    .filter(docId -> docId != null && !docId.isBlank())
+                    .toList();
+            // 复用同步链路的删除顺序：先删 Milvus 向量、再删登记行，保证失败后仍能
+            // 通过登记行重新定位并重试清理。
+            int deleted = removeStaleDocuments(vectorStore, collectionName, docIds);
+            long durationMs = elapsedMillis(startedNanos);
+            log.info("测试向量清理完成，collection={}, deleted={}, durationMs={}",
+                    collectionName, deleted, durationMs);
+            return new AiVectorTestCleanupResponse(collectionName, deleted, durationMs);
+        } catch (BusinessException exception) {
+            // 向量库未启用等业务异常保留明确错误码，不误包成同步失败。
+            throw exception;
+        } catch (RuntimeException exception) {
+            log.error("测试向量清理失败，collection={}", collectionName, exception);
+            throw new BusinessException(AiErrorCode.VECTOR_SYNC_FAILED);
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
     public AiVectorSearchResponse searchMenu(AiVectorSearchRequest request) {
         long startedNanos = System.nanoTime();
         // 服务层再次校验关键边界：Controller 的 Bean Validation 可能被内部调用绕过，
@@ -470,6 +504,13 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
                 ? searchProperties.getMinSimilarity() : request.getMinSimilarity();
         if (Double.isNaN(threshold) || threshold < 0.0 || threshold > 1.0) {
             throw new BusinessException(AiErrorCode.INVALID_INPUT, "相似度阈值必须在 0 到 1 之间");
+        }
+        // 过滤 ID 只允许正整数：Bean Validation 可能被内部调用绕过，服务层必须再夹一次。
+        // 菜品向量本身是公开只读域，这里校验的是过滤条件的合法性，不涉及私有数据范围。
+        if ((request.getWindowId() != null && request.getWindowId() <= 0)
+                || (request.getRestaurantId() != null && request.getRestaurantId() <= 0)
+                || (request.getCategoryId() != null && request.getCategoryId() <= 0)) {
+            throw new BusinessException(AiErrorCode.INVALID_INPUT, "过滤条件 ID 必须为正数");
         }
         VectorStore vectorStore = requireVectorStore(AiErrorCode.VECTOR_UNAVAILABLE);
         try {

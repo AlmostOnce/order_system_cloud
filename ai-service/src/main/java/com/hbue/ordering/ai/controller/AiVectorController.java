@@ -3,6 +3,7 @@ package com.hbue.ordering.ai.controller;
 import com.hbue.ordering.ai.dto.AiVectorSearchRequest;
 import com.hbue.ordering.ai.dto.AiVectorSearchResponse;
 import com.hbue.ordering.ai.dto.AiVectorSyncResponse;
+import com.hbue.ordering.ai.dto.AiVectorTestCleanupResponse;
 import com.hbue.ordering.ai.dto.AiVectorTestIngestRequest;
 import com.hbue.ordering.ai.dto.AiVectorTestIngestResponse;
 import com.hbue.ordering.ai.dto.AiVectorTestSearchRequest;
@@ -197,5 +198,36 @@ public class AiVectorController {
     public ApiResponse<AiVectorSearchResponse> searchMenuByGet(
             @Valid @ModelAttribute AiVectorSearchRequest request) {
         return ApiResponse.success(aiVectorMenuService.searchMenu(request));
+    }
+
+    /**
+     * 清理测试入库写入的向量文档。
+     *
+     * <p>只删除来源类型为 {@code test_ingest} 的文档，不触碰真实菜单向量；删除顺序为
+     * 先删 Milvus 向量、再删登记行。属于管理侧写操作，角色限制与测试入库保持一致，
+     * 并进入管理审计通道。提供该入口后，诊断数据不必等下一次菜单同步顺带清理。</p>
+     *
+     * @return 实际删除的测试文档数量与耗时
+     */
+    @PostMapping("/test/cleanup")
+    @PreAuthorize("hasAnyRole('SYSTEM_ADMIN','GENERAL_MANAGER')")
+    @Audited(action = "AI_VECTOR_TEST_CLEANUP", targetType = "AI_VECTOR_TEST")
+    public ApiResponse<AiVectorTestCleanupResponse> cleanupTestVectors() {
+        return ApiResponse.success(aiVectorMenuService.cleanupTestDocuments());
+    }
+
+    /**
+     * 通过 GET 查询参数清理测试向量，便于浏览器直接调用。
+     *
+     * <p>与 {@code POST /test/cleanup} 共用同一服务逻辑、角色限制与审计动作；查询串
+     * 会进入浏览器历史和访问日志，仅用于本地联调。</p>
+     *
+     * @return 实际删除的测试文档数量与耗时
+     */
+    @GetMapping("/test/cleanup")
+    @PreAuthorize("hasAnyRole('SYSTEM_ADMIN','GENERAL_MANAGER')")
+    @Audited(action = "AI_VECTOR_TEST_CLEANUP", targetType = "AI_VECTOR_TEST")
+    public ApiResponse<AiVectorTestCleanupResponse> cleanupTestVectorsByGet() {
+        return ApiResponse.success(aiVectorMenuService.cleanupTestDocuments());
     }
 }
