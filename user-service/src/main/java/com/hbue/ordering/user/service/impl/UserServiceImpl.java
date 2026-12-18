@@ -20,6 +20,7 @@ import com.hbue.ordering.user.mapper.UserViolationMapper;
 import com.hbue.ordering.user.model.UserDO;
 import com.hbue.ordering.user.model.UserViolationDO;
 import com.hbue.ordering.user.service.EmailVerification;
+import com.hbue.ordering.user.service.NicknameBlacklistService;
 import com.hbue.ordering.user.service.UserDataScopeService;
 import com.hbue.ordering.user.service.UserService;
 import com.hbue.ordering.user.vo.UserProfileVO;

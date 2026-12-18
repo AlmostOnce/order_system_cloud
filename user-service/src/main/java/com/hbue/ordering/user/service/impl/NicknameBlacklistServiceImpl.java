@@ -1,10 +1,12 @@
 package com.hbue.ordering.user.service.impl;
 
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.core.nickname.NicknameRules;
 import com.hbue.ordering.user.mapper.NicknameBlacklistMapper;
 import com.hbue.ordering.user.model.NicknameBlacklistDO;
+import com.hbue.ordering.user.service.NicknameBlacklistService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,11 +28,16 @@ import java.util.List;
  * contains，微秒级完成。刻意不做缓存：词库启停立即生效，不存在「停用了
  * 还能命中」的窗口。</p>
  *
+ * <p>继承 {@link ServiceImpl} 复用 MyBatis-Plus 的单表基础能力；现有 Mapper 字段与
+ * 构造器保留，领域方法继续显式依赖它，不依赖父类 {@code baseMapper} 的注入时机。</p>
+ *
  * @author order-system
  * @date 2026-12-03
  */
 @Service
-public class NicknameBlacklistService {
+public class NicknameBlacklistServiceImpl
+        extends ServiceImpl<NicknameBlacklistMapper, NicknameBlacklistDO>
+        implements NicknameBlacklistService {
 
     /**
      * 词条来源：处置自动收录。
@@ -53,6 +60,9 @@ public class NicknameBlacklistService {
      */
     private static final int TERM_MAX_CODEPOINTS = 64;
 
+    /**
+     * 昵称黑名单数据访问。
+     */
     private final NicknameBlacklistMapper blacklistMapper;
 
     /**
@@ -60,16 +70,14 @@ public class NicknameBlacklistService {
      *
      * @param blacklistMapper 黑名单词条数据访问
      */
-    public NicknameBlacklistService(NicknameBlacklistMapper blacklistMapper) {
+    public NicknameBlacklistServiceImpl(NicknameBlacklistMapper blacklistMapper) {
         this.blacklistMapper = blacklistMapper;
     }
 
     /**
-     * 判断昵称是否命中任一生效词条（本人改昵称与注册的统一入口）。
-     *
-     * @param cleanedNickname 已经过 {@link NicknameRules#clean} 的昵称
-     * @return true 表示命中黑名单，调用方统一返回 409 且不回显命中词
+     * {@inheritDoc}
      */
+    @Override
     public boolean matchesBlocked(String cleanedNickname) {
         String normalizedInput = NicknameRules.normalize(cleanedNickname);
         if (normalizedInput.isEmpty()) {
@@ -87,20 +95,12 @@ public class NicknameBlacklistService {
     }
 
     /**
-     * 处置时自动收录原昵称（同事务调用，方案 §5.2 第 7 步）。
-     *
-     * <p>这是让黑名单真正生效的关键一步：收录后用户改不回原名，也改不成任何
-     * 包含原名的字符串，只能换个干净的名字。处置名本身不含原昵称，不在包含匹配
-     * 范围内，另由 {@link NicknameRules#looksLikeTaggedName} 禁止用户自助设置。
-     * 已存在（重复处置同一人、或词条曾以其它来源录入）时幂等跳过，不覆盖原有来源。</p>
+     * {@inheritDoc}
      *
      * <p>传播级别 REQUIRED：与处置主流程共用同一事务——收录失败整体回滚，
      * 避免「名字改了但原名没进黑名单、用户立刻改回去」的窗口。</p>
-     *
-     * @param originalTerm 原昵称（处置前的值）
-     * @param operatorId   执行处置的管理员
-     * @return 调用后原名是否已在黑名单中（新收录或早已存在都返回 true）
      */
+    @Override
     @Transactional(propagation = Propagation.REQUIRED)
     public boolean collectAfterReset(String originalTerm, Long operatorId) {
         String normalized = NicknameRules.normalize(originalTerm);
@@ -131,12 +131,9 @@ public class NicknameBlacklistService {
     }
 
     /**
-     * 词条列表（管理端黑名单页）。
-     *
-     * @param keyword 关键词，按原文或匹配键模糊过滤；空表示不过滤
-     * @param enabled 启停过滤；null 表示不过滤
-     * @return 词条列表，按录入时间倒序
+     * {@inheritDoc}
      */
+    @Override
     public List<NicknameBlacklistDO> list(String keyword, Boolean enabled) {
         var wrapper = new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<NicknameBlacklistDO>();
         if (keyword != null && !keyword.isBlank()) {
@@ -153,18 +150,9 @@ public class NicknameBlacklistService {
     }
 
     /**
-     * 人工录入词条（管理端黑名单页）。
-     *
-     * <p>服务端按同一 normalize 口径生成匹配键，因此「代刷」与「代 刷」「ＤＡＩＳＨＵＡ」
-     * 录入结果同键，唯一键挡住重复。允许 1 字词条（人工评估过的短词），
-     * 与自动收录的 2 字下限不同。</p>
-     *
-     * @param term       词条原文
-     * @param note       备注
-     * @param operatorId 录入管理员
-     * @return 新录入的词条
-     * @throws BusinessException 词条为空、超长或已存在（含空格/全角变体）时抛出
+     * {@inheritDoc}
      */
+    @Override
     @Transactional
     public NicknameBlacklistDO add(String term, String note, Long operatorId) {
         String trimmed = term == null ? "" : term.trim();
@@ -201,12 +189,9 @@ public class NicknameBlacklistService {
     }
 
     /**
-     * 启停词条（误收录时停用，该词立即可用；已有昵称不受影响）。
-     *
-     * @param id      词条 ID
-     * @param enabled 目标状态
-     * @throws BusinessException 词条不存在时抛出
+     * {@inheritDoc}
      */
+    @Override
     @Transactional
     public void setEnabled(Long id, boolean enabled) {
         NicknameBlacklistDO entry = blacklistMapper.selectById(id);
@@ -220,11 +205,9 @@ public class NicknameBlacklistService {
     }
 
     /**
-     * 物理删除词条。
-     *
-     * @param id 词条 ID
-     * @throws BusinessException 词条不存在时抛出
+     * {@inheritDoc}
      */
+    @Override
     @Transactional
     public void delete(Long id) {
         if (blacklistMapper.deleteById(id) != 1) {

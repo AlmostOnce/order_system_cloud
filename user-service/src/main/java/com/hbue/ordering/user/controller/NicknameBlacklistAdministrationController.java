@@ -3,7 +3,7 @@ package com.hbue.ordering.user.controller;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.common.web.audit.Audited;
 import com.hbue.ordering.user.model.NicknameBlacklistDO;
-import com.hbue.ordering.user.service.impl.NicknameBlacklistService;
+import com.hbue.ordering.user.service.NicknameBlacklistService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;

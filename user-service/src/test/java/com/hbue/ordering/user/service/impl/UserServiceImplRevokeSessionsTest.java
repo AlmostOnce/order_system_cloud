@@ -1,5 +1,7 @@
 package com.hbue.ordering.user.service.impl;
 
+import com.hbue.ordering.user.service.NicknameBlacklistService;
+
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.hbue.ordering.common.core.error.CommonErrorCode;

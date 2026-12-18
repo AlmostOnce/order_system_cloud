@@ -1,5 +1,7 @@
 package com.hbue.ordering.user.service.impl;
 
+import com.hbue.ordering.user.service.NicknameBlacklistService;
+
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.web.audit.ManagementAuditLogger;
 import com.hbue.ordering.user.api.dto.UserPasswordVerifyCommand;
