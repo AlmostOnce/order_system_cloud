@@ -13,7 +13,7 @@ import java.util.Optional;
 /**
  * 菜单菜品向量入库与语义检索服务。
  *
- * <p>本服务是 Milvus 集合 {@code ai_menu_vectors_v1} 的唯一写入入口（符合 ADR-0001
+ * <p>本服务是 Milvus 集合 {@code ai_menu_vectors_v2} 的唯一写入入口（符合 ADR-0001
  * 的“ai-service 统一负责写入”约束），也对外提供基于该集合的菜品语义检索。商品事实
  * 通过 {@code ProductSearchSourceClient} 的只读内部接口获取，不直接跨库查询商品表。</p>
  *

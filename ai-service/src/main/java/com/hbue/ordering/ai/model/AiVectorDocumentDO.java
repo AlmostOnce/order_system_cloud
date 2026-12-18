@@ -56,7 +56,7 @@ public class AiVectorDocumentDO {
     private String contentHash;
 
     /**
-     * 生成向量时使用的 embedding 模型名，如 {@code batiai/qwen3-embedding:0.6b}。
+     * 生成向量时使用的 embedding 模型名，如 {@code qwen3-embedding:0.6b}。
      */
     private String embeddingModel;
 

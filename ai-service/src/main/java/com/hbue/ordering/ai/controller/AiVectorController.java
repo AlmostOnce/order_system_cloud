@@ -112,7 +112,9 @@ public class AiVectorController {
      * 检索与查询词语义相近的菜品向量。
      *
      * <p>POST 仅用于承载结构化请求体，语义上是只读查询，因此显式豁免写接口审计兜底。
-     * 返回结果包含上次同步时的价格快照，实时价格与可售状态需回查商品服务。</p>
+     * 返回结果包含上次同步时的价格快照，以及 {@code sourceType} 与 {@code snapshotAt}
+     * 两个契约字段：前者标识来源域，后者标识快照生成时间。这两项只用于判断新鲜度和
+     * 召回边界，实时价格与可售状态仍需回查商品服务，不能直接作为下单依据。</p>
      *
      * @param request 查询词、topK、相似度阈值与可选过滤条件
      * @return 按相似度降序排列的菜品候选
@@ -184,7 +186,8 @@ public class AiVectorController {
      *
      * <p>与 {@code POST /menu/search} 共用同一服务逻辑和只读语义，查询词、topK、
      * 相似度阈值及过滤条件均由查询参数绑定并沿用 DTO 校验；返回结果仍是语义候选，
-     * 实时价格与可售状态需回查商品服务。</p>
+     * 并带 {@code sourceType} / {@code snapshotAt} 契约字段，实时价格与可售状态需
+     * 回查商品服务。</p>
      *
      * @param request 查询词、topK、相似度阈值与可选过滤条件（查询参数绑定）
      * @return 按相似度降序排列的菜品候选

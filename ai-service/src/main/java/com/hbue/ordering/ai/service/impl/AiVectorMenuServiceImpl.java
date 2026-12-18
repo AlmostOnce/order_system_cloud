@@ -15,6 +15,7 @@ import com.hbue.ordering.ai.model.AiVectorDocumentDO;
 import com.hbue.ordering.ai.service.AiModelCatalog;
 import com.hbue.ordering.ai.service.AiVectorMenuService;
 import com.hbue.ordering.ai.support.AiErrorCode;
+import com.hbue.ordering.ai.support.AiMetrics;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.redis.ScheduledTaskLock;
@@ -37,6 +38,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -44,6 +46,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 菜单菜品向量同步与语义检索实现。
@@ -67,6 +70,8 @@ import java.util.UUID;
  * <p><strong>检索</strong>：查询词由 Spring AI 的 embedding 模型转向量后在 Milvus 做
  * COSINE 相似度检索；过滤条件通过 {@link FilterExpressionBuilder} 生成表达式，始终
  * 附加 {@code sourceType == menu_product}，避免同一集合后续混入其它来源时串数据。
+ * 命中结果只作候选召回：除菜品快照字段外，还返回来源类型与 {@code snapshotAt}
+ * 快照时间，调用方可据此判断数据新鲜度，并在展示或下单前回查商品服务的实时状态。
  * Milvus 或 embedding 异常统一收敛为 {@link AiErrorCode#VECTOR_UNAVAILABLE}，具体
  * 异常只记录服务端日志，不向调用方暴露内部地址或堆栈。</p>
  *
@@ -93,8 +98,13 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
 
     /**
      * 向量化文本与 metadata 结构版本；文本拼接规则或字段含义变化时递增，促使全量重建。
+     *
+     * <p>2026-12-18 由 {@code v1} 升到 {@code v2}：metadata 新增 {@code snapshotAt}
+     * 快照时间字段（P0-1 检索消费契约）。旧文档没有该字段，检索结果只能返回空
+     * 快照时间，调用方无法判断新鲜度；升版本后下一次差量同步会把这些文档当作
+     * 结构不一致全部重建，向量化文本本身未变，重建成本仅为一次 embedding。</p>
      */
-    public static final String SCHEMA_VERSION = "v1";
+    public static final String SCHEMA_VERSION = "v2";
 
     /**
      * 菜品向量文档主键前缀；最终 docId 形如 {@code menu:123}。
@@ -132,6 +142,7 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
     private static final String META_SOURCE_TYPE = "sourceType";
     private static final String META_SOURCE_ID = "sourceId";
     private static final String META_CONTENT_HASH = "contentHash";
+    private static final String META_SNAPSHOT_AT = "snapshotAt";
     private static final String META_EMBEDDING_MODEL = "embeddingModel";
     private static final String META_EMBEDDING_DIMENSION = "embeddingDimension";
     private static final String META_SCHEMA_VERSION = "schemaVersion";
@@ -191,6 +202,11 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
     private final String internalScopeToken;
 
     /**
+     * 运行指标：向量检索调用量与耗时、同步结果与新鲜度。
+     */
+    private final AiMetrics metrics;
+
+    /**
      * 创建菜单向量服务。
      *
      * @param productSearchSourceClient 商品快照客户端
@@ -200,6 +216,7 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
      * @param scheduledTaskLock         共享调度租约
      * @param vectorStoreProvider       VectorStore 延迟获取器
      * @param internalScopeToken        服务间内部令牌
+     * @param metrics                   运行指标
      */
     public AiVectorMenuServiceImpl(ProductSearchSourceClient productSearchSourceClient,
                                    AiVectorDocumentMapper vectorDocumentMapper,
@@ -207,7 +224,8 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
                                    AiModelCatalog modelCatalog,
                                    ScheduledTaskLock scheduledTaskLock,
                                    ObjectProvider<VectorStore> vectorStoreProvider,
-                                   @Value("${internal.scope.token:}") String internalScopeToken) {
+                                   @Value("${internal.scope.token:}") String internalScopeToken,
+                                   AiMetrics metrics) {
         this.productSearchSourceClient = productSearchSourceClient;
         this.vectorDocumentMapper = vectorDocumentMapper;
         this.aiProperties = aiProperties;
@@ -215,6 +233,7 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
         this.scheduledTaskLock = scheduledTaskLock;
         this.vectorStoreProvider = vectorStoreProvider;
         this.internalScopeToken = internalScopeToken;
+        this.metrics = metrics;
     }
 
     /**
@@ -301,6 +320,8 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
         metadata.put(META_SOURCE_TYPE, SOURCE_TYPE_TEST_INGEST);
         metadata.put(META_SOURCE_ID, sourceId);
         metadata.put(META_CONTENT_HASH, contentHash);
+        // 测试文档同样记录写入时刻，保持与菜单文档的 metadata 结构一致，便于统一排查。
+        metadata.put(META_SNAPSHOT_AT, Instant.now().toString());
         metadata.put(META_EMBEDDING_MODEL, embeddingModel);
         metadata.put(META_EMBEDDING_DIMENSION, embeddingDimension);
         metadata.put(META_SCHEMA_VERSION, SCHEMA_VERSION);
@@ -362,6 +383,7 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
      */
     @Override
     public AiVectorTestSearchResponse searchTestVectors(AiVectorTestSearchRequest request) {
+        long startedNanos = System.nanoTime();
         // 与菜单检索一致，服务层再次校验参数，避免内部调用绕过 Bean Validation。
         if (request == null) {
             throw new BusinessException(AiErrorCode.INVALID_INPUT, "搜索请求不能为空");
@@ -403,12 +425,14 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
             List<AiVectorTestSearchHit> hits = documents == null
                     ? List.of()
                     : documents.stream().map(this::toTestHit).toList();
+            metrics.vectorSearchFinished("test", true, elapsedMillis(startedNanos), hits.size());
             return new AiVectorTestSearchResponse(query, topK, threshold, hits);
         } catch (BusinessException exception) {
             // 透传明确业务异常，避免被下方 RuntimeException 分支误包成 503。
             throw exception;
         } catch (RuntimeException exception) {
             // Milvus 不可达、集合缺失或 embedding 调用失败统一返回 503，详细原因只写日志。
+            metrics.vectorSearchFinished("test", false, elapsedMillis(startedNanos), 0);
             log.error("测试向量检索失败，collection={}, embeddingModel={}, topK={}, threshold={}",
                     modelCatalog.collectionName(), modelCatalog.embeddingModel(), topK, threshold, exception);
             throw new BusinessException(AiErrorCode.VECTOR_UNAVAILABLE);
@@ -420,6 +444,7 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
      */
     @Override
     public AiVectorSearchResponse searchMenu(AiVectorSearchRequest request) {
+        long startedNanos = System.nanoTime();
         // 服务层再次校验关键边界：Controller 的 Bean Validation 可能被内部调用绕过，
         // 且 topK 上限、查询长度上限来自可配置属性，不能只依赖静态注解。
         if (request == null) {
@@ -473,6 +498,8 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
             List<AiVectorSearchHit> hits = documents == null
                     ? List.of()
                     : documents.stream().map(this::toHit).toList();
+            // 记录检索耗时与命中条数：命中数长期偏低通常意味着阈值或向量质量退化。
+            metrics.vectorSearchFinished("menu", true, elapsedMillis(startedNanos), hits.size());
             return new AiVectorSearchResponse(query, topK, threshold, hits);
         } catch (BusinessException exception) {
             // 本 try 块内目前不会主动抛业务异常；保留透传以防后续扩展时误包 503。
@@ -480,6 +507,7 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
         } catch (RuntimeException exception) {
             // Milvus 不可达、集合不存在、embedding 模型缺失或超时都收敛为 503，
             // 详细原因只写服务端日志，便于排查同时避免向调用方泄露内部地址。
+            metrics.vectorSearchFinished("menu", false, elapsedMillis(startedNanos), 0);
             log.error("菜单语义检索失败，collection={}, embeddingModel={}, topK={}, threshold={}",
                     modelCatalog.collectionName(), modelCatalog.embeddingModel(), topK, threshold, exception);
             throw new BusinessException(AiErrorCode.VECTOR_UNAVAILABLE);
@@ -507,9 +535,12 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
             // 1. 先完整读取商品快照再开始写向量：读取中途失败时不改动现有索引，
             // 避免半份快照被当成“全部菜品”从而误删其它窗口的向量。
             Map<Long, ProductSearchDocument> sourceDocuments = loadSourceDocuments();
+            // 本次同步的快照时间只取一次：它代表「这批数据从商品服务读到的时刻」，
+            // 而不是逐条 embedding 的完成时刻，避免同一批文档因处理先后出现不同新鲜度。
+            Instant snapshotAt = Instant.now();
             // 2. 构造目标文档集合；菜名为空的异常数据跳过并告警，其旧向量会按“已消失”清理。
             Map<String, PreparedMenuDocument> desired = prepareDocuments(
-                    sourceDocuments, collectionName, embeddingModel, embeddingDimension);
+                    sourceDocuments, collectionName, embeddingModel, embeddingDimension, snapshotAt);
             // 3. 读取当前集合的登记账本，按 docId 比对差量。
             Map<String, AiVectorDocumentDO> registered = new LinkedHashMap<>();
             for (AiVectorDocumentDO row : vectorDocumentMapper.selectByCollection(collectionName)) {
@@ -537,6 +568,8 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
             //    批次大小由配置控制，每批独立成功，失败时已完成批次保留，下一轮只补剩余项。
             int indexedDocuments = indexDocuments(vectorStore, collectionName, toIndex);
             long durationMs = (System.nanoTime() - startedNanos) / 1_000_000L;
+            // 成功时推进「最近一次成功同步时间」与文档数 Gauge，供新鲜度告警使用。
+            metrics.vectorSyncFinished(true, durationMs, desired.size());
             log.info("菜单向量同步完成，collection={}, model={}, dim={}, force={}, total={}, indexed={}, "
                             + "skipped={}, removed={}, durationMs={}",
                     collectionName, embeddingModel, embeddingDimension, force, desired.size(),
@@ -548,6 +581,7 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
             // requireVectorStore 抛出的“向量库未启用”等已带明确错误码与提示，直接透传。
             throw exception;
         } catch (RuntimeException exception) {
+            metrics.vectorSyncFinished(false, elapsedMillis(startedNanos), 0);
             log.error("菜单向量同步失败，collection={}, model={}, force={}",
                     collectionName, embeddingModel, force, exception);
             throw new BusinessException(AiErrorCode.VECTOR_SYNC_FAILED);
@@ -611,12 +645,14 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
      * @param collectionName    目标集合名
      * @param embeddingModel    当前 embedding 模型名
      * @param embeddingDimension 当前向量维度
+     * @param snapshotAt        本次商品快照的读取时刻，写入 metadata 供检索方判断新鲜度
      * @return docId 到待写入文档的映射
      */
     private Map<String, PreparedMenuDocument> prepareDocuments(Map<Long, ProductSearchDocument> sourceDocuments,
                                                                String collectionName,
                                                                String embeddingModel,
-                                                               int embeddingDimension) {
+                                                               int embeddingDimension,
+                                                               Instant snapshotAt) {
         Map<String, PreparedMenuDocument> desired = new LinkedHashMap<>();
         for (ProductSearchDocument source : sourceDocuments.values()) {
             if (source.productName() == null || source.productName().isBlank()) {
@@ -629,7 +665,8 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
             }
             String text = buildEmbeddingText(source);
             String contentHash = sha256Hex(text);
-            Map<String, Object> metadata = buildMetadata(source, contentHash, embeddingModel, embeddingDimension);
+            Map<String, Object> metadata = buildMetadata(
+                    source, contentHash, embeddingModel, embeddingDimension, snapshotAt);
             Document vectorDocument = Document.builder()
                     .id(docId)
                     .text(text)
@@ -691,20 +728,26 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
      * 和结果回显，嵌套对象或 null 值既无必要也容易在序列化后产生差异。价格用
      * {@link BigDecimal#toPlainString()} 以字符串保存，避免 JSON 浮点往返导致精度变化；
      * 同时写入 contentHash、embeddingModel、embeddingDimension、schemaVersion，满足
-     * ADR-0001 对向量 metadata 至少包含来源 ID、内容哈希、模型、维度、版本的要求。</p>
+     * ADR-0001 对向量 metadata 至少包含来源 ID、内容哈希、模型、维度、版本的要求；
+     * 另写入 snapshotAt 快照时间，满足检索消费契约对「数据新鲜度可判断」的要求。</p>
      *
      * @param source             商品快照
      * @param contentHash        向量化文本哈希
      * @param embeddingModel     embedding 模型名
      * @param embeddingDimension 向量维度
+     * @param snapshotAt         本次商品快照读取时刻，以 ISO-8601 UTC 字符串写入，供检索方判断新鲜度
      * @return 不含 null 值的 metadata 映射
      */
     private Map<String, Object> buildMetadata(ProductSearchDocument source, String contentHash,
-                                              String embeddingModel, int embeddingDimension) {
+                                              String embeddingModel, int embeddingDimension,
+                                              Instant snapshotAt) {
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put(META_SOURCE_TYPE, SOURCE_TYPE_MENU_PRODUCT);
         metadata.put(META_SOURCE_ID, source.productId());
         metadata.put(META_CONTENT_HASH, contentHash);
+        // 快照时间用于检索侧判断候选数据的新旧：只表示「这份字段是什么时候从商品服务读到的」，
+        // 不代表商品当前状态。存 ISO-8601 UTC 字符串而不是毫秒数，便于调用方直接展示与比较。
+        metadata.put(META_SNAPSHOT_AT, snapshotAt.toString());
         metadata.put(META_EMBEDDING_MODEL, embeddingModel);
         metadata.put(META_EMBEDDING_DIMENSION, embeddingDimension);
         metadata.put(META_SCHEMA_VERSION, SCHEMA_VERSION);
@@ -923,6 +966,10 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
      * 失败，因此解析失败返回 null 并记录告警。score 由 Spring AI 按 COSINE 相似度
      * 直接注入，值越大越相似。</p>
      *
+     * <p>sourceType 与 snapshotAt 原样透传：它们是检索消费契约的一部分，调用方据此
+     * 区分来源域并判断快照新鲜度；旧版本同步写入的文档没有 snapshotAt，此时返回
+     * null，调用方应按「新鲜度未知」处理而不是当作刚刚同步。</p>
+     *
      * @param document Spring AI 检索结果文档
      * @return 检索命中项
      */
@@ -930,6 +977,8 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
         Map<String, Object> metadata = document.getMetadata() == null ? Map.of() : document.getMetadata();
         return new AiVectorSearchHit(
                 document.getId(),
+                asString(metadata.get(META_SOURCE_TYPE)),
+                asString(metadata.get(META_SNAPSHOT_AT)),
                 asLong(metadata.get(META_PRODUCT_ID)),
                 asString(metadata.get(META_PRODUCT_NAME)),
                 asString(metadata.get(META_DESCRIPTION)),
@@ -995,6 +1044,19 @@ public class AiVectorMenuServiceImpl implements AiVectorMenuService {
             log.warn("向量 metadata 中的价格格式非法：{}", value);
             return null;
         }
+    }
+
+    /**
+     * 计算从起始纳秒到当前的毫秒耗时，最小为 0。
+     *
+     * <p>用于指标登记：异常路径也要能拿到耗时，因此统一在方法入口记录起始值，
+     * 而不是只在成功分支计算。</p>
+     *
+     * @param startedNanos {@link System#nanoTime()} 记录的起始时刻
+     * @return 耗时毫秒数
+     */
+    private long elapsedMillis(long startedNanos) {
+        return Math.max(0L, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos));
     }
 
     /**
