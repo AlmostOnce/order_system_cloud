@@ -103,7 +103,9 @@ AI 场景中，语义搜索（S1-B）、相似工单检索（S6）与帮助中�
 - 由社区转包 `batiai/qwen3-embedding:0.6b` 切换为 Ollama 官方 `qwen3-embedding:0.6b`（官方包 639MB，转包 494MB）。
 - 两者维度同为 1024，但量化精度不同、向量空间互不兼容：同一批中文样本下，官方包「鸡腿饭↔宫保鸡丁」余弦 0.5908、「鸡腿饭↔牛肉面」0.5398；转包对应为 0.6036 / 0.5762，余弦值不同即证明两套向量不能混用。
 - 因此按本文 §2「换 embedding 模型必须走新集合 → 全量重算 → 切换」的约定，集合默认名由 `ai_menu_vectors_v1` 切到 `ai_menu_vectors_v2`（schema 不变：1024 维、HNSW、COSINE、M=16、efConstruction=200）；旧集合 v1 在 v2 重算并校验通过后删除。
-- **待办（未执行）**：向 `ai_menu_vectors_v2` 全量重算并校验检索效果。受项目约定限制（未经授权不运行 Maven、不重启服务），本次只完成模型与集合名切换，未做重建。
+- **全量重算（2026-12-21 已执行）**：`ai-service` 以新配置启动后触发启动同步，日志记录 `collection=ai_menu_vectors_v2, model=qwen3-embedding:0.6b, dim=1024, total=75, indexed=75, skipped=0, removed=0`；集合 schema 复核为 `FloatVector dim=1024` + `HNSW/COSINE` 索引，实体 metadata 的 `embeddingModel=qwen3-embedding:0.6b`、`embeddingDimension=1024` 与配置一致。
+- **检索效果实测**（查询向量由同一 Ollama 模型生成，COSINE）：「宫保鸡丁」→ 宫保鸡丁 0.6543 命中首位；「麻辣牛肉面」→ 重庆小面 0.5971 / 红烧牛肉面 0.5920 同属手工面馆；「有鸡腿的饭」→ 照烧鸡腿蔬菜饭 0.6129 命中首位。语义相关性符合预期，未见新旧模型向量混用。
+- **旧集合处置**：`ai_menu_vectors_v1` 已删除，Milvus 中只保留 `ai_menu_vectors_v2`；登记表 `ai_vector_document` 只剩 v2 的 75 条，无 v1 残留登记。
 
 **本机环境问题（与选型无关，一并记录）**
 

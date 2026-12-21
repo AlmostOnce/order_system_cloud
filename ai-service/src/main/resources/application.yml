@@ -11,6 +11,9 @@ spring:
     # 管理侧写接口的审计事件绑定随 common-web 分发；当前对话入口已显式豁免，
     # 后续新增 Prompt / 场景管理写接口时可复用同一通道。
     import: classpath:audit-mq.yml
+  profiles:
+    # 菜单向量增量刷新的事件消费绑定；消费启动由 AI_VECTOR_EVENTS_ENABLED 控制。
+    include: vector-mq
   application:
     name: ai-service
 
@@ -61,6 +64,8 @@ spring:
       # 菜单向量仅由业务代码通过 ObjectProvider<VectorStore> 主动读写，不需要消息驱动绑定，
       # 因此把 vectorStore 排除出函数目录；审计输出 auditEvents-out-0 通过 StreamBridge 显式发送，
       # 不依赖函数自动注册，不受此排除项影响。
+      # 唯一的消费端是 application-vector-mq.yml 里通过 definition 显式声明的
+      # productVectorRefresh（商品目录变更事件），与 vectorStore 无关，同样不受此排除项影响。
       ineligible-definitions: vectorStore
     openfeign:
       client:
@@ -70,6 +75,24 @@ spring:
           productSearchSourceClient:
             connectTimeout: ${AI_PRODUCT_FEIGN_CONNECT_TIMEOUT_MS:2000}
             readTimeout: ${AI_PRODUCT_FEIGN_READ_TIMEOUT_MS:10000}
+            loggerLevel: none
+          # 只读业务工具的下游客户端：工具在对话请求内同步执行，超时必须短于模型调用预算，
+          # 避免下游变慢把整个回答拖到网关超时。每个客户端独立配置，不影响消息投递客户端。
+          aiOrderReadClient:
+            connectTimeout: ${AI_TOOL_FEIGN_CONNECT_TIMEOUT_MS:1500}
+            readTimeout: ${AI_TOOL_FEIGN_READ_TIMEOUT_MS:4000}
+            loggerLevel: none
+          aiCartReadClient:
+            connectTimeout: ${AI_TOOL_FEIGN_CONNECT_TIMEOUT_MS:1500}
+            readTimeout: ${AI_TOOL_FEIGN_READ_TIMEOUT_MS:4000}
+            loggerLevel: none
+          aiCouponReadClient:
+            connectTimeout: ${AI_TOOL_FEIGN_CONNECT_TIMEOUT_MS:1500}
+            readTimeout: ${AI_TOOL_FEIGN_READ_TIMEOUT_MS:4000}
+            loggerLevel: none
+          aiProductReadClient:
+            connectTimeout: ${AI_TOOL_FEIGN_CONNECT_TIMEOUT_MS:1500}
+            readTimeout: ${AI_TOOL_FEIGN_READ_TIMEOUT_MS:4000}
             loggerLevel: none
     nacos:
       discovery:
@@ -129,7 +152,7 @@ spring:
       # 密钥只从环境变量注入；未启用 dashscope 通路时为空不会触发该自动配置。
       api-key: ${AI_DASHSCOPE_API_KEY:}
       chat:
-        model: ${AI_DASHSCOPE_CHAT_MODEL:qwen-plus}
+        model: ${AI_DASHSCOPE_CHAT_MODEL:deepseek-v4.1-flash-1017}
         http:
           connect-timeout: ${AI_CONNECT_TIMEOUT:3s}
           # 当前为同步单轮调用；整体请求超时与全局 AI_CHAT_TIMEOUT 保持一致。
@@ -145,7 +168,7 @@ spring:
       max-retries: 0
       timeout: ${AI_CHAT_TIMEOUT:60s}
       chat:
-        model: ${AI_OPENAI_MODEL:qwen-plus}
+        model: ${AI_OPENAI_MODEL:deepseek-v4.1-flash-1017}
 
     # 会话记忆：Spring AI 2.1.0 Session 栈。ai-service 自持会话表（ai_db），
     # 承担模型上下文事实源；用户可见消息仍写 notification_db 的聊天通道。
@@ -215,16 +238,19 @@ identity:
 
 # 输入长度、手机号脱敏、token 配额与菜单向量同步/检索参数；默认值见 AiProperties。
 ai:
+  # Prompt 启用版本短 TTL 内存缓存（秒）；0 表示每次直查数据库。
+  # 管理端启用新版本后在事务提交后主动失效本机缓存；场景开关不缓存，确保紧急止血立即生效。
+  prompt-cache-ttl-seconds: ${AI_PROMPT_CACHE_TTL_SECONDS:30}
   guard:
     max-input-chars: ${AI_MAX_INPUT_CHARS:500}
     mask-phone: ${AI_MASK_PHONE:true}
   quota:
     # 用户级每日 token 上限（跨场景兜底）。
-    user-daily-tokens: ${AI_USER_DAILY_TOKENS:20000}
+    user-daily-tokens: ${AI_USER_DAILY_TOKENS:200000}
     # 单用户单场景每日 token 上限，必须不大于用户级上限；防止重场景挤占其它场景额度。
-    scene-daily-tokens: ${AI_SCENE_DAILY_TOKENS:15000}
+    scene-daily-tokens: ${AI_SCENE_DAILY_TOKENS:150000}
     # 全平台每日 token 上限，最后一道成本兜底。
-    global-daily-tokens: ${AI_GLOBAL_DAILY_TOKENS:5000000}
+    global-daily-tokens: ${AI_GLOBAL_DAILY_TOKENS:50000000}
     # 调用前预留的 token 估算值；调用后按实际用量多退少补。
     reservation-tokens: ${AI_QUOTA_RESERVATION_TOKENS:800}
     # 单用户同时在途的模型请求上限；超出直接返回 429，不排队。
@@ -252,16 +278,24 @@ ai:
     half-open-probe-ttl-seconds: ${AI_RESILIENCE_HALF_OPEN_PROBE_TTL_SECONDS:30}
   # 备用模型：仅在启用且提供端点、密钥、模型名时加入降级链，否则链长为 1。
   fallback:
-    enabled: ${AI_FALLBACK_ENABLED:false}
+    enabled: ${AI_FALLBACK_ENABLED:true}
     # 备用跳的提供方标识，必须与主提供方区分，避免熔断状态混用。
     provider-name: ${AI_FALLBACK_PROVIDER_NAME:openai-compatible}
     # OpenAI 兼容端点，必须包含版本段（如 /compatible-mode/v1）。
     base-url: ${AI_FALLBACK_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
     # 密钥只从环境变量注入，不写入配置文件。
     api-key: ${AI_FALLBACK_API_KEY:}
-    model: ${AI_FALLBACK_MODEL:qwen-plus}
+    model: ${AI_FALLBACK_MODEL:deepseek-v4.1-flash-1017}
     # 备用模型单次调用超时（毫秒），独立于主模型超时。
     timeout-ms: ${AI_FALLBACK_TIMEOUT_MS:30000}
+  # 只读业务工具：以当前用户身份查询菜单、窗口营业状态、购物车、优惠券与本人订单。
+  tools:
+    # 工具总开关；关闭后对话退化为纯模型回答，不产生任何下游业务查询。
+    enabled: ${AI_TOOLS_ENABLED:true}
+    # 单个工具在一次回答内允许被调用的次数上限。
+    max-calls-per-tool: ${AI_TOOLS_MAX_CALLS_PER_TOOL:2}
+    # 一次回答内全部工具调用合计次数上限；超过后框架停止继续执行工具。
+    max-total-calls: ${AI_TOOLS_MAX_TOTAL_CALLS:5}
   memory:
     # 会话记忆总开关：关闭后退化为无上下文单轮问答，其余记忆参数不再生效。
     enabled: ${AI_MEMORY_ENABLED:true}
@@ -315,6 +349,8 @@ ai:
       batch-size: ${AI_VECTOR_MENU_BATCH_SIZE:16}
       # 同步分布式租约时长（秒）；必须覆盖一次全量同步最长耗时。
       lock-lease-seconds: ${AI_VECTOR_MENU_LOCK_LEASE_SECONDS:600}
+      # 增量同步（窗口级/菜品级）租约时长（秒）；与全量共用锁键，用短租约避免拖住每日对账。
+      incremental-lock-lease-seconds: ${AI_VECTOR_MENU_INCREMENTAL_LOCK_LEASE_SECONDS:20}
     search:
       default-top-k: ${AI_VECTOR_SEARCH_DEFAULT_TOP_K:8}
       max-top-k: ${AI_VECTOR_SEARCH_MAX_TOP_K:20}

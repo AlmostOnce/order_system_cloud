@@ -61,6 +61,20 @@ public class AiProperties {
     private Fallback fallback = new Fallback();
 
     /**
+     * 只读业务工具配置：开关、每次回答内的调用次数上限与系统提示补充规则。
+     */
+    private Tools tools = new Tools();
+
+    /**
+     * Prompt 启用版本短 TTL 内存缓存时长（秒）；0 表示每次直查数据库。
+     *
+     * <p>Prompt 正文切换低频，短缓存可显著减少对话热路径上的重复查询；管理端启用新版本后
+     * 会在事务提交后主动失效本机缓存，多实例之间最多在 TTL 窗口内收敛。场景启停开关
+     * 不走本缓存，确保紧急关闭毫秒生效。</p>
+     */
+    private int promptCacheTtlSeconds = 30;
+
+    /**
      * 绑定完成后立即校验配置，避免服务启动成功后才在请求路径上才发现非法参数。
      *
      * <p>非法输入长度、非正配额或无效时区都属于配置错误，启动即失败比放行到线上
@@ -86,6 +100,35 @@ public class AiProperties {
         validateMessageOutbox();
         validateResilience();
         validateFallback();
+        validateTools();
+        if (promptCacheTtlSeconds < 0 || promptCacheTtlSeconds > 300) {
+            throw new IllegalArgumentException("ai.prompt-cache-ttl-seconds 必须在 0~300 之间");
+        }
+    }
+
+    /**
+     * 校验只读工具配置。
+     *
+     * <p>工具调用次数必须有上限：模型可能反复请求同一工具，每次调用都会产生一次
+     * 下游请求与一次模型往返。单工具上限限制在 1~10，总调用上限限制在 1~30，
+     * 且总上限不小于单工具上限，否则配置本身无法满足。</p>
+     */
+    private void validateTools() {
+        if (tools == null) {
+            throw new IllegalArgumentException("ai.tools 配置不能为空");
+        }
+        if (tools.getMaxCallsPerTool() < 1 || tools.getMaxCallsPerTool() > 10) {
+            throw new IllegalArgumentException("ai.tools.max-calls-per-tool 必须在 1~10 之间");
+        }
+        if (tools.getMaxTotalCalls() < 1 || tools.getMaxTotalCalls() > 30) {
+            throw new IllegalArgumentException("ai.tools.max-total-calls 必须在 1~30 之间");
+        }
+        if (tools.getMaxTotalCalls() < tools.getMaxCallsPerTool()) {
+            throw new IllegalArgumentException("ai.tools.max-total-calls 不能小于 max-calls-per-tool");
+        }
+        if (tools.isEnabled() && (tools.getSystemHint() == null || tools.getSystemHint().isBlank())) {
+            throw new IllegalArgumentException("启用 ai.tools 时 system-hint 不能为空");
+        }
     }
 
     /**
@@ -291,6 +334,12 @@ public class AiProperties {
         if (menu.getLockLeaseSeconds() < 10 || menu.getLockLeaseSeconds() > 3600) {
             throw new IllegalArgumentException("ai.vector.menu.lock-lease-seconds 必须在 10~3600 之间");
         }
+        // 增量租约上限压到 600 秒：它本该远短于全量，配得过大等于让一次窗口刷新
+        // 长时间占住同一把锁，把每日对账挡在门外。
+        if (menu.getIncrementalLockLeaseSeconds() < 5 || menu.getIncrementalLockLeaseSeconds() > 600) {
+            throw new IllegalArgumentException(
+                    "ai.vector.menu.incremental-lock-lease-seconds 必须在 5~600 之间");
+        }
         if (menu.getBootstrapInitialDelayMs() < 0 || menu.getBootstrapRetryDelayMs() < 1000) {
             throw new IllegalArgumentException(
                     "ai.vector.menu.bootstrap-initial-delay-ms 不能为负且 bootstrap-retry-delay-ms 至少为 1000");
@@ -475,6 +524,17 @@ public class AiProperties {
          * 幂等，即使租约过期后另一实例并行执行，也不会产生重复主键或残留旧向量。</p>
          */
         private int lockLeaseSeconds = 600;
+
+        /**
+         * 增量同步（窗口级 / 菜品级）使用的租约时长（秒）。
+         *
+         * <p>增量与全量共用同一把锁键 {@code ai-vector-menu-sync}，靠 TTL 区分场景：
+         * 增量只处理一个窗口或一个菜品，耗时远小于全量，若沿用全量的 600 秒，一次慢
+         * 刷新就会把每日全量对账挡在门外。20 秒覆盖一次窗口级 embedding 的最长耗时；
+         * 超时后租约自动释放，即使增量异常中断也不会留下长期占用的锁。同步本身幂等，
+         * 租约提前过期导致的并发执行不会产生重复主键或残留旧向量。</p>
+         */
+        private int incrementalLockLeaseSeconds = 20;
     }
 
     /**
@@ -652,6 +712,39 @@ public class AiProperties {
          * 租约不自动续期，必须覆盖单批投递的最长耗时。</p>
          */
         private int lockLeaseSeconds = 60;
+    }
+
+    /**
+     * 只读业务工具配置。
+     *
+     * <p>工具全部为只读查询，并以当前登录用户身份透传令牌执行；模型只在服务端登记的
+     * 工具清单内选择，不能指定用户 ID 或任意下游地址。</p>
+     */
+    @Data
+    public static class Tools {
+
+        /**
+         * 是否向对话提供只读业务工具；关闭后模型只能回答通用问题与已有向量检索。
+         */
+        private boolean enabled = true;
+
+        /**
+         * 单个工具在一次回答内允许被调用的次数上限（含首次）。
+         */
+        private int maxCallsPerTool = 2;
+
+        /**
+         * 一次回答内所有工具调用合计的次数上限。
+         */
+        private int maxTotalCalls = 5;
+
+        /**
+         * 附加到系统提示后的工具使用规则。
+         *
+         * <p>明确三件事：实时数据必须先查工具、工具结果是唯一事实来源、工具失败时
+         * 如实说明。Prompt 模板版本由管理接口维护，这段规则随代码发布而不是库数据。</p>
+         */
+        private String systemHint = "你可以调用只读业务工具查询当前用户的实时数据。涉及菜单推荐、窗口营业状态、购物车、优惠券或本人订单的问题，必须先调用相应工具，并以工具返回的数据为唯一事实来源；不得编造价格、库存、营业状态、优惠资格或订单状态。工具没有返回结果或调用失败时，直接说明暂时无法查询，不要猜测。工具不能执行下单、支付、退款或任何修改操作。";
     }
 
     /**

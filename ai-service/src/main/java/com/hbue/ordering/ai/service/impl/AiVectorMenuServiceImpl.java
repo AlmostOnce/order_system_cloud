@@ -277,6 +277,44 @@ public class AiVectorMenuServiceImpl
      * {@inheritDoc}
      */
     @Override
+    public Optional<AiVectorSyncResponse> syncMenuWindowIfIdle(Long windowId) {
+        if (windowId == null) {
+            // 窗口 ID 是窗口级查询与删除的唯一条件，为空时无法定位范围，按参数错误拒绝。
+            throw new BusinessException(AiErrorCode.INVALID_INPUT, "档口 ID 不能为空");
+        }
+        ScheduledTaskLock.Lease lease = tryAcquireIncrementalLease();
+        if (lease == null) {
+            return Optional.empty();
+        }
+        try (lease) {
+            return Optional.of(executeWindowSync(windowId));
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public Optional<AiVectorSyncResponse> syncMenuProductIfIdle(Long windowId, Long productId) {
+        if (windowId == null) {
+            throw new BusinessException(AiErrorCode.INVALID_INPUT, "档口 ID 不能为空");
+        }
+        if (productId == null) {
+            throw new BusinessException(AiErrorCode.INVALID_INPUT, "菜品 ID 不能为空");
+        }
+        ScheduledTaskLock.Lease lease = tryAcquireIncrementalLease();
+        if (lease == null) {
+            return Optional.empty();
+        }
+        try (lease) {
+            return Optional.of(executeProductSync(windowId, productId));
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
     public boolean isVectorStoreAvailable() {
         return vectorStoreProvider.getIfAvailable() != null;
     }
@@ -343,6 +381,8 @@ public class AiVectorMenuServiceImpl
         registryRow.setCollectionName(collectionName);
         registryRow.setSourceType(SOURCE_TYPE_TEST_INGEST);
         registryRow.setSourceId(sourceId);
+        // 测试向量不属于任何档口，window_id 保持 NULL：窗口级增量同步只按菜单来源与窗口
+        // 反查登记行，因此不会把诊断数据当成菜单文档删除；它们仍由菜单全量同步按过期文档清理。
         registryRow.setDocId(docId);
         registryRow.setContentHash(contentHash);
         registryRow.setEmbeddingModel(embeddingModel);
@@ -562,12 +602,11 @@ public class AiVectorMenuServiceImpl
     }
 
     /**
-     * 执行一次完整的菜单向量差量同步。
+     * 执行一次全局菜单向量差量同步。
      *
-     * <p>调用方必须已持有分布式同步租约。方法内所有外部依赖异常都会记录完整堆栈并
-     * 转换为 {@link AiErrorCode#VECTOR_SYNC_FAILED}；业务异常（如向量库未启用）保留
-     * 自定义提示。批次之间不开启数据库事务，避免长时间事务持锁；失败由下一轮幂等
-     * 对账修复。</p>
+     * <p>调用方必须已持有分布式同步租约。本方法只负责「读取全部窗口快照 → 读取全量登记
+     * → 交给 {@link #applyDifference} 写入」的编排；差量判决与写入顺序与窗口级、菜品级
+     * 增量完全共用，避免两条路径各写一套规则导致口径漂移。</p>
      *
      * @param force 是否强制重建全部有效文档
      * @return 同步结果摘要
@@ -593,37 +632,19 @@ public class AiVectorMenuServiceImpl
             for (AiVectorDocumentDO row : vectorDocumentMapper.selectByCollection(collectionName)) {
                 registered.put(row.getDocId(), row);
             }
-            // 4. 清理快照中已不存在的文档：必须先删向量、再删登记，否则丢失主键后无法定位残留向量。
-            List<String> staleDocIds = registered.keySet().stream()
-                    .filter(docId -> !desired.containsKey(docId))
-                    .toList();
-            int removedDocuments = removeStaleDocuments(vectorStore, collectionName, staleDocIds);
-
-            // 5. 判断需要新增/重建的文档；强制重建时全部进入待处理列表。
-            List<PreparedMenuDocument> toIndex = new ArrayList<>();
-            int skippedDocuments = 0;
-            for (PreparedMenuDocument candidate : desired.values()) {
-                AiVectorDocumentDO existing = registered.get(candidate.docId());
-                if (!force && isUpToDate(existing, candidate, embeddingModel, embeddingDimension)) {
-                    skippedDocuments++;
-                    continue;
-                }
-                toIndex.add(candidate);
-            }
-
-            // 6. 分批处理待写入文档：每批先让旧登记失效，再删旧向量、写入新向量、写回登记。
-            //    批次大小由配置控制，每批独立成功，失败时已完成批次保留，下一轮只补剩余项。
-            int indexedDocuments = indexDocuments(vectorStore, collectionName, toIndex);
+            // 4. 清理已消失文档、重建变更文档；分块写入，失败由下一轮对账修复。
+            SyncOutcome outcome = applyDifference(vectorStore, collectionName, desired, registered,
+                    embeddingModel, embeddingDimension, force);
             long durationMs = (System.nanoTime() - startedNanos) / 1_000_000L;
-            // 成功时推进「最近一次成功同步时间」与文档数 Gauge，供新鲜度告警使用。
+            // 只有全局同步推进「最近一次成功同步时间」与文档总数 Gauge：窗口级/菜品级增量
+            // 的文档数只是局部口径，写入这两个 Gauge 会让新鲜度与总量指标失真。
             metrics.vectorSyncFinished(true, durationMs, desired.size());
             log.info("菜单向量同步完成，collection={}, model={}, dim={}, force={}, total={}, indexed={}, "
                             + "skipped={}, removed={}, durationMs={}",
                     collectionName, embeddingModel, embeddingDimension, force, desired.size(),
-                    indexedDocuments, skippedDocuments, removedDocuments, durationMs);
-            return new AiVectorSyncResponse(collectionName, embeddingModel, embeddingDimension,
-                    SCHEMA_VERSION, force, desired.size(), indexedDocuments, skippedDocuments,
-                    removedDocuments, durationMs);
+                    outcome.indexed(), outcome.skipped(), outcome.removed(), durationMs);
+            return buildSyncResponse(collectionName, embeddingModel, embeddingDimension, force,
+                    desired.size(), outcome, durationMs);
         } catch (BusinessException exception) {
             // requireVectorStore 抛出的“向量库未启用”等已带明确错误码与提示，直接透传。
             throw exception;
@@ -636,6 +657,233 @@ public class AiVectorMenuServiceImpl
     }
 
     /**
+     * 执行一次窗口级增量同步。
+     *
+     * <p>调用方必须已持有分布式同步租约。与全量同步的差别只在「范围」：商品快照只读
+     * 这一个窗口，登记行也只读这个窗口，因此 {@code applyDifference} 的删除范围被
+     * 天然限制在窗口内，不会波及其它窗口的向量。</p>
+     *
+     * <p>窗口已停用时商品服务返回空快照，此时 {@code desired} 为空、{@code registered}
+     * 非空，差量结果就是把该窗口全部向量和登记删掉。</p>
+     *
+     * @param windowId 档口 ID
+     * @return 本窗口的同步结果摘要
+     */
+    private AiVectorSyncResponse executeWindowSync(Long windowId) {
+        long startedNanos = System.nanoTime();
+        VectorStore vectorStore = requireVectorStore(AiErrorCode.VECTOR_SYNC_FAILED);
+        String collectionName = modelCatalog.collectionName();
+        String embeddingModel = modelCatalog.embeddingModel();
+        int embeddingDimension = modelCatalog.embeddingDimension();
+        try {
+            Map<Long, ProductSearchDocument> sourceDocuments = loadWindowSnapshot(windowId);
+            Map<String, PreparedMenuDocument> desired = prepareDocuments(
+                    sourceDocuments, collectionName, embeddingModel, embeddingDimension, Instant.now());
+            Map<String, AiVectorDocumentDO> registered = new LinkedHashMap<>();
+            for (AiVectorDocumentDO row : vectorDocumentMapper.selectByWindow(
+                    collectionName, SOURCE_TYPE_MENU_PRODUCT, windowId)) {
+                registered.put(row.getDocId(), row);
+            }
+            SyncOutcome outcome = applyDifference(vectorStore, collectionName, desired, registered,
+                    embeddingModel, embeddingDimension, false);
+            long durationMs = (System.nanoTime() - startedNanos) / 1_000_000L;
+            log.info("菜单向量窗口同步完成，collection={}, windowId={}, total={}, indexed={}, "
+                            + "skipped={}, removed={}, durationMs={}",
+                    collectionName, windowId, desired.size(), outcome.indexed(), outcome.skipped(),
+                    outcome.removed(), durationMs);
+            return buildSyncResponse(collectionName, embeddingModel, embeddingDimension, false,
+                    desired.size(), outcome, durationMs);
+        } catch (BusinessException exception) {
+            throw exception;
+        } catch (RuntimeException exception) {
+            log.error("菜单向量窗口同步失败，collection={}, windowId={}", collectionName, windowId, exception);
+            throw new BusinessException(AiErrorCode.VECTOR_SYNC_FAILED);
+        }
+    }
+
+    /**
+     * 执行一次菜品级增量同步。
+     *
+     * <p>调用方必须已持有分布式同步租约。只回查这一条菜品快照，并只维护它对应的
+     * {@code menu:{productId}} 文档；判决规则见 {@link #removeVanishedProduct}。</p>
+     *
+     * @param windowId  事件所属档口 ID
+     * @param productId 菜品 ID
+     * @return 本次同步结果摘要
+     */
+    private AiVectorSyncResponse executeProductSync(Long windowId, Long productId) {
+        long startedNanos = System.nanoTime();
+        VectorStore vectorStore = requireVectorStore(AiErrorCode.VECTOR_SYNC_FAILED);
+        String collectionName = modelCatalog.collectionName();
+        String embeddingModel = modelCatalog.embeddingModel();
+        int embeddingDimension = modelCatalog.embeddingDimension();
+        try {
+            String docId = DOC_ID_PREFIX + productId;
+            // 先读登记行：菜品不可售时要靠它判断「删还是改刷所属窗口」。
+            AiVectorDocumentDO existing = vectorDocumentMapper.selectByDocId(collectionName, docId);
+            // 单菜品快照在菜品不可售时返回空列表，这是删除分支的判据；接口异常会抛出，
+            // 不能被当成「菜品已下架」而误删仍在售的向量。
+            List<ProductSearchDocument> snapshot = requireData(
+                    productSearchSourceClient.loadProductDocument(internalScopeToken, windowId, productId),
+                    "商品服务未返回菜品快照：" + productId);
+            if (snapshot.isEmpty()) {
+                return removeVanishedProduct(vectorStore, collectionName, embeddingModel,
+                        embeddingDimension, windowId, productId, docId, existing, startedNanos);
+            }
+            if (snapshot.size() > 1) {
+                throw new IllegalStateException("单菜品快照返回多条记录，productId=" + productId);
+            }
+            ProductSearchDocument source = snapshot.get(0);
+            if (source.productId() == null || source.windowId() == null) {
+                throw new IllegalStateException("商品快照缺少菜品或档口标识，productId=" + productId);
+            }
+            Map<Long, ProductSearchDocument> sourceDocuments = new LinkedHashMap<>();
+            sourceDocuments.put(source.productId(), source);
+            Map<String, PreparedMenuDocument> desired = prepareDocuments(
+                    sourceDocuments, collectionName, embeddingModel, embeddingDimension, Instant.now());
+            Map<String, AiVectorDocumentDO> registered = new LinkedHashMap<>();
+            if (existing != null) {
+                registered.put(existing.getDocId(), existing);
+            }
+            SyncOutcome outcome = applyDifference(vectorStore, collectionName, desired, registered,
+                    embeddingModel, embeddingDimension, false);
+            long durationMs = (System.nanoTime() - startedNanos) / 1_000_000L;
+            log.info("菜单向量菜品同步完成，collection={}, windowId={}, productId={}, indexed={}, "
+                            + "skipped={}, removed={}, durationMs={}",
+                    collectionName, windowId, productId, outcome.indexed(), outcome.skipped(),
+                    outcome.removed(), durationMs);
+            return buildSyncResponse(collectionName, embeddingModel, embeddingDimension, false,
+                    desired.size(), outcome, durationMs);
+        } catch (BusinessException exception) {
+            throw exception;
+        } catch (RuntimeException exception) {
+            log.error("菜单向量菜品同步失败，collection={}, windowId={}, productId={}",
+                    collectionName, windowId, productId, exception);
+            throw new BusinessException(AiErrorCode.VECTOR_SYNC_FAILED);
+        }
+    }
+
+    /**
+     * 处理「菜品快照为空」的三种情况。
+     *
+     * <p>判断依据是登记行本身，而不是猜测：从未登记过的菜品没有向量可删；登记行属于
+     * 其它窗口时说明菜品仍在售（只是换到别的档口），删掉会误删有效向量，改为按登记行
+     * 所属窗口做一次窗口级刷新让数据自愈；其余情况按已下架删除。</p>
+     *
+     * <p>迁移前的历史登记行 {@code window_id} 为 NULL。商品表不支持把菜品迁移到别的
+     * 窗口，因此这类行只可能属于事件窗口，与「窗口一致」同样按删除处理。</p>
+     *
+     * @param vectorStore        向量库
+     * @param collectionName     集合名
+     * @param embeddingModel     embedding 模型名
+     * @param embeddingDimension 向量维度
+     * @param windowId           事件所属档口 ID
+     * @param productId          菜品 ID
+     * @param docId              该菜品的向量主键
+     * @param existing           该主键的登记行，未登记时为 null
+     * @param startedNanos       本次同步开始时间（纳秒），用于统计耗时
+     * @return 本次处理结果摘要
+     */
+    private AiVectorSyncResponse removeVanishedProduct(VectorStore vectorStore, String collectionName,
+                                                       String embeddingModel, int embeddingDimension,
+                                                       Long windowId, Long productId, String docId,
+                                                       AiVectorDocumentDO existing, long startedNanos) {
+        if (existing == null) {
+            // 从未登记过：没有向量可删，事件到此结束，不产生任何写操作。
+            long durationMs = (System.nanoTime() - startedNanos) / 1_000_000L;
+            log.debug("菜品未在向量集合中登记，跳过删除，windowId={}, productId={}", windowId, productId);
+            return buildSyncResponse(collectionName, embeddingModel, embeddingDimension, false, 0,
+                    new SyncOutcome(0, 0, 0), durationMs);
+        }
+        Long registeredWindowId = existing.getWindowId();
+        if (registeredWindowId != null && !registeredWindowId.equals(windowId)) {
+            log.info("菜品事件窗口与登记窗口不一致，改为刷新登记窗口，productId={}, eventWindowId={}, "
+                    + "registryWindowId={}", productId, windowId, registeredWindowId);
+            return executeWindowSync(registeredWindowId);
+        }
+        // 先删向量、再删登记：顺序与全量同步一致，避免登记消失后无法定位残留向量。
+        int removed = removeStaleDocuments(vectorStore, collectionName, List.of(docId));
+        long durationMs = (System.nanoTime() - startedNanos) / 1_000_000L;
+        log.info("菜品已不在售，删除向量，collection={}, windowId={}, productId={}, removed={}, durationMs={}",
+                collectionName, windowId, productId, removed, durationMs);
+        return buildSyncResponse(collectionName, embeddingModel, embeddingDimension, false, 0,
+                new SyncOutcome(0, 0, removed), durationMs);
+    }
+
+    /**
+     * 在给定文档范围内计算差量并写入 Milvus 与登记表。
+     *
+     * <p>三条同步路径（全量、窗口级、菜品级）共用本方法，差别只在传入的范围：
+     * {@code desired} 是本次应有的文档，{@code registered} 是同范围内的现有登记。
+     * 因此窗口级同步天然不会删除其它窗口的向量，也不需要为每条路径重写删除规则。</p>
+     *
+     * <p>方法内不做事务：embedding 是远程调用，长事务会占用连接与锁；分块提交加
+     * 幂等重跑是本场景更合适的失败恢复方式，失败批次由下一轮对账补齐。</p>
+     *
+     * @param vectorStore       向量库
+     * @param collectionName    集合名
+     * @param desired           本次范围内应有的文档
+     * @param registered        同范围内的现有登记行
+     * @param embeddingModel    当前 embedding 模型名
+     * @param embeddingDimension 当前向量维度
+     * @param force             是否忽略四项判据强制重建
+     * @return 写入结果摘要
+     */
+    private SyncOutcome applyDifference(VectorStore vectorStore, String collectionName,
+                                        Map<String, PreparedMenuDocument> desired,
+                                        Map<String, AiVectorDocumentDO> registered,
+                                        String embeddingModel, int embeddingDimension, boolean force) {
+        // 1. 范围内已不存在的文档需要删除。范围外的登记不在 registered 中，因此不会被误删。
+        List<String> staleDocIds = new ArrayList<>();
+        for (String docId : registered.keySet()) {
+            if (!desired.containsKey(docId)) {
+                staleDocIds.add(docId);
+            }
+        }
+        int removed = removeStaleDocuments(vectorStore, collectionName, staleDocIds);
+
+        // 2. 判断需要新增/重建的文档；强制重建时全部进入待处理列表。
+        List<PreparedMenuDocument> toIndex = new ArrayList<>();
+        int skipped = 0;
+        for (PreparedMenuDocument candidate : desired.values()) {
+            AiVectorDocumentDO existing = registered.get(candidate.docId());
+            if (!force && isUpToDate(existing, candidate, embeddingModel, embeddingDimension)) {
+                skipped++;
+                continue;
+            }
+            toIndex.add(candidate);
+        }
+
+        // 3. 分批写入：每批独立成功，失败时已完成批次保留，下一轮只补剩余项。
+        int indexed = indexDocuments(vectorStore, collectionName, toIndex);
+        return new SyncOutcome(indexed, skipped, removed);
+    }
+
+    /**
+     * 按统一字段顺序组装同步结果摘要。
+     *
+     * <p>三条路径的响应结构相同，只是口径不同：全量是全部文档，窗口级是本窗口文档，
+     * 菜品级是单条文档。响应里不带范围字段，避免改动既有契约；范围信息记录在日志中。</p>
+     *
+     * @param collectionName     集合名
+     * @param embeddingModel     embedding 模型名
+     * @param embeddingDimension 向量维度
+     * @param force              是否强制重建
+     * @param totalDocuments     本次范围内的目标文档数
+     * @param outcome            差量写入结果
+     * @param durationMs         耗时毫秒
+     * @return 同步结果摘要
+     */
+    private AiVectorSyncResponse buildSyncResponse(String collectionName, String embeddingModel,
+                                                   int embeddingDimension, boolean force,
+                                                   int totalDocuments, SyncOutcome outcome,
+                                                   long durationMs) {
+        return new AiVectorSyncResponse(collectionName, embeddingModel, embeddingDimension,
+                SCHEMA_VERSION, force, totalDocuments, outcome.indexed(), outcome.skipped(),
+                outcome.removed(), durationMs);
+    }
+
+    /**
      * 尝试获取同步租约。
      *
      * <p>租约时长来自配置；Redis 不可用或已被其它实例持有时返回 null，由调用方决定
@@ -645,6 +893,21 @@ public class AiVectorMenuServiceImpl
      */
     private ScheduledTaskLock.Lease tryAcquireSyncLease() {
         int leaseSeconds = aiProperties.getVector().getMenu().getLockLeaseSeconds();
+        return scheduledTaskLock.tryAcquire(SYNC_LOCK_TASK, Duration.ofSeconds(leaseSeconds));
+    }
+
+    /**
+     * 尝试获取增量同步租约（窗口级 / 菜品级共用）。
+     *
+     * <p>锁键与全量同步相同，因此增量与全量天然互斥：全量持锁期间到达的增量事件会拿到
+     * null 并安静跳过，避免增量用较新的快照写入后又被全量读到的旧快照覆盖。租约时长
+     * 取配置的增量值（默认 20 秒），远短于全量的 600 秒，防止一次慢刷新把每日对账
+     * 挡在门外。</p>
+     *
+     * @return 租约句柄；未抢到时为 null
+     */
+    private ScheduledTaskLock.Lease tryAcquireIncrementalLease() {
+        int leaseSeconds = aiProperties.getVector().getMenu().getIncrementalLockLeaseSeconds();
         return scheduledTaskLock.tryAcquire(SYNC_LOCK_TASK, Duration.ofSeconds(leaseSeconds));
     }
 
@@ -666,16 +929,40 @@ public class AiVectorMenuServiceImpl
             if (windowId == null) {
                 continue;
             }
-            List<ProductSearchDocument> snapshot = requireData(
-                    productSearchSourceClient.loadWindowDocuments(internalScopeToken, windowId),
-                    "商品服务未返回窗口菜品快照：" + windowId);
-            for (ProductSearchDocument document : snapshot) {
-                if (document == null || document.productId() == null || document.windowId() == null) {
-                    throw new IllegalStateException("商品快照缺少菜品或档口标识，windowId=" + windowId);
+            // 复用单窗口读取逻辑：校验、去重与异常口径与窗口级增量完全一致。
+            for (Map.Entry<Long, ProductSearchDocument> entry : loadWindowSnapshot(windowId).entrySet()) {
+                if (byProductId.putIfAbsent(entry.getKey(), entry.getValue()) != null) {
+                    throw new IllegalStateException("商品快照存在重复菜品，productId=" + entry.getKey());
                 }
-                if (byProductId.putIfAbsent(document.productId(), document) != null) {
-                    throw new IllegalStateException("商品快照存在重复菜品，productId=" + document.productId());
-                }
+            }
+        }
+        return byProductId;
+    }
+
+    /**
+     * 读取单个窗口的可检索菜品快照。
+     *
+     * <p>窗口停用或不在可检索范围时，商品服务返回空列表——这是窗口级同步删除该窗口
+     * 全部向量的依据。接口失败则抛异常，不能把「查询失败」当成「窗口没有菜品」，
+     * 否则一次网络抖动就会把整个窗口的向量清空。</p>
+     *
+     * <p>同一窗口内出现重复 productId 视为数据异常直接失败，避免后写入覆盖前者；
+     * 窗口 ID 为空的行同样视为异常，不能带入 {@code window_id} 为空的登记。</p>
+     *
+     * @param windowId 档口 ID
+     * @return productId 到商品快照的映射，保持商品服务返回顺序
+     */
+    private Map<Long, ProductSearchDocument> loadWindowSnapshot(Long windowId) {
+        List<ProductSearchDocument> snapshot = requireData(
+                productSearchSourceClient.loadWindowDocuments(internalScopeToken, windowId),
+                "商品服务未返回窗口菜品快照：" + windowId);
+        Map<Long, ProductSearchDocument> byProductId = new LinkedHashMap<>();
+        for (ProductSearchDocument document : snapshot) {
+            if (document == null || document.productId() == null || document.windowId() == null) {
+                throw new IllegalStateException("商品快照缺少菜品或档口标识，windowId=" + windowId);
+            }
+            if (byProductId.putIfAbsent(document.productId(), document) != null) {
+                throw new IllegalStateException("商品快照存在重复菜品，productId=" + document.productId());
             }
         }
         return byProductId;
@@ -723,6 +1010,9 @@ public class AiVectorMenuServiceImpl
             registryRow.setCollectionName(collectionName);
             registryRow.setSourceType(SOURCE_TYPE_MENU_PRODUCT);
             registryRow.setSourceId(source.productId());
+            // 窗口 ID 是后续窗口级增量删除的唯一定位依据；每次写入都回填，菜品换窗口后
+            // 登记行会自行纠正到新窗口，避免旧窗口刷新时漏删或新窗口刷新时误删。
+            registryRow.setWindowId(source.windowId());
             registryRow.setDocId(docId);
             registryRow.setContentHash(contentHash);
             registryRow.setEmbeddingModel(embeddingModel);
@@ -1104,6 +1394,19 @@ public class AiVectorMenuServiceImpl
      */
     private long elapsedMillis(long startedNanos) {
         return Math.max(0L, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos));
+    }
+
+    /**
+     * 一次差量计算与写入的结果摘要。
+     *
+     * <p>三条同步路径（全量、窗口级、菜品级）共用同一结构，返回值只表达数量口径，
+     * 不做范围标识；调用方需要区分范围时看日志里的 windowId 与 productId。</p>
+     *
+     * @param indexed 实际调用 embedding 并写入的文档数
+     * @param skipped 四项判据一致、无需重建的文档数
+     * @param removed 本次范围内删除的文档数
+     */
+    private record SyncOutcome(int indexed, int skipped, int removed) {
     }
 
     /**

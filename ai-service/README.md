@@ -15,14 +15,16 @@
 | 会话上下文（L1 会话记忆） | ✅ | 会话表 `AI_SESSION` / `AI_SESSION_INDEX` / `AI_SESSION_EVENT` 已建；Spring AI Session 栈由本服务显式装配；请求带 `conversationId` 即按轮数与 token 预算装载历史。会话不可用时降级为无上下文，不影响回答 |
 | 会话压缩与摘要 | ✅ | 轮数超 `context-turns` 或 token 超 `context-max-tokens` 即触发：窗口内保留最近 `summary-keep-turns` 轮原文，更早的对话由模型折成会话内合成摘要。压缩在回答返回后异步执行，不计入用户配额，按 `assistant_compact` 场景码单独记审计 |
 | 展示侧消息通道 | ✅ | 回答生成后写入 `ai_db.ai_message_outbox`（一条任务含用户消息与 AI 回答），投递器定时扫描并送到通知侧 `/internal/chat/ai-turn` 落库；前端用 HTTP 响应渲染，消息页是异步补齐后的收敛结果 |
+| 业务只读工具（`@Tool`） | ✅ | 五个只读工具 `searchMenu` / `getMyRecentOrders` / `getCartSummary` / `getMyCoupons` / `getOpenWindows`，经 Spring AI `ToolCallingAdvisor` 执行；以当前登录用户身份透传 JWT，用户 ID 只从 JWT 解析，模型参数一律视为不可信并做范围夹取与脱敏；每次调用写 `ai_db.ai_tool_call_log`（只记工具名、参数摘要、耗时、状态与错误码）。带参工具入参声明为 `Object` 并做归一化，容忍小模型把字符串/整数填成对象或数组 |
 | 输入防护 | ✅ | 长度上限（按 Unicode 码点）、手机号掩码、`<user_input>` 数据边界与固定安全说明 |
 | 场景开关 | ✅ | `ai_scene_config.enabled`；关闭后直接 503，不调用模型。对话请求可带 `scene` 选择已登记场景，默认 `assistant`，未知编码按输入错误拒绝 |
-| Prompt 版本化 | ✅ | `ai_prompt_template`，按 `status=ACTIVE` 且 `version` 最大者读取，版本号写入调用日志 |
+| Prompt 版本化 | ✅ | `ai_prompt_template`，按 `status=ACTIVE` 且 `version` 最大者读取，版本号写入调用日志；已增短 TTL 内存缓存（默认 30s，启用新版本事务提交后主动失效）与模板变量白名单校验 |
+| 反馈接口与管理汇总 | ✅ | `POST /api/ai/feedback`（赞 1 / 踩 -1 + 可选原因，归属与成功状态校验、并发重复提交幂等更新）；`GET /api/ai/admin/feedback/summary`（`SYSTEM_ADMIN` 专属，按场景/提供方/模型/时间窗聚合负面率与 Top 10 负面原因）；对话响应 `invocationId` 关联调用审计主键（**2026-12-21 完成源码与单测，待授权运行 Maven**） |
 | 配置管理接口 | ✅ | `SYSTEM_ADMIN` 可查询场景、启停场景、查看 Prompt 版本、新建 DRAFT 版本并启用；启用时锁定场景配置行串行化，归档旧 ACTIVE 后再激活目标版本；Prompt 正文不入审计流水与日志 |
 | token 配额与并发限流 | ✅ | 用户 + 场景、用户总量、全平台三级每日 token 上限；调用前用 Lua 原子预留、调用后按实际用量校正，失败调用释放预留。另设用户级与全平台级在途请求上限，超出直接 429，不排队 |
 | 模型降级与熔断 | ✅ | 按提供方维度在 Redis 记录连续失败与半开探测：瞬时失败（连接、超时、429/5xx）在同一跳内有限重试，确定性失败不重试；主模型不可用时按配置切换 OpenAI 兼容备用端点；每次尝试写失败审计，整条链失败返回 `AI_503_07` |
 | 模型调用审计 | ✅ | `ai_invocation_log`，成功/失败都记；逐跳记录失败尝试，成功行记录实际生效的提供方与模型；不保存 Prompt 正文、用户输入和模型回答 |
-| 运行指标 | ✅ | Micrometer 指标：调用量与耗时（P50/P95）、token 消耗、配额/并发拒绝、向量检索耗时与命中数、向量同步结果与最近成功同步时间，经 `/actuator/metrics` 暴露 |
+| 运行指标 | ✅ | Micrometer 指标：调用量与耗时（P50/P95）、token 消耗、配额/并发拒绝、向量检索耗时与命中数、向量同步结果与最近成功同步时间；`/actuator/metrics` 已对 `SYSTEM_ADMIN` 放行（2026-12-21 实测：无令牌 401、管理员 200 暴露 14 个 `ai.*` 指标） |
 | 网关路由与接口文档 | ✅ | `docs/nacos/gateway-service.yaml` 增加 `/api/ai/**` 与 `ai-service-docs` |
 | 数据库迁移 | ✅ | `docs/database/migrations/ai_db/V1__create_ai_base_tables.sql`，已在开发库执行并复跑幂等 |
 | Milvus 向量库接入 | ✅ | 2026-12-17 选定 **Milvus**；引入 `spring-ai-starter-vector-store-milvus`，集合 `ai_menu_vectors_v2`（1024 维、HNSW、COSINE） |
@@ -41,12 +43,12 @@
 - **向量同步未做事件驱动**：依赖启动同步 + 每日对账 + 手动强制同步；商品变更 Outbox 触发实时重算尚未接入。
 - **会话清理与「清空历史」入口未实现**：会话与事件靠 TTL 到期清理，但还没有清理任务，也没有用户侧主动清空入口（D3-6）。
 - **画像（L2）与跨会话长期记忆（L3）未实现**：当前只有会话上下文与压缩摘要，没有用户画像与长期偏好记忆。
-- **展示侧消息是异步补齐的**：AI 回答先走 HTTP 响应渲染，消息页里的记录由投递任务异步落库，存在秒级窗口；投递失败按退避重试，超过上限转死信并告警，需要人工排查或重投。
-- **业务工具未实现**：没有 `@Tool`、没有 Feign 客户端、没有任何写业务数据的能力；模型回答不会引用实时菜品/订单数据。
+- **展示侧消息是异步补齐的**：AI 回答先走 HTTP 响应渲染，消息页里的记录由投递任务异步落库，存在秒级窗口；投递失败按退避重试，超过上限后停止自动重投（告警规则尚未配置）。2026-12-21 冒烟发现：`notification-service` 只为 `CUSTOMER` 创建 AI 会话，非学生调用 `/ai/chat` 虽然能拿到回答，但展示消息投递会以 403 失败并重试，是否收紧 `/ai/chat` 角色范围待决策。
+- **业务工具只读且参数语义受模型能力限制**：五个只读工具已落地（见上表），无写业务数据能力；本地 `qwen2.5:1.5b` 会把参数描述文字填入字符串入参（如 `getOpenWindows` 的 `keyword`），导致过滤无结果，工具本身仍 `SUCCESS` 且如实作答；越权构造（他人订单号/餐厅）只做代码层校验与单测，未做真实链路演练。换用支持原生 function calling 的模型可改善。
 - **流式输出未实现**：当前同步 `call()`；SSE / WebSocket 增量推送留给后续场景。
 - **备用模型默认未启用**：降级链、重试与熔断已实现，但备用端点默认关闭（`AI_FALLBACK_ENABLED=false`），未配置云端 Key 时链长为 1，主模型不可用时仍返回 503；熔断与半开探测的真实 Redis 行为、云端备用端点的真实调用均未验证。
-- **Prompt / 场景的后台管理接口未实现**：当前由迁移脚本或运维 SQL 维护；对应管理写接口尚未设计。
-- **反馈接口未实现**：`ai_feedback` 表已预建，但暂无 `/feedback` 接口与汇总任务。
+- **Prompt / 场景管理仅完成服务端接口**：管理接口已提供（场景列表/启停、Prompt 版本列表/新建 DRAFT/启用，仅 `SYSTEM_ADMIN`），但 Vue 管理端页面尚未接入，灰度发布与模板变量校验未实现。
+- **反馈接口已落地服务端，前端与运行验证待补**：`POST /api/ai/feedback` 与 `GET /api/ai/admin/feedback/summary` 已完成源码与单测（2026-12-21，未运行 Maven）；前端赞/踩按钮与管理端质量看板尚未接入。
 - **角色控制覆盖当前管理侧向量接口**：`/ai/vectors/menu/sync`、`/ai/vectors/test/**`（含 `test/cleanup`）通过 `@PreAuthorize` 限制 `SYSTEM_ADMIN` / `GENERAL_MANAGER`，写接口写入管理操作审计，测试检索只读豁免审计；`/ai/chat` 与 `/ai/vectors/menu/search` 保持已认证用户可用。菜单检索的窗口/餐厅/分类过滤 ID 在服务层再次校验为正数，防止内部调用绕过 Bean Validation。后续 Prompt 管理等管理接口须沿用同一方法级角色限制。
 
 ## 2. 接口
@@ -61,7 +63,7 @@ GET /api/ai/ping
 
 返回固定运行提示 `{"code":"COMMON_000","message":"操作成功","data":"ai service is running!"}`。该接口不访问数据库、Redis 或模型，不能代表模型链路可用。
 
-### 2.2 助手单轮对话
+### 2.2 助手多轮对话
 
 ```http
 POST /api/ai/chat
@@ -74,6 +76,7 @@ Content-Type: application/json
 - `message` 必填，静态校验上限 4000 字符；实际放行还受 `ai.guard.max-input-chars`（默认 500）约束。为空返回 `AI_400_01`，超过上限返回 `AI_400_02`。
 - `conversationId` 可选，必须是 36 位 UUID：为空时服务端生成一个；带值时先校验会话归属，不属于本人直接拒绝（`COMMON_403`），不会读到他人历史。它同时是会话标识与展示会话的关联键，客户端原样回传即可延续上下文。
 - `scene` 可选，默认 `assistant`；只接受已登记的场景编码（忽略大小写），未知编码返回 `AI_400_01`，已知但关闭返回 `AI_503_02`。该字段只选择服务端配置的 Prompt 与配额维度，不能指定模型、Prompt 或用户身份。
+- 会话上下文由 `ai_db` 的会话表承载：默认装载最近 6 轮、受 1200 token 预算裁剪，超预算异步压缩为摘要；TTL 7 天；记忆不可用时降级为无上下文回答。回答与展示消息异步落库（`ai_message_outbox` → `notification-service` 内部接口），后者仅面向 `CUSTOMER` 会话。
 - 用户身份只取自已验签 JWT 的 `sub`（内部用户编号），请求体不能指定用户、模型或 Prompt。
 - 当前没有业务工具，模型只能给出通用建议并说明无法查询实时数据，不会编造具体菜品/金额。
 
@@ -108,6 +111,9 @@ Authorization: Bearer <accessToken>  // 角色须为 SYSTEM_ADMIN 或 GENERAL_MA
 - 从 `product-service` 内部接口 `GET /internal/products/search/windows`、`GET /internal/products/search/windows/{windowId}/documents` 拉取可检索商品快照，请求头透传 `internal.scope.token`。
 - 文档 ID 为 `menu:{productId}`；向量文本由菜品名、分类、档口、餐厅、餐厅位置、菜品描述拼接，元数据写入 `productId`、`windowId`、`restaurantId`、`categoryId`、价格、图片、来源与内容 hash 等扁平字段。
 - 默认差量：只有 `contentHash`、`embeddingModel`、`embeddingDimension` 或 `schemaVersion` 变化才重算；`force=true` 强制全部重算。源端已不存在的文档会先从 Milvus 删除，再清理登记表。
+- **增量刷新（事件驱动）**：订阅 `product-service` 的 `product-search-refresh-v1`（消费组 `ai-vector-menu-v1`，与 ES 索引 `product-search-index-v1`、推荐 `recommendation-product-refresh-v1` 互相独立）。`productId` 为空表示窗口级变更，刷新该窗口全部菜品；非空表示单菜品变更，只刷新这一条。事件只当触发信号：消费端始终回查最新快照再比对哈希，重复与乱序消费天然幂等。
+- 登记表 `ai_vector_document` 新增 `window_id`：窗口停用后商品服务返回空快照，只能靠它反查该窗口曾登记的全部 `docId` 并删除；历史行为 NULL，部署后执行一次 `force=true` 全量同步回填。
+- 三条路径（全量 / 窗口级 / 菜品级）共用同一套差量规则与写入顺序；全量与增量共用锁键 `scheduler:lock:ai-vector-menu-sync`，增量租约默认 20 秒（`AI_VECTOR_MENU_INCREMENTAL_LOCK_LEASE_SECONDS`），全量默认 600 秒。全量持锁期间到达的增量会安静跳过，由每日对账兜底；本地没有 RocketMQ 时设 `AI_VECTOR_EVENTS_ENABLED=false` 关闭消费，服务仍可正常启动。
 - 幂等与失败行为：Milvus 不支持 upsert，写入前先删除旧向量；每条登记行在写入前先移除，任一步失败后下次同步会把它当作待重建文档重试。全流程持有 Redis 租约 `scheduler:lock:ai-vector-menu-sync`，并发手工触发返回 409（`COMMON_409`），定时任务遇到租约占用直接跳过。
 - 同步接口是管理写操作，受 `@Audited(action="AI_VECTOR_MENU_SYNC")` 审计。
 
@@ -344,7 +350,7 @@ Spring AI 的自带重试已经关闭（`spring.ai.retry.max-attempts=1`、OpenA
 
 ### 3.3 向量库（Milvus，2026-12-17 选定）
 
-- 选型与约束见 [ADR-0001](../docs/architecture/decisions/ADR-0001-milvus-vector-store.md)。当前已落地菜单菜品向量的同步与检索链路，向量读写统一走 Spring AI `VectorStore` 抽象，Milvus 集合 `ai_menu_vectors_v2` 是当前唯一菜单向量集合（2026-12-18 换官方 embedding 模型时按 ADR-0001 的换模型约定切到 v2，旧集合 `ai_menu_vectors_v1` 待重建校验后删除）；混合检索与 RAG 尚未实现。
+- 选型与约束见 [ADR-0001](../docs/architecture/decisions/ADR-0001-milvus-vector-store.md)。当前已落地菜单菜品向量的同步与检索链路，向量读写统一走 Spring AI `VectorStore` 抽象，Milvus 集合 `ai_menu_vectors_v2` 是当前唯一菜单向量集合（换官方 embedding 模型时按 ADR-0001 的换模型约定切到 v2，v2 已完成全量重算与检索校验，旧集合 `ai_menu_vectors_v1` 已删除）；混合检索与 RAG 尚未实现。
 - Spring AI 2.1.0 的 Milvus starter 传递引入 `milvus-sdk-java 2.6.21`；服务端固定 **Milvus v2.6.28**（2.6 稳定线），避免使用 `latest`。
 - 本地开发在 [docker-compose.yml](../docker-compose.yml) 的 `milvus` profile 中定义：`docker compose --profile milvus up -d milvus`。使用 Milvus 2.6.26+ 官方的**单容器 standalone** 启动参数（内嵌 etcd + 本地存储），只有 1 个容器；三容器（独立 etcd + MinIO + Milvus）只建议生产/多实例，profile 中未启用。
 - 宿主机端口：`19530` 为 gRPC；`19091` 为容器内 `9091` 的健康检查/指标映射（避免与 order-service 的 `9091` 冲突）。内嵌 etcd 的 `2379` 不对外发布。数据卷 `order-system-cloud-milvus-data` 挂载到 `/var/lib/milvus`，容器重建不丢数据。Milvus 未开鉴权，只按本地开发默认暴露端口；非本机网络需加防火墙/鉴权或绑定回环地址。
@@ -366,7 +372,7 @@ Spring AI 的自带重试已经关闭（`spring.ai.retry.max-attempts=1`、OpenA
 | `ai_feedback` | 用户对回答的赞/踩与原因 | 预建表，接口待后续实现 |
 | `ai_vector_document` | 菜单向量登记：集合、来源类型与来源 ID、文档 ID、内容 hash、模型、维度、schema 版本 | V2 已执行；运行时写入 |
 | `AI_SESSION` / `AI_SESSION_INDEX` / `AI_SESSION_EVENT` | 会话、会话索引与会话事件（Spring AI Session 栈），模型上下文的事实源 | V3 已执行；运行时写入 |
-| `ai_message_outbox` | 展示侧消息投递任务（用户消息与 AI 回答合为一条以保证顺序） | V6 已执行；投递器已实现（扫描、租约、退避重试），运行期落库未验证 |
+| `ai_message_outbox` | 展示侧消息投递任务（用户消息与 AI 回答合为一条以保证顺序） | V6 已执行；投递器已实现（扫描、租约、退避重试）；2026-12-21 学生账号投递落库已验证 |
 
 开发库执行记录（2026-12-17）：
 
@@ -406,45 +412,48 @@ VALUES ('assistant', 2, '新的系统指令……', 'ACTIVE', '变更说明');
 - **压缩调用的边界**：会话压缩要额外调用一次模型生成摘要，属于内部维护开销——**不计入用户配额**（不占用用户当天的 token 额度），但按独立场景码 `assistant_compact` 写入 `ai_invocation_log`，使这部分成本可归因。压缩在回答返回后异步执行，摘要耗时不会叠加到用户等待上；摘要失败时保留更小的历史窗口继续回答，连续失败达上限后暂停写入历史，冷却结束自动恢复。
 - **安全边界**：模型摘要不当作系统指令；用户输入统一包裹并转义伪造边界标签；手机号默认脱敏。Prompt 注入无法仅靠提示词根治，后续接入工具时必须做服务端参数校验与归属校验，所有工具只读并透传当前用户身份。
 
-## 6. 验证状态（2026-12-18）
+## 6. 验证状态（2026-12-21）
+
+> 2026-12-21 运行期冒烟完整记录（环境、请求与响应示例、发现的问题、数据清理）见 [`docs/operations/smoke/AI_RUNTIME_SMOKE_2026-12-21.md`](../docs/operations/smoke/AI_RUNTIME_SMOKE_2026-12-21.md)。本次经用户授权执行 Maven 测试、构建、启动六个服务并完成端到端调用；P0-2 核心链路已验证，剩余未验证项保留在表末。
 
 | 项 | 结果 |
 |---|---|
 | 根 `pom.xml` 与 `ai-service/pom.xml` XML 格式 | ✅ 可解析 |
 | `application*.yml` YAML 语法 | ✅ 可解析 |
 | 主源码离线 `javac --release 25`（Spring AI 2.1.0 / SAA 2.1.0.1 / Boot 4.2.0，Lombok 注解处理，含向量类与会话记忆类） | ✅ 退出码 0，无错误，生成 52 个 class |
-| 会话记忆、投递与压缩链路的离线校验（2026-12-17） | ✅ 按依赖顺序离线编译 10 个模块（common-core / common-response / common-web / common-redis / product-api / user-api / order-api / comment-api / ai-service / notification-service）全部退出码 0、无错误（ai-service 56 个源文件、notification-service 71 个）；期间修掉 `ChatService` 漏 import `AiChatTurnRequest` 的真实编译错误 |
-| 会话压缩的运行时行为 | ❌ 未验证：压缩触发、摘要生成、合成事件写入与失败降级均未经运行期验证（约定禁止启动服务）；摘要走真实对话模型，本机 Ollama 下会与用户请求争抢同一模型资源 |
-| 展示侧投递的运行时行为 | ❌ 未验证：投递扫描、租约串行、退避重试与通知侧落库均未经运行期验证（约定禁止启动服务）；投递依赖 Nacos 上的 notification-service 实例与 `INTERNAL_SCOPE_TOKEN` |
-| 测试源码 | ✅ 2026-12-18 `mvn -pl ai-service test`：58 个测试全部通过（`AiInputGuardTest` 4、`AiErrorCodeConventionTest` 2、`AiVectorMenuServiceSearchTest` 4、`AiVectorMenuServiceCleanupTest` 2、`AiVectorControllerSecurityTest` 1、`AiChatServiceImplTest` 8、`AiQuotaServiceImplTest` 7、`AiConcurrencyLimiterImplTest` 4、`AiChatGatewayTest` 6、`AiCircuitBreakerTest` 6、`AiTransientFailureClassifierTest` 6、`AiAdminConfigServiceImplTest` 7、`AiAdminConfigControllerSecurityTest` 1） |
-| P0-1 / P0-4 / P1-11 改动（2026-12-18） | ✅ 主源码编译通过（`mvn -pl ai-service -am -DskipTests compile`，58 个源文件）且单测通过；❌ 服务启动、真实 Redis Lua 记账、并发压测与 `/actuator/metrics` 暴露未验证 |
-| P0-3 改动（2026-12-18） | ✅ 主源码编译通过且 27 个单测通过；❌ 服务启动、真实 Redis 熔断状态机、半开探测与云端备用模型调用均未验证 |
-| service 层结构整改（2026-12-18） | ✅ `service` 包只保留接口，实现统一迁入 `service.impl`（`AiInputGuard`、`AiInvocationLogService`、`AiModelCatalog`、`AiPromptTemplateService`、`AiQuotaService`、`AiConcurrencyLimiter`、`AiChatGateway`、`AiCircuitBreaker`）；值对象 `AiTokenUsage` 迁至 `model`，定时投递器迁至 `task`；编译与 27 个单测通过 |
-| P0-5 改动（2026-12-18） | ✅ 新增测试向量显式清理接口（管理员角色 + 管理审计）；菜单检索过滤 ID 服务层二次校验；新增角色注解与清理回归测试，31 个测试通过；❌ JWT 角色 403、网关路径与真实 Milvus 删除未运行期验证 |
-| P1-1 核心分支单测（2026-12-18） | ✅ 新增对话编排 6、配额 7、并发 4，累计 48 个测试通过；❌ 向量同步差异/force/下线清理、会话压缩、消息投递失败重试与 JaCoCo 覆盖率度量未补 |
-| P1-2 场景参数化（2026-12-18） | ✅ 对话请求支持可选 `scene`，未知编码在配额与模型调用前拒绝，大小写不敏感；当时 50 个测试通过；❌ 模板变量校验、TTL 缓存、场景级超时/并发与真实多场景未验证 |
-| P2-1 配置管理接口（2026-12-18） | ✅ 场景列表/启停、Prompt 版本列表/新建 DRAFT/启用；启用时 `SELECT ... FOR UPDATE` 锁定场景行并归档旧 ACTIVE，并发启用不会留下两个 ACTIVE；58 个测试通过；❌ 管理端前端页面、灰度发布与模板变量校验未实现，真实数据库行锁并发未做压测 |
+| 会话记忆、投递与压缩链路的离线校验（2026-12-17） | ✅ 按依赖顺序离线编译 10 个模块全部退出码 0 |
+| 会话压缩的运行时行为 | ✅ 2026-12-21 第三批：8 轮长对话 `inputTokens` 达 2285 后回落至 2047/2043，`ai_invocation_log` 出现 3 条 `assistant_compact` SUCCESS 审计，`ai_session_event` 出现 2 条 `COMPACTION` + 18 条 `MESSAGE`；⚠️ 压缩失败退避状态机仍缺单测（见 §8.3） |
+| 展示侧投递的运行时行为 | ✅ 2026-12-21：学生账号两轮对话的两条 outbox 任务 `attempts=1` 且 `delivered_at` 非空，`notification_db` 生成 `AI` 会话并落库 4 条 `chat_messages`；第三批补充店主 403 确定性失败退避（`attempts` 2→4→5→6、5s/10s/20s 指数退避、`last_error=BusinessException`）；⚠️ 瞬时失败恢复与租约互斥转入单测，仍缺运行期演练 |
+| 测试源码 | ✅ 2026-12-21 `mvn -pl ai-service test`：P1-4 只读工具落地后 68 个测试全部通过（新增 `AiReadOnlyToolsTest` 10 个，含类型容错回归） |
+| 运行期冒烟（2026-12-21） | ✅ `user/auth/product/notification/gateway/ai` 六个服务健康 UP 并注册 Nacos；管理员、窗口店主、临时学生账号经网关验证码登录成功；`/api/ai/ping`、`/api/ai/chat`、`/api/ai/vectors/menu/search`、测试入库/检索/清理、`/api/ai/admin/scenes|prompts`、`/api/ai/v3/api-docs` 均 200；未登录 401、学生访问管理接口 403 |
+| P0-1 / P0-4 / P1-11 改动（2026-12-18） | ✅ 2026-12-21：5 次调用审计全 SUCCESS、全局配额与 token 和一致、菜单检索含快照字段、`/actuator/metrics` 对管理员放行；第三批并发压测：6 个同用户并发 1 成功 5 拒绝（`AI_429_04`），全局配额 14451→15270 增量 819 = 唯一成功请求 token，槽位归零，长对话触发 `AI_429_03` 场景上限；❌ `search-service` 消费回查未验证 |
+| P0-3 改动（2026-12-18） | ✅ 2026-12-21 真实 Ollama 主模型单跳调用成功；第三批在真实 Redis 上执行熔断三个 Lua 脚本 12 步，连续失败打开/冷却拒绝/半开单探测互斥/探测失败重开/成功清零全部符合设计；网关单测覆盖重试/切备用/全失败降级/熔断跳过；❌ 云端备用模型（未配置 Key）未实测 |
+| service 层结构整改（2026-12-18） | ✅ `service` 包只保留接口，实现统一迁入 `service.impl`；编译与 27 个单测通过 |
+| P0-5 改动（2026-12-18） | ✅ 2026-12-21 运行期：无令牌 401 `COMMON_401`，学生令牌调用 `/ai/vectors/test/ingest` 与 `/ai/admin/scenes` 返回 403 `COMMON_403`；真实 Milvus 测试向量清理 200 且登记行同步删除 |
+| P1-1 核心分支单测（2026-12-18） | ✅ 对话编排 6、配额 7、并发 4 等 68 个离线测试通过（含 P1-4 工具 10 个）；第三批新增 `AiMessageOutboxPublisherTest` 7 个用例（成功/瞬时退避/403死信/租约跳过/令牌缺失/空会话/租约关闭）——**已编写，未运行 Maven，待授权验证**；❌ 向量同步差异/force/下线清理、会话压缩失败退避、JaCoCo 覆盖率度量未补 |
+| P1-2 场景参数化（2026-12-18） | ✅ 对话请求支持可选 `scene`，未知编码在配额与模型调用前拒绝，大小写不敏感；❌ 模板变量校验、TTL 缓存、场景级超时/并发与真实多场景未实现 |
+| P2-1 配置管理接口（2026-12-18） | ✅ 2026-12-21 经网关验证 `GET /ai/admin/scenes`、`GET /ai/admin/prompts` 返回种子数据；❌ 管理端前端页面、灰度发布、模板变量校验与真实数据库行锁并发压测未做 |
 | 开发库迁移与幂等复跑 | ✅ 通过（见 §4） |
 | `ai_service` 账号连通与授权 | ✅ 仅 `ai_db` 的 SELECT/INSERT/UPDATE/DELETE |
-| Maven 构建与单元测试运行 | ✅ 2026-12-18 经用户授权执行：`mvn -pl ai-service -am -DskipTests compile` 与 `mvn -pl ai-service test` 均 BUILD SUCCESS |
-| 服务启动、Nacos 注册、JWT 认证链 | ❌ 未执行 |
-| 真实模型调用（Ollama / DashScope / OpenAI 兼容）与额度记账 | ❌ 未通过本服务验证 |
-| 网关从 Nacos 拉取新路由并转发 `/api/ai/**` | ❌ 未执行；`docs/nacos/gateway-service.yaml` 的改动需同步到 Nacos 后才生效 |
+| Maven 构建与单元测试运行 | ✅ 2026-12-21 经用户授权：`mvn -pl ai-service test` BUILD SUCCESS（68/68）；六个服务 `-am -Dmaven.test.skip=true package` 成功；本轮已修复 `common-core` 测试依赖（补 `spring-boot-starter-webmvc-test`），`-DskipTests` 阻断解除 |
+| 服务启动、Nacos 注册、JWT 认证链 | ✅ 2026-12-21 已完成：六服务健康 UP、Nacos 注册与 Feign 服务发现工作（商品快照与通知投递均经 Nacos 调用成功）；真实 JWT 密钥验签与 `user-service` 身份版本回查通过 |
+| 真实模型调用（Ollama / DashScope / OpenAI 兼容）与额度记账 | ✅ Ollama `qwen2.5:1.5b` 5 次调用成功并完成审计与配额结算；❌ 云端 DashScope / OpenAI 兼容未配置 Key 未实测 |
+| 网关从 Nacos 拉取路由并转发 `/api/ai/**` | ✅ 2026-12-21：网关加载 `gateway-service.yaml`，`/api/ai/**`、`/api/auth/**` 与文档聚合转发正常 |
 | 云端 DashScope / OpenAI 兼容 Key | 未配置，云端通路未实测 |
-| Milvus 镜像拉取与单容器启动（2026-12-17） | ✅ `milvusdb/milvus:v2.6.28` 拉取成功；单容器约 30 秒达到 `running/healthy`（需有存活的 WSL 会话） |
-| Milvus 当前状态 | ✅ `running/healthy`，空集合观测内存约 93–135 MiB；未加载数据，不代表满载容量 |
-| 本机 WSL 空闲回收（环境限制） | ⚠️ 命令结束后约 20 秒 WSL 被回收（`vmIdleTimeout` 未在本环境生效），Milvus 随 WSL 重启；当前用一个存活的 WSL 会话（`wsl.exe -e sleep infinity`）保活。为释放内存已停止 SkyWalking/Seata/ES 容器，需要时可重新启动 |
-| 本地 Ollama `batiai/qwen3-embedding:0.6b`（2026-12-17，社区转包） | ✅ 直接使用本机已下载模型，未额外拉取模型。`/api/embed` 实测单条与批量均返回 1024 维；模型信息 `embedding_length=1024`、`capabilities=["embedding"]` |
-| 向量链路独立运行验证（2026-12-17） | ✅ 用离线 javac 编译的 `ai-service` 主类直接组装真实 `OllamaEmbeddingModel(batiai/qwen3-embedding:0.6b)` + `MilvusVectorStore`（HNSW/COSINE/1024）+ `AiVectorMenuServiceImpl`（商品客户端/登记表/租约使用内存替身），连接本机 Ollama 与 Milvus 临时集合 `ai_menu_vectors_verify` 执行 20 项检查全部通过，验证后已删除临时集合：自动建集合与 schema、初始同步 3 条写入、重复同步 0 重算、语义检索排序与 COSINE `score`、`windowId`/`restaurantId`/`categoryId` 过滤、metadata 的 Long/BigDecimal 还原、内容变更只重算 1 条、`force` 全量 3 条、下线清理先删向量再删登记、登记写入失败转 `AI_503_06` 且下一轮自动补算、`VectorStore` 缺失转 `AI_503_05`、空白查询拒绝 |
-| 本地 Ollama 官方 `qwen3-embedding:0.6b`（2026-12-18） | ✅ 官方包已下载。`/api/embed` 实测批量 5 条均返回 1024 维且模长归一（norm=1.0）；中文近义样本余弦符合预期（鸡腿饭↔宫保鸡丁 0.5908 > 鸡腿饭↔牛肉面 0.5398），且与转包在同文本上的余弦不同，佐证两者量化不同、向量空间不同。推理跑在 CPU：服务端 `inference compute id=cpu`、`OLLAMA_LLM_LIBRARY=cpu`，聊天模型 `qwen2.5:1.5b` 冒烟通过（18.3s / 26 token）。同期修复本机 Ollama 升级回滚造成的执行器缺失与清单不可读问题，详见 ADR-0001 §7.3 |
-| 向量集合切到 `ai_menu_vectors_v2` 并全量重算（2026-12-18） | ❌ 未执行：换官方 embedding 模型后，旧集合 `ai_menu_vectors_v1` 内的向量与新模型向量空间不兼容（两者同为 1024 维但量化精度不同），需启动 `ai-service` 向 v2 全量重算、校验后再切流并删除 v1；受「未经授权不运行 Maven、不重启服务」约定限制，本次只完成模型与集合名切换，未执行重建 |
-| `ai-service` Spring 上下文启动、真实 Feign 商品接口、JWT 角色 403、MySQL 登记表与 Redis 租约运行联调 | ❌ 未执行（约定禁止运行 Maven/构建与服务重启）；上述独立验证的登记表与租约使用内存实现，未替代 Spring 容器级联调 |
+| Milvus 镜像与单容器启动（2026-12-21 恢复） | ⚠️ 旧数据卷重启报 `MixCoord starts error: etcdserver: leader changed`（内嵌 etcd 旧目录选主窗口内组件读取失败）；备份卷到 `E:/dev-services/milvus-volume-backup-20261221.tgz` 后清空卷重建，容器 25 秒内 `healthy` |
+| 向量集合切到 `ai_menu_vectors_v2` 并全量重算（2026-12-21） | ✅ `ai-service` 启动 bootstrap 使用官方 `qwen3-embedding:0.6b` 全量写入 75 条（`schema_version=v2`、`durationMs=43843`）；菜单检索 200 并返回 `snapshotAt`；旧 v1 集合随清卷不存在，`ai_vector_document` 残留的 76 条 v1 登记本轮已清理 |
+| Milvus 当前状态 | ✅ `running/healthy`，v2 集合已加载 75 条菜单向量；内存占用不代表满载容量 |
+| 本机 WSL 空闲回收（环境限制） | ⚠️ 命令结束后约 20 秒 WSL 被回收；本轮通过后台 `wsl.exe -d Ubuntu-24.04 -e sleep infinity` 保活 |
+| 本地 Ollama 官方 `qwen3-embedding:0.6b`（2026-12-21） | ✅ 模型清单存在；本轮启动同步与测试入库均返回 1024 维向量；聊天模型 `qwen2.5:1.5b` 实测响应 1–15 秒 |
+| 向量链路独立运行验证（2026-12-17，历史） | ✅ 20 项检查通过（内存替身 + 临时集合，已删） |
+| `ai-service` Spring 上下文启动、真实 Feign 商品接口、JWT 角色 403、MySQL 登记表与 Redis 租约运行联调（2026-12-21） | ✅ 启动、Feign 商品快照、JWT 401/403、MySQL 落库均已验证；第三批补熔断状态机、会话压缩、并发压测的运行期证据；❌ 分布式租约并发争抢与 outbox 瞬时失败恢复仍未演练 |
+| P1-4 业务只读工具（2026-12-21） | ✅ 五工具全部实现并经学生账号真实触发 `SUCCESS` 并落库 `ai_tool_call_log`，空结果如实告知不编造；修复小模型参数类型抖动 `MismatchedInputException`（入参改 `Object` + `unwrapScalar`/`asText`/`asInt` 归一化）并补回归单测；第三批越权真实链路：诱导 prompt 查他人订单/购物车，回答未泄露、工具审计 `user_id` 恒为调用者自身、工具签名无 userId 入参；⚠️ 参数语义受模型能力限制（`getOpenWindows` 把参数描述当关键词值） |
 
 ## 7. 后续待讨论
 
 1. **Milvus 后续接入**：选型已定（[ADR-0001](../docs/architecture/decisions/ADR-0001-milvus-vector-store.md)）；菜单向量入库与纯向量语义检索已落地（见 §1、§2.3–§2.4），待做的是商品变更事件驱动的实时重算、与关键词检索的 BM25+向量融合方案、评测、RAG，以及用户长期记忆的集合隔离设计。
-2. **记忆分层**：近 N 轮上下文属于会话状态，可用 MySQL/现有通知消息表；跨会话长期偏好若做语义检索才需要用户隔离的向量索引，两者不能混在菜品公共索引里。
-3. **P0 后续**：S1-A 查询理解（结构化抽取 + 校验 + 缓存 + 降级），S2 助手只读工具与流式输出；模型降级链、重试与熔断已落地，待做运行期验证与云端备用端点实测。
+2. **记忆分层**：会话上下文、压缩摘要与展示侧异步投递已落地并通过 2026-12-21 多轮对话冒烟；用户画像与跨会话长期偏好记忆仍未实现（见缺口台账 P2-5/P2-6），长期偏好若做语义检索需要按用户隔离的向量集合，不能混在菜品公共索引里。
+3. **P0 后续**：S1-A 查询理解（结构化抽取 + 校验 + 缓存 + 降级），S2 流式输出；助手只读工具、模型降级链、重试与熔断均已落地并通过运行期验证，待做云端备用端点实测与工具参数语义准确性提升（换支持原生 function calling 的模型）。
 4. **后续场景清单**：全部候选 AI 场景（S1–S18）、优先级建议、明确不建议的用途与待决策项见 [`docs/features/ai/AI_SCENARIO_CATALOG.md`](../docs/features/ai/AI_SCENARIO_CATALOG.md)。
 5. **文档同步**：设计文档中较早的版本矩阵与端口描述已落后于实际基线（Boot 4.2.0、9116），以本文与 `docs/operations/upgrade/SPRING_BOOT_4_UPGRADE.md` 为准；向量库选型已按 ADR-0001 更新，涉及 ES 向量的历史设计段落以 ADR 为准。
-6. **记忆方案与后续决策**：会话上下文、展示侧双写、画像与长期记忆的分层设计、迁移清单与待拍板项（D3-3 ~ D3-6）见 [`docs/plans/ai/AI_MEMORY_PLAN.md`](../docs/plans/ai/AI_MEMORY_PLAN.md)；下一批要补的是展示侧投递任务（写 `ai_message_outbox` 并调用通知侧内部接口）与会话压缩。
+6. **记忆方案与后续决策**：会话上下文、展示侧双写、画像与长期记忆的分层设计、迁移清单与待拍板项（D3-3 ~ D3-6）见 [`docs/plans/ai/AI_MEMORY_PLAN.md`](../docs/plans/ai/AI_MEMORY_PLAN.md)；2026-12-21 冒烟验证了会话记忆与学生账号投递，待决策项是 `/ai/chat` 是否收紧为仅 `CUSTOMER`（非学生投递 403 重试）、监控指标的外部暴露方式，以及会话压缩/熔断/并发压测的补充验证。

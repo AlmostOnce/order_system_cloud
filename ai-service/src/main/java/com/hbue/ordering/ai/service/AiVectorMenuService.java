@@ -52,6 +52,44 @@ public interface AiVectorMenuService extends IService<AiVectorDocumentDO> {
     Optional<AiVectorSyncResponse> syncMenuVectorsIfIdle(boolean force);
 
     /**
+     * 按单个窗口做增量同步：只读取该窗口的菜品快照，并只维护该窗口范围内的登记行。
+     *
+     * <p>用于消费商品目录的窗口级变更事件（窗口资料、窗口启停、分类增删改、餐厅换挂）。
+     * 由于这些变更会改变该窗口全部菜品的向量化文本，本次同步会把窗口内所有菜品与
+     * 登记表逐条比对，只重建内容真正变化的文档。</p>
+     *
+     * <p>窗口停用或不在可检索范围时，商品服务返回空快照，此时本方法会删除该窗口
+     * 已登记的全部向量与登记行——这正是登记表新增 {@code window_id} 的用途。若商品
+     * 服务调用失败，方法抛异常而不是当作空快照处理，避免一次网络抖动清空整个窗口。</p>
+     *
+     * <p>与全量同步共用同一把分布式租约：抢不到租约时返回空，由调用方决定跳过本轮，
+     * 该窗口的变更最终由每日全量对账收敛。</p>
+     *
+     * @param windowId 档口 ID
+     * @return 本窗口的同步结果；未抢到租约或 Redis 不可用时为空
+     */
+    Optional<AiVectorSyncResponse> syncMenuWindowIfIdle(Long windowId);
+
+    /**
+     * 按单个菜品做增量同步：只回查这一条菜品快照并只维护它对应的向量文档。
+     *
+     * <p>用于消费商品目录的菜品级变更事件（新增、修改、上下架、规格变更）。判决规则：</p>
+     * <ol>
+     *   <li>快照非空：按内容哈希、模型、维度、结构版本四项判断是否需要重建；</li>
+     *   <li>快照为空且登记行属于事件窗口：菜品已下架，删除向量与登记；</li>
+     *   <li>快照为空但登记行属于其它窗口：菜品仍在售（例如换档口），改为刷新登记行
+     *       所属窗口，不能直接删除。</li>
+     * </ol>
+     *
+     * <p>租约语义与窗口级同步一致：抢不到返回空，由每日对账兜底。</p>
+     *
+     * @param windowId  事件所属档口 ID
+     * @param productId 菜品 ID
+     * @return 该菜品的同步结果；未抢到租约或 Redis 不可用时为空
+     */
+    Optional<AiVectorSyncResponse> syncMenuProductIfIdle(Long windowId, Long productId);
+
+    /**
      * 写入一条独立的测试文档，用于验证 embedding 与 Milvus 链路是否连通。
      *
      * <p>文档使用来源类型 {@code test_ingest} 与独立测试主键，不会出现在菜单语义

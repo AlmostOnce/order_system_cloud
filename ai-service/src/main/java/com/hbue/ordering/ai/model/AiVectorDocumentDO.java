@@ -46,6 +46,16 @@ public class AiVectorDocumentDO {
     private Long sourceId;
 
     /**
+     * 菜品所属档口 ID；{@code menu_product} 时为 product-service 的 windowId，测试向量为 NULL。
+     *
+     * <p>窗口级增量同步的唯一定位依据：窗口停用后商品服务不再返回该窗口快照，只能按
+     * {@code (collection_name, source_type, window_id)} 反查该窗口曾登记过哪些 docId，
+     * 才能删除对应向量。历史行在迁移后为 NULL，由一次强制全量同步回填；回填前窗口级
+     * 删除只对新行生效，旧行依赖每日全量对账收敛。</p>
+     */
+    private Long windowId;
+
+    /**
      * Milvus 文档主键，格式为 {@code menu:{productId}}，长度不超过集合主键列的 36 字符。
      */
     private String docId;

@@ -1,0 +1,35 @@
+# 菜单向量增量同步的事件消费配置。
+#
+# 复用 product-service 的目录变更事件目的地 product-search-refresh-v1，用独立消费组
+# ai-vector-menu-v1 与 ES 索引（product-search-index-v1）、推荐（recommendation-product-refresh-v1）
+# 并存：三者互相独立，都能收到同一条事件。
+#
+# 失败语义与其它服务一致：max-attempts 固定为 1，由 error-handler 抛出异常交给
+# RocketMQ 重投（最多 16 次），耗尽后进死信，最终一致性由每日全量对账兜底。
+# AI_VECTOR_EVENTS_ENABLED=false 时绑定存在但不启动消费，本地没有 RocketMQ 也能起服务。
+spring:
+  cloud:
+    function:
+      definition: productVectorRefresh
+    stream:
+      bindings:
+        productVectorRefresh-in-0:
+          destination: product-search-refresh-v1
+          group: ai-vector-menu-v1
+          content-type: application/json
+          error-handler-definition: productVectorRefreshRetryError
+          consumer:
+            max-attempts: 1
+            auto-startup: ${AI_VECTOR_EVENTS_ENABLED:true}
+      rocketmq:
+        binder:
+          name-server: ${ROCKETMQ_NAMESERVER:127.0.0.1:9876}
+        bindings:
+          productVectorRefresh-in-0:
+            consumer:
+              # 消费端启动前的事件也要补齐：滚动发布时先上线的新实例能追平历史变更，
+              # 重复消费只是重新比对哈希，不会产生重复向量。
+              consume-from-where: CONSUME_FROM_FIRST_OFFSET
+              push:
+                orderly: false
+                max-reconsume-times: 16
