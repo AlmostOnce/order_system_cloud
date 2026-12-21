@@ -7,7 +7,9 @@ import com.hbue.ordering.ai.mapper.AiPromptTemplateMapper;
 import com.hbue.ordering.ai.mapper.AiSceneConfigMapper;
 import com.hbue.ordering.ai.model.AiPromptTemplateDO;
 import com.hbue.ordering.ai.model.AiSceneConfigDO;
+import com.hbue.ordering.ai.service.AiPromptTemplateService;
 import com.hbue.ordering.ai.support.AiErrorCode;
+import com.hbue.ordering.ai.support.AiPromptTemplateValidator;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -48,6 +50,11 @@ class AiAdminConfigServiceImplTest {
     private AiPromptTemplateMapper promptTemplateMapper;
 
     /**
+     * Prompt 读取服务桩，用于验证启用后失效缓存。
+     */
+    private AiPromptTemplateService promptTemplateService;
+
+    /**
      * 被测服务。
      */
     private AiAdminConfigServiceImpl service;
@@ -59,7 +66,12 @@ class AiAdminConfigServiceImplTest {
     void setUp() {
         sceneConfigMapper = mock(AiSceneConfigMapper.class);
         promptTemplateMapper = mock(AiPromptTemplateMapper.class);
-        service = new AiAdminConfigServiceImpl(sceneConfigMapper, promptTemplateMapper);
+        promptTemplateService = mock(AiPromptTemplateService.class);
+        service = new AiAdminConfigServiceImpl(
+                sceneConfigMapper,
+                promptTemplateMapper,
+                new AiPromptTemplateValidator(),
+                promptTemplateService);
     }
 
     /**
@@ -171,6 +183,45 @@ class AiAdminConfigServiceImplTest {
         verify(sceneConfigMapper).selectBySceneCodeForUpdate("assistant");
         verify(promptTemplateMapper).archiveActiveByCode("assistant");
         verify(promptTemplateMapper).activateById(5L);
+        verify(promptTemplateService).evict("assistant");
+    }
+
+    /**
+     * 校验新建 Prompt 时包含未登记模板变量会被拒绝，不写入数据库。
+     */
+    @Test
+    void shouldRejectUnknownTemplateVariableWhenCreatingPrompt() {
+        AiPromptCreateRequest request = new AiPromptCreateRequest();
+        request.setSceneCode("assistant");
+        request.setContent("你好 {{secret_token}}");
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.createPrompt(request));
+
+        assertEquals(AiErrorCode.INVALID_INPUT.code(), exception.getErrorCode().code());
+        verify(promptTemplateMapper, never()).insert(any(AiPromptTemplateDO.class));
+    }
+
+    /**
+     * 校验启用历史 DRAFT 时同样拦截未登记模板变量，不触发归档与激活。
+     */
+    @Test
+    void shouldRejectUnknownTemplateVariableWhenActivatingPrompt() {
+        AiPromptTemplateDO row = new AiPromptTemplateDO();
+        row.setId(8L);
+        row.setCode("assistant");
+        row.setVersion(4);
+        row.setContent("请读取 {order_raw_sql}");
+        row.setStatus("DRAFT");
+        when(promptTemplateMapper.selectById(8L)).thenReturn(row);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.activatePrompt(8L));
+
+        assertEquals(AiErrorCode.INVALID_INPUT.code(), exception.getErrorCode().code());
+        verify(promptTemplateMapper, never()).archiveActiveByCode(anyString());
+        verify(promptTemplateMapper, never()).activateById(any());
+        verify(promptTemplateService, never()).evict(anyString());
     }
 
     /**
