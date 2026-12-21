@@ -95,3 +95,8 @@ jmeter/__pycache__/
 .local/*.py
 .local/*.ps1
 .local/*.yaml
+
+# 本地编译校验工作台：含第三方 jar 副本、.class 产物与本地报告，不属于项目源码
+.local/ai-fallback-check/
+.local/semantic-check/
+.local/ai-ci-check/
