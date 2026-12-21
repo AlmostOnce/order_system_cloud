@@ -8,6 +8,7 @@ import com.hbue.ordering.ai.config.AiProperties;
 import com.hbue.ordering.ai.service.AiToolCallLogService;
 import com.hbue.ordering.ai.service.AiToolProvider;
 import com.hbue.ordering.ai.service.AiVectorMenuService;
+import com.hbue.ordering.ai.support.AiReplyCards;
 import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.stereotype.Service;
@@ -95,16 +96,18 @@ public class AiReadOnlyToolProvider implements AiToolProvider {
      * {@inheritDoc}
      */
     @Override
-    public List<ToolCallback> toolCallbacks(long userId, String sceneCode, String authorization) {
+    public ToolBinding toolBinding(long userId, String sceneCode, String authorization) {
+        // 收集器不跨请求共享，避免其他用户的菜品进入本轮回答。
+        AiReplyCards cards = new AiReplyCards();
         if (!properties.getTools().isEnabled() || authorization == null || authorization.isBlank()) {
-            return List.of();
+            return new ToolBinding(List.of(), cards);
         }
         AiReadOnlyTools tools = new AiReadOnlyTools(
                 userId, sceneCode, authorization,
                 orderReadClient, cartReadClient, couponReadClient, productReadClient,
-                vectorMenuService, toolCallLogService);
+                vectorMenuService, toolCallLogService, cards);
         // ToolCallbacks.from 读取对象上的 @Tool 方法生成回调；工具对象只属于本轮请求。
-        return List.of(ToolCallbacks.from(tools));
+        return new ToolBinding(List.of(ToolCallbacks.from(tools)), cards);
     }
 
     /**

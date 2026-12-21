@@ -13,6 +13,8 @@ import com.hbue.ordering.ai.client.dto.AiOrderSummaryView;
 import com.hbue.ordering.ai.client.dto.AiUserCouponView;
 import com.hbue.ordering.ai.client.dto.AiWindowView;
 import com.hbue.ordering.ai.dto.AiVectorSearchHit;
+import com.hbue.ordering.ai.dto.AiMenuCard;
+import com.hbue.ordering.ai.support.AiReplyCards;
 import com.hbue.ordering.ai.dto.AiVectorSearchRequest;
 import com.hbue.ordering.ai.dto.AiVectorSearchResponse;
 import com.hbue.ordering.ai.service.AiToolCallLogService;
@@ -146,6 +148,9 @@ public class AiReadOnlyTools {
      */
     private final AiToolCallLogService toolCallLogService;
 
+    /** 本轮成功检索的卡片候选，与给模型的结果来自同一次查询。 */
+    private final AiReplyCards replyCards;
+
     /**
      * 创建只读工具集。
      *
@@ -158,6 +163,7 @@ public class AiReadOnlyTools {
      * @param productReadClient  窗口只读客户端
      * @param vectorMenuService  菜单向量检索服务
      * @param toolCallLogService 工具调用审计服务
+     * @param replyCards         本轮卡片收集器
      */
     public AiReadOnlyTools(long userId, String sceneCode, String authorization,
                            AiOrderReadClient orderReadClient,
@@ -165,7 +171,7 @@ public class AiReadOnlyTools {
                            AiCouponReadClient couponReadClient,
                            AiProductReadClient productReadClient,
                            AiVectorMenuService vectorMenuService,
-                           AiToolCallLogService toolCallLogService) {
+                           AiToolCallLogService toolCallLogService, AiReplyCards replyCards) {
         this.userId = userId;
         this.sceneCode = sceneCode;
         this.authorization = authorization;
@@ -175,6 +181,7 @@ public class AiReadOnlyTools {
         this.productReadClient = productReadClient;
         this.vectorMenuService = vectorMenuService;
         this.toolCallLogService = toolCallLogService;
+        this.replyCards = replyCards;
     }
 
     /**
@@ -213,6 +220,10 @@ public class AiReadOnlyTools {
                         "price", hit.price(),
                         "description", truncateByCodePoints(hit.description(), 80),
                         "score", hit.score() == null ? null : round4(hit.score())));
+                // 在成功检索的同一循环投影卡片，模型仍接收原有裁剪字段。
+                replyCards.add(new AiMenuCard(hit.productId(), hit.windowId(), hit.restaurantId(),
+                        hit.productName(), hit.windowName(), hit.restaurantName(), hit.price(),
+                        hit.imageUrl(), truncateByCodePoints(hit.description(), 80)));
             }
             Map<String, Object> result = map("items", items);
             if (items.isEmpty()) {

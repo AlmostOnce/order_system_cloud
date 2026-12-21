@@ -16,6 +16,8 @@ import com.hbue.ordering.ai.service.AiModelCatalog;
 import com.hbue.ordering.ai.service.AiPromptTemplateService;
 import com.hbue.ordering.ai.service.AiQuotaService;
 import com.hbue.ordering.ai.service.AiToolProvider;
+import com.hbue.ordering.ai.service.AiMenuCardResolver;
+import com.hbue.ordering.ai.support.AiReplyCards;
 import com.hbue.ordering.ai.model.AiTokenUsage;
 import com.hbue.ordering.ai.support.AiErrorCode;
 import com.hbue.ordering.ai.support.AiMetrics;
@@ -132,6 +134,9 @@ public class AiChatServiceImpl implements AiChatService {
      */
     private final AiToolProvider toolProvider;
 
+    /** 回答完成后核实卡片的当前价格与可售状态。 */
+    private final AiMenuCardResolver cardResolver;
+
     /**
      * 创建助手对话服务。
      *
@@ -147,6 +152,7 @@ public class AiChatServiceImpl implements AiChatService {
      * @param conversationMemory     会话记忆端口
      * @param outboxService          展示消息投递任务服务
      * @param toolProvider           只读业务工具装配器
+     * @param cardResolver           菜品实时回查器
      */
     public AiChatServiceImpl(AiChatGateway chatGateway,
                              AiSceneConfigMapper sceneConfigMapper,
@@ -159,7 +165,7 @@ public class AiChatServiceImpl implements AiChatService {
                              AiModelCatalog modelCatalog,
                              AiConversationMemory conversationMemory,
                              AiMessageOutboxService outboxService,
-                             AiToolProvider toolProvider) {
+                             AiToolProvider toolProvider, AiMenuCardResolver cardResolver) {
         this.chatGateway = chatGateway;
         this.sceneConfigMapper = sceneConfigMapper;
         this.promptTemplateService = promptTemplateService;
@@ -172,6 +178,7 @@ public class AiChatServiceImpl implements AiChatService {
         this.conversationMemory = conversationMemory;
         this.outboxService = outboxService;
         this.toolProvider = toolProvider;
+        this.cardResolver = cardResolver;
     }
 
     /**
@@ -244,7 +251,8 @@ public class AiChatServiceImpl implements AiChatService {
             // 4. 取启用中的 Prompt；取不到就不发起模型调用，避免产生无法追溯版本的消费。
             AiPromptTemplateService.ActivePrompt prompt = promptTemplateService.requireActive(scene);
             // 4.1 装配本轮只读工具：没有可信访问令牌时不提供工具，避免无身份查询。
-            List<ToolCallback> toolCallbacks = resolveToolCallbacks(userId, scene.getCode(), authorization);
+            AiToolProvider.ToolBinding binding = resolveToolBinding(userId, scene.getCode(), authorization);
+            List<ToolCallback> toolCallbacks = binding.callbacks();
             String systemPrompt = inputGuard.systemPrompt(prompt.content());
             if (!toolCallbacks.isEmpty()) {
                 String toolHint = toolProvider.systemHint();
@@ -363,9 +371,11 @@ public class AiChatServiceImpl implements AiChatService {
             metrics.chatSuccess(scene.getCode(), provider, responseModel, usage, durationMs);
             log.info("AI 模型调用成功，scene={}，provider={}，model={}，promptVersion={}，totalTokens={}，durationMs={}",
                     scene.getCode(), provider, responseModel, prompt.version(), usage.totalTokens(), durationMs);
+            // 审计与结算完成后再回查，商品服务异常只影响卡片展示。
+            var cards = cardResolver.resolve(binding.cards().snapshot());
             return new AiChatResponse(
                     scene.getCode(), conversationId, answer, provider, responseModel, prompt.version(),
-                    usage.inputTokens(), usage.outputTokens(), usage.totalTokens(), durationMs, invocationId);
+                    usage.inputTokens(), usage.outputTokens(), usage.totalTokens(), durationMs, invocationId, cards);
         } catch (RuntimeException exception) {
             // 尚未结算就退出的路径（Prompt 缺失、会话校验失败、模型异常、空回答等）释放预留：
             // 这些请求没有可信的实际用量，不能让用户额度被白占。限流与配额拒绝发生在
@@ -378,7 +388,7 @@ public class AiChatServiceImpl implements AiChatService {
     }
 
     /**
-     * 解析本轮可用的工具回调。
+     * 解析本轮工具与卡片收集器。
      *
      * <p>请求未携带 Authorization 时直接返回空列表，不调用工具装配器；装配器返回空
      * 表示工具关闭或配置拒绝提供，同样按无工具处理。这样在内部无身份调用与测试替身
@@ -387,14 +397,14 @@ public class AiChatServiceImpl implements AiChatService {
      * @param userId        当前用户内部编号
      * @param sceneCode     场景编码
      * @param authorization 当前请求的 Authorization 头原文，可为空
-     * @return 非空工具回调列表
+     * @return 非空工具绑定，未启用时包含空回调和空收集器
      */
-    private List<ToolCallback> resolveToolCallbacks(long userId, String sceneCode, String authorization) {
+    private AiToolProvider.ToolBinding resolveToolBinding(long userId, String sceneCode, String authorization) {
         if (authorization == null || authorization.isBlank() || toolProvider == null) {
-            return List.of();
+            return new AiToolProvider.ToolBinding(List.of(), new AiReplyCards());
         }
-        List<ToolCallback> callbacks = toolProvider.toolCallbacks(userId, sceneCode, authorization);
-        return callbacks == null ? List.of() : callbacks;
+        AiToolProvider.ToolBinding binding = toolProvider.toolBinding(userId, sceneCode, authorization);
+        return binding == null ? new AiToolProvider.ToolBinding(List.of(), new AiReplyCards()) : binding;
     }
 
     /**

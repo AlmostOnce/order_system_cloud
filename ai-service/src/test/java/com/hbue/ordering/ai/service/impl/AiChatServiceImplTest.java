@@ -12,6 +12,7 @@ import com.hbue.ordering.ai.service.AiInputGuard;
 import com.hbue.ordering.ai.service.AiInvocationLogService;
 import com.hbue.ordering.ai.service.AiMessageOutboxService;
 import com.hbue.ordering.ai.service.AiToolProvider;
+import com.hbue.ordering.ai.service.AiMenuCardResolver;
 import com.hbue.ordering.ai.service.AiModelCatalog;
 import com.hbue.ordering.ai.service.AiPromptTemplateService;
 import com.hbue.ordering.ai.service.AiQuotaService;
@@ -30,6 +31,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -145,7 +147,8 @@ class AiChatServiceImplTest {
         chatService = new AiChatServiceImpl(
                 chatGateway, sceneConfigMapper, promptTemplateService, quotaService,
                 concurrencyLimiter, metrics, inputGuard, invocationLogService,
-                modelCatalog, conversationMemory, outboxService, toolProvider);
+                modelCatalog, conversationMemory, outboxService, toolProvider,
+                mock(AiMenuCardResolver.class));
 
         AiSceneConfigDO sceneConfig = new AiSceneConfigDO();
         sceneConfig.setEnabled(1);
@@ -238,6 +241,7 @@ class AiChatServiceImplTest {
         assertEquals("conv-1", response.conversationId());
         assertEquals("建议试试青菜粥", response.answer());
         assertEquals(42L, response.invocationId());
+        assertTrue(response.cards().isEmpty());
         verify(quotaService).settle(reservation, 0L);
         verify(quotaService, never()).release(any());
         verify(conversationMemory).appendTurn(
@@ -249,6 +253,35 @@ class AiChatServiceImplTest {
         verify(metrics).chatSuccess(
                 eq(AiScene.ASSISTANT.getCode()), eq("ollama"), eq("qwen2.5:1.5b"),
                 any(AiTokenUsage.class), anyLong());
+    }
+
+    /**
+     * 工具在模型调用期间写入候选，回答结束后使用回查结果填充响应。
+     * 回查器替身独立于商品服务，验证编排传递的是本轮候选。
+     */
+    @Test
+    void shouldReturnResolvedCardsFromCurrentBinding() {
+        var collected = new com.hbue.ordering.ai.support.AiReplyCards();
+        var candidate = new com.hbue.ordering.ai.dto.AiMenuCard(1L, 2L, 3L,
+                "菜品", "档口", "餐厅", new java.math.BigDecimal("5.00"), "", "");
+        collected.add(candidate);
+        when(toolProvider.toolBinding(7L, AiScene.ASSISTANT.getCode(), "Bearer test"))
+                .thenReturn(new AiToolProvider.ToolBinding(List.of(), collected));
+        when(chatGateway.call(anyList(), any(AiChatGateway.CallContext.class), anyList()))
+                .thenReturn(new AiChatGateway.Result(answer("推荐菜品"), "ollama", "qwen2.5:1.5b"));
+        // 使用真实回查器配合商品客户端替身验证实时字段进入响应。
+        var source = mock(com.hbue.ordering.product.api.searchclient.ProductSearchSourceClient.class);
+        var current = new com.hbue.ordering.product.api.dto.ProductSearchDocument(
+                1L, null, 2L, 3L, "餐厅", "", "档口", "", "新名称", "", "", new java.math.BigDecimal("6.00"), 0);
+        when(source.loadProductDocument("internal", 2L, 1L))
+                .thenReturn(com.hbue.ordering.common.response.ApiResponse.success(List.of(current)));
+        var service = new AiChatServiceImpl(chatGateway, sceneConfigMapper, promptTemplateService, quotaService,
+                concurrencyLimiter, metrics, inputGuard, invocationLogService, modelCatalog, conversationMemory,
+                outboxService, toolProvider, new AiMenuCardResolverImpl(source, "internal"));
+        var response = service.chat(7L, "推荐菜品", "conv-1", AiScene.ASSISTANT.getCode(), "Bearer test");
+        assertEquals(1, response.cards().size());
+        assertEquals("新名称", response.cards().getFirst().productName());
+        assertEquals(new java.math.BigDecimal("6.00"), response.cards().getFirst().price());
     }
 
     /**

@@ -17,6 +17,7 @@ import com.hbue.ordering.ai.dto.AiVectorSearchRequest;
 import com.hbue.ordering.ai.dto.AiVectorSearchResponse;
 import com.hbue.ordering.ai.service.AiToolCallLogService;
 import com.hbue.ordering.ai.service.AiVectorMenuService;
+import com.hbue.ordering.ai.support.AiReplyCards;
 import com.hbue.ordering.common.response.ApiResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -56,6 +57,8 @@ class AiReadOnlyToolsTest {
     private AiVectorMenuService vectorMenuService;
     private AiToolCallLogService toolCallLogService;
     private AiReadOnlyTools tools;
+    /** 与工具共享本轮候选，用于验证模型结果与卡片来源一致。 */
+    private AiReplyCards cards;
 
     @BeforeEach
     void setUp() {
@@ -65,9 +68,10 @@ class AiReadOnlyToolsTest {
         productReadClient = mock(AiProductReadClient.class);
         vectorMenuService = mock(AiVectorMenuService.class);
         toolCallLogService = mock(AiToolCallLogService.class);
+        cards = new AiReplyCards();
         tools = new AiReadOnlyTools(7L, "assistant", "Bearer token-123",
                 orderReadClient, cartReadClient, couponReadClient, productReadClient,
-                vectorMenuService, toolCallLogService);
+                vectorMenuService, toolCallLogService, cards);
     }
 
     @Test
@@ -92,6 +96,10 @@ class AiReadOnlyToolsTest {
         assertFalse(result.contains("鸡腿饭5"));
         assertFalse(result.contains("x".repeat(81)));
         assertTrue(result.contains("\"score\":0.7654"));
+        // 测试数据共用相同定位键，模型收到五条但卡片只保留一条。
+        assertEquals(1, cards.snapshot().size());
+        assertEquals("鸡腿饭0", cards.snapshot().getFirst().productName());
+        assertEquals(80, cards.snapshot().getFirst().description().length());
         verify(toolCallLogService).record(eq(7L), eq("assistant"), eq("searchMenu"),
                 eq("query=鸡腿饭, topK=99"), anyLong(), eq("SUCCESS"), eq(""));
     }
@@ -110,6 +118,15 @@ class AiReadOnlyToolsTest {
         String phoneDigest = digest.getAllValues().get(1);
         assertFalse(phoneDigest.contains("13812345678"));
         assertTrue(phoneDigest.contains("138****5678"));
+    }
+
+    /** 检索失败由工具返回错误结果，本轮不能留下未确认的卡片。 */
+    @Test
+    void searchMenuFailureDoesNotCollectCards() {
+        when(vectorMenuService.searchMenu(any(AiVectorSearchRequest.class)))
+                .thenThrow(new IllegalStateException("检索失败"));
+        assertTrue(tools.searchMenu("青菜", 3).contains("\"error\""));
+        assertTrue(cards.isEmpty());
     }
 
     @Test
