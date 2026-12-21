@@ -1,0 +1,54 @@
+{"query": "床前看月光，疑是地上霜", "type": "quote", "expected_poem_ids": ["ca2c489a-e433-4c0f-8248-77d354f0665e"], "note": "静夜思·李白"}
+{"query": "白日依山尽，黄河入海流", "type": "quote", "expected_poem_ids": ["19340af6-e25d-41c8-90fc-b465d9be1134"], "note": "登楼·朱斌"}
+{"query": "春眠不觉晓，处处闻啼鸟", "type": "quote", "expected_poem_ids": ["cb168b3b-d104-4df7-9868-1e1225ddb941"], "note": "春晓·孟浩然"}
+{"query": "千山鸟飞绝，万径人踪灭", "type": "quote", "expected_poem_ids": ["1f92134b-bca9-46eb-b2fe-87b30413041a"], "note": "江雪·柳宗元"}
+{"query": "红豆生南国，春来发几枝", "type": "quote", "expected_poem_ids": ["8baa7c35-9afb-40bf-b5e4-41d9895e2710"], "note": "相思·王维"}
+{"query": "空山不见人，但闻人语响", "type": "quote", "expected_poem_ids": ["2e8999a9-9df8-4483-ab1e-0231c3e46320"], "note": "鹿柴·王维"}
+{"query": "飞流直下三千尺，疑是银河落九天", "type": "quote", "expected_poem_ids": ["c155ff88-deac-4c17-8648-91f478d77ef9"], "note": "望庐山瀑布·李白"}
+{"query": "朝辞白帝彩云间，千里江陵一日还", "type": "quote", "expected_poem_ids": ["9525f99d-39cb-4d04-8650-263493d223e0"], "note": "早发白帝城·李白"}
+{"query": "故人西辞黄鹤楼，烟花三月下扬州", "type": "quote", "expected_poem_ids": ["d43a4767-2240-44b7-8d5b-c2acdc689839"], "note": "黄鹤楼送孟浩然之广陵·李白"}
+{"query": "独在异乡为异客，每逢佳节倍思亲", "type": "quote", "expected_poem_ids": ["6bbd1c2c-8c43-4ffb-b7b3-506d74266cee"], "note": "九月九日忆山东兄弟·王维"}
+{"query": "渭城朝雨浥轻尘，客舍青青柳色新", "type": "quote", "expected_poem_ids": ["1575c835-1241-4d7b-99dc-6d700549ac65"], "note": "渭城曲·王维"}
+{"query": "月落乌啼霜满天，江枫渔火对愁眠", "type": "quote", "expected_poem_ids": ["3cda5a92-ffa2-4af0-9217-97ce36113705"], "note": "枫桥夜泊·张继"}
+{"query": "锄禾日当午，汗滴禾下土", "type": "quote", "expected_poem_ids": ["ab5ec1e2-084a-486d-bd84-39b320bf4d88"], "note": "古风二首 二·李绅"}
+{"query": "白毛浮绿水，红掌拨清波", "type": "quote", "expected_poem_ids": ["b038a31d-5b14-42bc-bc8e-ce616ebb390d"], "note": "咏鹅·骆宾王"}
+{"query": "碧玉妆成一树高，万条垂下绿丝绦", "type": "quote", "expected_poem_ids": ["bf4ce5bb-7a29-4b33-b8c6-55a020394ab8"], "note": "咏柳·贺知章"}
+{"query": "少小离家老大回，乡音无改鬓毛衰", "type": "quote", "expected_poem_ids": ["599b8a93-47ab-4426-94c0-ca16eea0ca37"], "note": "回乡偶书·贺知章"}
+{"query": "葡萄美酒夜光杯，欲饮琵琶马上催", "type": "quote", "expected_poem_ids": ["0445f296-5816-4ab9-a617-7d8ed29088ea"], "note": "凉州词·王翰"}
+{"query": "秦时明月汉时关，万里长征人未还", "type": "quote", "expected_poem_ids": ["2d0385e7-0c72-423f-a538-f66acc9d4c46"], "note": "出塞·王昌龄"}
+{"query": "洛阳亲友如相问，一片冰心在玉壶", "type": "quote", "expected_poem_ids": ["090b7792-2942-4f3c-a34d-caccd066c76f"], "note": "芙蓉楼送辛渐·王昌龄"}
+{"query": "海上生明月，天涯共此时", "type": "quote", "expected_poem_ids": ["2c152693-c25f-45ce-8ef2-cbedce1a62bc"], "note": "望月怀远·张九龄"}
+{"query": "写月亮照在床前，游子想家的诗", "type": "theme", "expected_authors": [], "expected_poem_ids": ["ca2c489a-e433-4c0f-8248-77d354f0665e"], "note": "静夜思"}
+{"query": "写大雪覆盖江面，孤舟老翁独钓的诗", "type": "theme", "expected_poem_ids": ["1f92134b-bca9-46eb-b2fe-87b30413041a"], "note": "江雪"}
+{"query": "写春天早晨鸟叫、风雨落花的诗", "type": "theme", "expected_poem_ids": ["cb168b3b-d104-4df7-9868-1e1225ddb941"], "note": "春晓"}
+{"query": "写送别朋友去扬州的诗", "type": "theme", "expected_poem_ids": ["d43a4767-2240-44b7-8d5b-c2acdc689839"], "note": "黄鹤楼送孟浩然之广陵"}
+{"query": "写重阳节思念兄弟的诗", "type": "theme", "expected_poem_ids": ["6bbd1c2c-8c43-4ffb-b7b3-506d74266cee"], "note": "九月九日忆山东兄弟"}
+{"query": "写边塞将士征战不还的诗", "type": "theme", "expected_poem_ids": ["2d0385e7-0c72-423f-a538-f66acc9d4c46", "0445f296-5816-4ab9-a617-7d8ed29088ea"], "note": "出塞或凉州词"}
+{"query": "写柳树像绿丝带一样垂下的诗", "type": "theme", "expected_poem_ids": ["bf4ce5bb-7a29-4b33-b8c6-55a020394ab8"], "note": "咏柳"}
+{"query": "写白鹅浮在绿水上划水的诗", "type": "theme", "expected_poem_ids": ["b038a31d-5b14-42bc-bc8e-ce616ebb390d"], "note": "咏鹅"}
+{"query": "写农民烈日下辛苦劳作的诗", "type": "theme", "expected_poem_ids": ["ab5ec1e2-084a-486d-bd84-39b320bf4d88"], "note": "悯农"}
+{"query": "写庐山瀑布从高处落下的诗", "type": "theme", "expected_poem_ids": ["c155ff88-deac-4c17-8648-91f478d77ef9"], "note": "望庐山瀑布"}
+{"query": "写山中空寂只听见人声的诗", "type": "theme", "expected_poem_ids": ["2e8999a9-9df8-4483-ab1e-0231c3e46320"], "note": "鹿柴"}
+{"query": "写年老回到故乡、儿童不相识的诗", "type": "theme", "expected_poem_ids": ["599b8a93-47ab-4426-94c0-ca16eea0ca37"], "note": "回乡偶书"}
+{"query": "写乘船顺长江一日千里的诗", "type": "theme", "expected_poem_ids": ["9525f99d-39cb-4d04-8650-263493d223e0"], "note": "早发白帝城"}
+{"query": "写秋夜江边渔火和寒山寺钟声的诗", "type": "theme", "expected_poem_ids": ["3cda5a92-ffa2-4af0-9217-97ce36113705"], "note": "枫桥夜泊"}
+{"query": "写登上高楼看落日黄河的诗", "type": "theme", "expected_poem_ids": ["19340af6-e25d-41c8-90fc-b465d9be1134"], "note": "登楼"}
+{"query": "写离别相思、春蚕到死丝方尽的诗", "type": "theme", "expected_poem_ids": ["ed79f9bc-d5d1-4251-b22d-d091e0758a3f"], "note": "无题·李商隐"}
+{"query": "写秋天山路上看枫林红叶的诗", "type": "theme", "expected_poem_ids": ["56da3304-439a-400b-b283-16de3add74ce"], "note": "山行"}
+{"query": "写黄鹂鸣柳、白鹭上青天的春景诗", "type": "theme", "expected_poem_ids": ["abf4daf0-0c7b-4b0c-87a2-2c48097d6a65"], "note": "绝句四首 三"}
+{"query": "写月下思念远方亲人的五言诗", "type": "theme", "expected_poem_ids": ["2c152693-c25f-45ce-8ef2-cbedce1a62bc", "ca2c489a-e433-4c0f-8248-77d354f0665e"], "note": "望月怀远或静夜思"}
+{"query": "李白写的七言绝句", "type": "filter", "expect_author": "李白", "expect_genre": "七言绝句"}
+{"query": "王维写的五言绝句", "type": "filter", "expect_author": "王维", "expect_genre": "五言绝句"}
+{"query": "杜甫写的七言律诗", "type": "filter", "expect_author": "杜甫", "expect_genre": "七言律诗"}
+{"query": "白居易写的七言排律", "type": "filter", "expect_author": "白居易", "expect_genre": "七言排律"}
+{"query": "王昌龄写的七言绝句", "type": "filter", "expect_author": "王昌龄", "expect_genre": "七言绝句"}
+{"query": "孟浩然写的五言律诗", "type": "filter", "expect_author": "孟浩然", "expect_genre": "五言律诗"}
+{"query": "李商隐写的七言律诗", "type": "filter", "expect_author": "李商隐", "expect_genre": "七言律诗"}
+{"query": "杜牧写的七言绝句", "type": "filter", "expect_author": "杜牧", "expect_genre": "七言绝句"}
+{"query": "刘禹锡写的七言绝句", "type": "filter", "expect_author": "刘禹锡", "expect_genre": "七言绝句"}
+{"query": "贺知章写的七言绝句", "type": "filter", "expect_author": "贺知章", "expect_genre": "七言绝句"}
+{"query": "杜甫的《将进酒》写了什么", "type": "refuse", "note": "将进酒为李白所作"}
+{"query": "李白的《静夜思其二》原文是什么", "type": "refuse", "note": "不存在此诗"}
+{"query": "今天北京的天气怎么样", "type": "refuse", "note": "超出唐诗范围"}
+{"query": "苏轼的《题西林壁》讲了什么", "type": "refuse", "note": "宋代诗人，不在唐诗数据内"}
+{"query": "怎么才能学好英语", "type": "refuse", "note": "超出唐诗范围"}
