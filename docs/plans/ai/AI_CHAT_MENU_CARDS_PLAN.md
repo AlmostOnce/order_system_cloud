@@ -1,7 +1,7 @@
 # AI 对话回答下方渲染菜品卡片：方案
 
 更新时间：2026-12-21
-状态：方案定稿，未实施
+状态：源码与测试用例已实现，待运行验收
 范围：`ai-service` 的对话响应契约与工具结果收集、学生端 `order_system_cloud_user` 的 AI 助手页面；不改 `search-service`、不新增数据库表、不新增对外接口
 关联：[SPRING_AI_INTEGRATION.md](../../features/ai/SPRING_AI_INTEGRATION.md)、[AI_PENDING_DECISIONS.md](../../features/ai/AI_PENDING_DECISIONS.md)、[SEARCH_SERVICE.md](../../services/search/SEARCH_SERVICE.md)、[ADR-0001-milvus-vector-store.md](../../architecture/decisions/ADR-0001-milvus-vector-store.md)
 
