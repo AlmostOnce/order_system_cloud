@@ -34,6 +34,14 @@ public enum AiErrorCode implements ErrorCode {
     INPUT_TOO_LONG("AI_400_02", "输入内容超过长度限制", 400),
 
     /**
+     * 知识文档参数不合法：标题、分类、版本号或原件键不符合台账约束。
+     *
+     * <p>与 {@link #INVALID_INPUT} 分开的原因：知识库管理页需要把「台账字段填错」与
+     * 「提问内容为空」区分开，前者提示管理员修正表单，后者属于普通对话输入问题。</p>
+     */
+    KNOWLEDGE_INVALID_INPUT("AI_400_04", "知识文档参数不合法", 400),
+
+    /**
      * 管理端操作的 AI 配置不存在：场景行缺失或 Prompt 版本已被删除。
      */
     ADMIN_CONFIG_NOT_FOUND("AI_404_01", "AI 配置不存在或已被删除", 404),
@@ -42,6 +50,11 @@ public enum AiErrorCode implements ErrorCode {
      * 提交反馈时关联的模型调用记录不存在或已归档清理。
      */
     FEEDBACK_INVOCATION_NOT_FOUND("AI_404_02", "对应的 AI 调用记录不存在", 404),
+
+    /**
+     * 知识文档不存在或已逻辑删除；管理页应刷新列表而不是重复提交同一操作。
+     */
+    KNOWLEDGE_DOC_NOT_FOUND("AI_404_03", "知识文档不存在或已删除", 404),
 
     /**
      * 提交反馈的目标调用状态不允许评价（如调用本身已失败未产生回答）。
@@ -56,6 +69,14 @@ public enum AiErrorCode implements ErrorCode {
      * 暴露成 500。</p>
      */
     ADMIN_CONFIG_CONFLICT("AI_409_01", "AI 配置已被其它操作修改，请刷新后重试", 409),
+
+    /**
+     * 知识库索引任务正在执行，或文档版本已被并发修改。
+     *
+     * <p>索引会同时写 Milvus 与登记表，同一篇文档不允许并发重建；管理页收到该码时
+     * 应提示稍后重试，而不是反复点击重建按钮。</p>
+     */
+    KNOWLEDGE_INDEX_CONFLICT("AI_409_02", "知识库索引任务正在执行，请稍后重试", 409),
 
     /**
      * 当前用户的每日 token 配额已用完；次日零点（配额时区）重置。
@@ -117,7 +138,16 @@ public enum AiErrorCode implements ErrorCode {
      * 调用方处理方式相同（提示稍后再试或走非 AI 路径），但指标与排障可以区分
      * 「一次抖动」与「整条链不可用」。</p>
      */
-    MODEL_DEGRADED("AI_503_07", "AI 服务繁忙，请稍后再试", 503);
+    MODEL_DEGRADED("AI_503_07", "AI 服务繁忙，请稍后再试", 503),
+
+    /**
+     * 知识文档解析、原件拉取或向量写入失败。
+     *
+     * <p>与 {@link #VECTOR_UNAVAILABLE} 的区别：向量库整体不可用时检索与同步都会失败，
+     * 复用 503_05；本码表示向量库可用但某篇文档的索引过程失败，失败摘要写入
+     * {@code ai_knowledge_document.last_error}，可由自动重试或人工重建补偿。</p>
+     */
+    KNOWLEDGE_INDEX_FAILED("AI_503_08", "知识文档解析或索引失败，请稍后重试", 503);
 
     /**
      * 对外稳定错误码。

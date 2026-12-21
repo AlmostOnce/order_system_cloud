@@ -1,6 +1,7 @@
 package com.hbue.ordering.ai.service.impl;
 
 import com.hbue.ordering.ai.dto.AiChatResponse;
+import com.hbue.ordering.ai.dto.AiKnowledgeSearchHit;
 import com.hbue.ordering.ai.dto.AiMemoryMessage;
 import com.hbue.ordering.ai.dto.AiMessageOutboxCommand;
 import com.hbue.ordering.ai.mapper.AiSceneConfigMapper;
@@ -17,6 +18,8 @@ import com.hbue.ordering.ai.service.AiPromptTemplateService;
 import com.hbue.ordering.ai.service.AiQuotaService;
 import com.hbue.ordering.ai.service.AiToolProvider;
 import com.hbue.ordering.ai.service.AiMenuCardResolver;
+import com.hbue.ordering.ai.service.AiKnowledgeSearchService;
+import com.hbue.ordering.ai.support.AiKnowledgeReferences;
 import com.hbue.ordering.ai.support.AiReplyCards;
 import com.hbue.ordering.ai.model.AiTokenUsage;
 import com.hbue.ordering.ai.support.AiErrorCode;
@@ -137,6 +140,9 @@ public class AiChatServiceImpl implements AiChatService {
     /** 回答完成后核实卡片的当前价格与可售状态。 */
     private final AiMenuCardResolver cardResolver;
 
+    /** 帮助中心在调用模型前强制检索的知识服务。 */
+    private final AiKnowledgeSearchService knowledgeSearch;
+
     /**
      * 创建助手对话服务。
      *
@@ -153,6 +159,7 @@ public class AiChatServiceImpl implements AiChatService {
      * @param outboxService          展示消息投递任务服务
      * @param toolProvider           只读业务工具装配器
      * @param cardResolver           菜品实时回查器
+     * @param knowledgeSearch        知识库检索服务
      */
     public AiChatServiceImpl(AiChatGateway chatGateway,
                              AiSceneConfigMapper sceneConfigMapper,
@@ -165,7 +172,8 @@ public class AiChatServiceImpl implements AiChatService {
                              AiModelCatalog modelCatalog,
                              AiConversationMemory conversationMemory,
                              AiMessageOutboxService outboxService,
-                             AiToolProvider toolProvider, AiMenuCardResolver cardResolver) {
+                             AiToolProvider toolProvider, AiMenuCardResolver cardResolver,
+                             AiKnowledgeSearchService knowledgeSearch) {
         this.chatGateway = chatGateway;
         this.sceneConfigMapper = sceneConfigMapper;
         this.promptTemplateService = promptTemplateService;
@@ -179,6 +187,7 @@ public class AiChatServiceImpl implements AiChatService {
         this.outboxService = outboxService;
         this.toolProvider = toolProvider;
         this.cardResolver = cardResolver;
+        this.knowledgeSearch = knowledgeSearch;
     }
 
     /**
@@ -250,8 +259,13 @@ public class AiChatServiceImpl implements AiChatService {
         try {
             // 4. 取启用中的 Prompt；取不到就不发起模型调用，避免产生无法追溯版本的消费。
             AiPromptTemplateService.ActivePrompt prompt = promptTemplateService.requireActive(scene);
-            // 4.1 装配本轮只读工具：没有可信访问令牌时不提供工具，避免无身份查询。
-            AiToolProvider.ToolBinding binding = resolveToolBinding(userId, scene.getCode(), authorization);
+            // 4.1 帮助中心先强制检索知识库；助手场景装配本轮只读工具（无令牌时不提供工具）。
+            var knowledgeHits = scene == AiScene.HELP_CENTER
+                    ? requireKnowledgeHits(guardedInput)
+                    : List.<AiKnowledgeSearchHit>of();
+            AiToolProvider.ToolBinding binding = scene == AiScene.HELP_CENTER
+                    ? new AiToolProvider.ToolBinding(List.of(), new AiReplyCards())
+                    : resolveToolBinding(userId, scene.getCode(), authorization);
             List<ToolCallback> toolCallbacks = binding.callbacks();
             String systemPrompt = inputGuard.systemPrompt(prompt.content());
             if (!toolCallbacks.isEmpty()) {
@@ -269,6 +283,18 @@ public class AiChatServiceImpl implements AiChatService {
             //    sessionId 为 null，本轮按无上下文继续，但对话标识依然用于展示侧关联。
             String conversationId = resolveConversationId(requestedConversationId);
             String sessionId = conversationMemory.openSession(userId, scene.getCode(), conversationId);
+            if (scene == AiScene.HELP_CENTER && knowledgeHits.isEmpty()) {
+                // 无依据时直接返回固定答复，不调用模型，结算零 token。
+                String refusal = "未在知识库中找到相关依据，请联系人工客服。";
+                quotaService.settle(reservation, 0);
+                settled = true;
+                if (onText != null) onText.accept(refusal);
+                conversationMemory.appendTurn(sessionId, userId, inputGuard.wrapForModel(guardedInput), refusal);
+                outboxService.enqueueTurn(new AiMessageOutboxCommand(conversationId, userId, guardedInput,
+                        refusal, scene.getCode(), "knowledge", 0, 0));
+                return new AiChatResponse(scene.getCode(), conversationId, refusal, "knowledge", "none",
+                        prompt.version(), 0, 0, 0, 0, null, List.of());
+            }
             List<AiMemoryMessage> history = sessionId == null
                     ? List.of()
                     : conversationMemory.loadHistory(sessionId, userId);
@@ -282,7 +308,10 @@ public class AiChatServiceImpl implements AiChatService {
                         ? new UserMessage(item.content())
                         : new AssistantMessage(item.content()));
             }
-            messages.add(new UserMessage(userPrompt));
+            // 帮助中心把本轮检索结果随问题交给模型，历史仍只保存用户问题。
+            String modelQuestion = knowledgeHits.isEmpty() ? userPrompt
+                    : userPrompt + "\n\n" + AiKnowledgeReferences.context(knowledgeHits);
+            messages.add(new UserMessage(modelQuestion));
 
             // 7. 先取并发槽位，再发起模型调用：槽位只覆盖模型调用本身，避免把 Prompt 读取与
             //    会话装载也算进在途时间。取不到槽位立即返回 429「繁忙」，不排队等待。
@@ -350,6 +379,12 @@ public class AiChatServiceImpl implements AiChatService {
                 }
             }
 
+            if (!knowledgeHits.isEmpty()) {
+                String sources = AiKnowledgeReferences.sources(knowledgeHits);
+                answer += sources;
+                // 流式回答同步追加来源，保持 done 正文与增量一致。
+                if (onText != null) onText.accept(sources);
+            }
             // 9. 回写会话：用户消息存模型视图（已包装），助手消息存原文。
             //    写入失败不影响本轮回答，适配器内部只记录日志。
             conversationMemory.appendTurn(sessionId, userId, userPrompt, answer);
@@ -405,6 +440,32 @@ public class AiChatServiceImpl implements AiChatService {
         }
         AiToolProvider.ToolBinding binding = toolProvider.toolBinding(userId, sceneCode, authorization);
         return binding == null ? new AiToolProvider.ToolBinding(List.of(), new AiReplyCards()) : binding;
+    }
+
+    /**
+     * 帮助中心强制检索，知识库不可用时明确失败而不是让模型凭空回答。
+     *
+     * <p>知识功能整体关闭或向量库未启用时，帮助中心没有可依据的规则文本，继续调用模型
+     * 只会产生编造内容，因此按 503 失败并提示调用方稍后重试；检索参数异常归为输入
+     * 错误，向量库运行异常统一收敛为不可用，不向用户暴露内网地址或底层异常。</p>
+     *
+     * @param query 已做输入防护的问题
+     * @return 命中的知识片段，可能为空（空结果表示无依据，由调用方固定拒答）
+     */
+    private List<AiKnowledgeSearchHit> requireKnowledgeHits(String query) {
+        if (!knowledgeSearch.isAvailable()) {
+            log.warn("帮助中心知识库未启用，拒绝本次规则问答");
+            throw new BusinessException(AiErrorCode.VECTOR_UNAVAILABLE, "知识库未启用，请稍后重试");
+        }
+        try {
+            return knowledgeSearch.search(query, null, null, null);
+        } catch (BusinessException exception) {
+            throw exception;
+        } catch (IllegalArgumentException exception) {
+            throw new BusinessException(AiErrorCode.INVALID_INPUT, "知识库检索输入不合法");
+        } catch (RuntimeException exception) {
+            throw new BusinessException(AiErrorCode.VECTOR_UNAVAILABLE);
+        }
     }
 
     /**

@@ -17,6 +17,7 @@ import com.hbue.ordering.ai.dto.AiVectorSearchRequest;
 import com.hbue.ordering.ai.dto.AiVectorSearchResponse;
 import com.hbue.ordering.ai.service.AiToolCallLogService;
 import com.hbue.ordering.ai.service.AiVectorMenuService;
+import com.hbue.ordering.ai.service.AiKnowledgeSearchService;
 import com.hbue.ordering.ai.support.AiReplyCards;
 import com.hbue.ordering.common.response.ApiResponse;
 import org.junit.jupiter.api.BeforeEach;
@@ -55,6 +56,8 @@ class AiReadOnlyToolsTest {
     private AiCouponReadClient couponReadClient;
     private AiProductReadClient productReadClient;
     private AiVectorMenuService vectorMenuService;
+    /** 知识检索替身，用于验证工具返回的引用。 */
+    private AiKnowledgeSearchService knowledgeSearch;
     private AiToolCallLogService toolCallLogService;
     private AiReadOnlyTools tools;
     /** 与工具共享本轮候选，用于验证模型结果与卡片来源一致。 */
@@ -67,11 +70,13 @@ class AiReadOnlyToolsTest {
         couponReadClient = mock(AiCouponReadClient.class);
         productReadClient = mock(AiProductReadClient.class);
         vectorMenuService = mock(AiVectorMenuService.class);
+        knowledgeSearch = mock(AiKnowledgeSearchService.class);
+        when(knowledgeSearch.isAvailable()).thenReturn(true);
         toolCallLogService = mock(AiToolCallLogService.class);
         cards = new AiReplyCards();
         tools = new AiReadOnlyTools(7L, "assistant", "Bearer token-123",
                 orderReadClient, cartReadClient, couponReadClient, productReadClient,
-                vectorMenuService, toolCallLogService, cards);
+                vectorMenuService, knowledgeSearch, toolCallLogService, cards);
     }
 
     @Test
@@ -258,13 +263,13 @@ class AiReadOnlyToolsTest {
         properties.getTools().setEnabled(false);
         AiReadOnlyToolProvider provider = new AiReadOnlyToolProvider(properties,
                 orderReadClient, cartReadClient, couponReadClient, productReadClient,
-                vectorMenuService, toolCallLogService);
+                vectorMenuService, knowledgeSearch, toolCallLogService);
         assertTrue(provider.toolCallbacks(7L, "assistant", "Bearer token-123").isEmpty());
         assertEquals("", provider.systemHint());
 
         properties.getTools().setEnabled(true);
         assertTrue(provider.toolCallbacks(7L, "assistant", null).isEmpty());
-        assertEquals(5, provider.toolCallbacks(7L, "assistant", "Bearer token-123").size());
+        assertEquals(6, provider.toolCallbacks(7L, "assistant", "Bearer token-123").size());
         assertFalse(provider.systemHint().isBlank());
     }
 

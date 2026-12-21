@@ -19,6 +19,7 @@ import com.hbue.ordering.ai.dto.AiVectorSearchRequest;
 import com.hbue.ordering.ai.dto.AiVectorSearchResponse;
 import com.hbue.ordering.ai.service.AiToolCallLogService;
 import com.hbue.ordering.ai.service.AiVectorMenuService;
+import com.hbue.ordering.ai.service.AiKnowledgeSearchService;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.response.ApiResponse;
 import org.slf4j.Logger;
@@ -143,6 +144,9 @@ public class AiReadOnlyTools {
      */
     private final AiVectorMenuService vectorMenuService;
 
+    /** 规则与帮助文档的语义检索服务。 */
+    private final AiKnowledgeSearchService knowledgeSearch;
+
     /**
      * 工具调用审计服务。
      */
@@ -162,6 +166,7 @@ public class AiReadOnlyTools {
      * @param couponReadClient   优惠券只读客户端
      * @param productReadClient  窗口只读客户端
      * @param vectorMenuService  菜单向量检索服务
+     * @param knowledgeSearch    知识库检索服务
      * @param toolCallLogService 工具调用审计服务
      * @param replyCards         本轮卡片收集器
      */
@@ -171,6 +176,7 @@ public class AiReadOnlyTools {
                            AiCouponReadClient couponReadClient,
                            AiProductReadClient productReadClient,
                            AiVectorMenuService vectorMenuService,
+                           AiKnowledgeSearchService knowledgeSearch,
                            AiToolCallLogService toolCallLogService, AiReplyCards replyCards) {
         this.userId = userId;
         this.sceneCode = sceneCode;
@@ -180,8 +186,28 @@ public class AiReadOnlyTools {
         this.couponReadClient = couponReadClient;
         this.productReadClient = productReadClient;
         this.vectorMenuService = vectorMenuService;
+        this.knowledgeSearch = knowledgeSearch;
         this.toolCallLogService = toolCallLogService;
         this.replyCards = replyCards;
+    }
+
+    /**
+     * 检索规则、公告和帮助文档，返回片段及来源供回答引用。
+     * @param query 用户的规则或帮助问题
+     * @param category 可选分类编码
+     * @return 带标题、章节、文件键和相似度的 JSON
+     */
+    @Tool(name = "searchKnowledgeBase", description = "查询食堂规则、公告、帮助中心和饮食知识。回答规则问题时引用返回的标题和章节，未命中时说明没有相关依据。")
+    public String searchKnowledgeBase(
+            @ToolParam(description = "需要查询的规则或帮助问题") String query,
+            @ToolParam(description = "可选分类编码，如 rule、faq、guide、notice、nutrition", required = false) String category) {
+        return run("searchKnowledgeBase", digest("query", query, "category", category), () -> {
+            if (query == null || query.isBlank()) throw new ToolParameterException("query 不能为空");
+            var hits = knowledgeSearch.search(truncateByCodePoints(query.strip(), 500), null, null, category);
+            Map<String, Object> result = map("hits", hits);
+            if (hits.isEmpty()) result.put("message", "未在知识库中找到相关依据，请勿猜测，如实告知并引导联系人工客服");
+            return JSON.writeValueAsString(result);
+        });
     }
 
     /**

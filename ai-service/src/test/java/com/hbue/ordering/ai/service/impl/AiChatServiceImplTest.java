@@ -13,6 +13,7 @@ import com.hbue.ordering.ai.service.AiInvocationLogService;
 import com.hbue.ordering.ai.service.AiMessageOutboxService;
 import com.hbue.ordering.ai.service.AiToolProvider;
 import com.hbue.ordering.ai.service.AiMenuCardResolver;
+import com.hbue.ordering.ai.service.AiKnowledgeSearchService;
 import com.hbue.ordering.ai.service.AiModelCatalog;
 import com.hbue.ordering.ai.service.AiPromptTemplateService;
 import com.hbue.ordering.ai.service.AiQuotaService;
@@ -148,7 +149,7 @@ class AiChatServiceImplTest {
                 chatGateway, sceneConfigMapper, promptTemplateService, quotaService,
                 concurrencyLimiter, metrics, inputGuard, invocationLogService,
                 modelCatalog, conversationMemory, outboxService, toolProvider,
-                mock(AiMenuCardResolver.class));
+                mock(AiMenuCardResolver.class), mock(AiKnowledgeSearchService.class));
 
         AiSceneConfigDO sceneConfig = new AiSceneConfigDO();
         sceneConfig.setEnabled(1);
@@ -255,6 +256,30 @@ class AiChatServiceImplTest {
                 any(AiTokenUsage.class), anyLong());
     }
 
+    /** 帮助中心无匹配依据时直接返回，不能产生模型调用费用。 */
+    @Test
+    void helpCenterWithoutHitsSkipsModel() {
+        var scene = AiScene.HELP_CENTER;
+        var config = new AiSceneConfigDO();
+        config.setEnabled(1);
+        when(sceneConfigMapper.selectBySceneCode(scene.getCode())).thenReturn(config);
+        when(promptTemplateService.requireActive(scene))
+                .thenReturn(new AiPromptTemplateService.ActivePrompt("help_center", 1, "帮助问答"));
+        var helpReservation = new AiQuotaService.QuotaReservation(7L, scene.getCode(), LocalDate.now(), 800);
+        when(quotaService.reserve(7L, scene.getCode())).thenReturn(helpReservation);
+        var knowledge = mock(AiKnowledgeSearchService.class);
+        // 帮助中心必须先确认知识库可用，否则会按 503 提前失败而不是走拒答分支。
+        when(knowledge.isAvailable()).thenReturn(true);
+        when(knowledge.search("退款规则", null, null, null)).thenReturn(List.of());
+        var service = new AiChatServiceImpl(chatGateway, sceneConfigMapper, promptTemplateService, quotaService,
+                concurrencyLimiter, metrics, inputGuard, invocationLogService, modelCatalog, conversationMemory,
+                outboxService, toolProvider, mock(AiMenuCardResolver.class), knowledge);
+        var response = service.chat(7L, "退款规则", "conv-1", scene.getCode());
+        assertTrue(response.answer().contains("未在知识库中找到"));
+        verify(quotaService).settle(helpReservation, 0);
+        verifyNoInteractions(chatGateway);
+    }
+
     /**
      * 工具在模型调用期间写入候选，回答结束后使用回查结果填充响应。
      * 回查器替身独立于商品服务，验证编排传递的是本轮候选。
@@ -277,7 +302,8 @@ class AiChatServiceImplTest {
                 .thenReturn(com.hbue.ordering.common.response.ApiResponse.success(List.of(current)));
         var service = new AiChatServiceImpl(chatGateway, sceneConfigMapper, promptTemplateService, quotaService,
                 concurrencyLimiter, metrics, inputGuard, invocationLogService, modelCatalog, conversationMemory,
-                outboxService, toolProvider, new AiMenuCardResolverImpl(source, "internal"));
+                outboxService, toolProvider, new AiMenuCardResolverImpl(source, "internal"),
+                mock(AiKnowledgeSearchService.class));
         var response = service.chat(7L, "推荐菜品", "conv-1", AiScene.ASSISTANT.getCode(), "Bearer test");
         assertEquals(1, response.cards().size());
         assertEquals("新名称", response.cards().getFirst().productName());

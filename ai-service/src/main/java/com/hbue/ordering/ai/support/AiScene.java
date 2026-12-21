@@ -18,7 +18,10 @@ public enum AiScene {
     /**
      * 智能点餐助手。当前仅支持无工具的单轮基础对话，工具调用与多轮记忆尚未接入。
      */
-    ASSISTANT("assistant", "智能点餐助手");
+    ASSISTANT("assistant", "智能点餐助手"),
+
+    /** 帮助中心规则问答，服务端先检索知识文档。 */
+    HELP_CENTER("help_center", "帮助中心");
 
     /**
      * 稳定场景编码，写入数据库与调用日志。

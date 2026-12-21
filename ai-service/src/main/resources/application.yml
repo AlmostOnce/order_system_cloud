@@ -232,12 +232,47 @@ internal:
   scope:
     token: ${INTERNAL_SCOPE_TOKEN}
 
+# 知识文档登记与索引需要直连文件服务：元数据查询快速失败，原件读取单独放宽超时。
+file:
+  service-base-url: ${FILE_SERVICE_BASE_URL:http://localhost:9102}
+  # 单篇文档最大 20MB，30 秒覆盖正常网络下最慢的一次完整传输，不与 5 秒元数据超时共用。
+  content-read-timeout-ms: ${AI_KNOWLEDGE_FILE_READ_TIMEOUT_MS:30000}
+
 # JwtUserIdentity 在验签后回查用户服务确认公开身份版本与内部用户编号。
 identity:
   user-service-base-url: ${USER_SERVICE_BASE_URL:http://localhost:9092}
 
 # 输入长度、手机号脱敏、token 配额与菜单向量同步/检索参数；默认值见 AiProperties。
 ai:
+  # 知识文档上传、索引和管理链路验收完成后启用。
+  knowledge:
+    enabled: ${AI_KNOWLEDGE_ENABLED:false}
+    collection-name: ${MILVUS_KNOWLEDGE_COLLECTION:ai_knowledge_vectors_v1}
+    # 分类白名单：管理端下拉选项由此返回，登记与修改都按它校验，避免自由填写导致过滤失效。
+    categories:
+      - rule
+      - faq
+      - guide
+      - notice
+      - nutrition
+      - tang-poetry
+    chunk:
+      max-chars: 500
+      overlap-chars: 80
+      min-chars: 20
+      max-chunks-per-doc: 500
+      # 诗词结构化数据集单篇块数上限：一份数据集文件含上千首诗，按普通文档上限会被拒绝。
+      max-chunks-per-dataset: 20000
+    sync:
+      scan-interval-ms: 300000
+      batch-size: 16
+      max-retries: 3
+      lock-lease-seconds: 600
+    search:
+      default-top-k: 5
+      max-top-k: 15
+      min-similarity: 0.35
+
   # Prompt 启用版本短 TTL 内存缓存（秒）；0 表示每次直查数据库。
   # 管理端启用新版本后在事务提交后主动失效本机缓存；场景开关不缓存，确保紧急止血立即生效。
   prompt-cache-ttl-seconds: ${AI_PROMPT_CACHE_TTL_SECONDS:30}

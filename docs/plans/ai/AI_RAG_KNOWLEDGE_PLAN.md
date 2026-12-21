@@ -1,7 +1,7 @@
 # AI RAG 知识库与文件服务闭环实施计划
 
 - **更新时间**：2026-12-21
-- **状态**：决策已确认（见 §13），可按阶段 0 → 阶段 4 推进实施
+- **状态**：源码闭环完成，运行验收未执行。V10、V11 已用 root 执行并核验；文件服务原文元数据与内部读取/删除入口、ai-service 管理接口与定时对账、对话 RAG 接入、Vue 管理端知识库页面均已落地，知识库默认关闭（`AI_KNOWLEDGE_ENABLED=false`）。未运行 Maven 构建、测试与启动，索引/检索链路尚未在运行环境验证。
 - **范围**：`file-service`（原件存储与内部读取流）+ `common-web`（类型组枚举与内部文件流客户端）+ `ai-service`（知识文档台账、解析切块、独立 Milvus 集合、检索与 RAG 接入）；后续按阶段接入 Vue 管理端（知识库管理页面）。学生端 uni-app 仅通过既有 AI 对话接口间接消费知识库问答，不新增管理入口。
 - **关联文档**：
   - 缺口台账：[AI_CAPABILITY_GAPS.md](../../features/ai/AI_CAPABILITY_GAPS.md)（P2-3 S13 帮助中心 / 规则问答 RAG、P1-10 向量集合隔离）
@@ -24,7 +24,7 @@
 
 系统已经具备成熟的 `file-service`，本方案的目标是把 **`file-service`（原件层）+ `ai_db`（控制面账本）+ Milvus 独立集合（数据面索引）** 串联成完整闭环：
 
-1. **原件不进 MySQL**：PDF / Markdown / TXT 统一经 `file-service` 存储、内容寻址去重与受控下载，未来底层切 MinIO / S3 时 `ai-service` 无需改动。
+1. **原件不进 MySQL**：PDF / Markdown / TXT / JSON 统一经 `file-service` 存储、内容寻址去重与受控下载，未来底层切 MinIO / S3 时 `ai-service` 无需改动。
 2. **向量与业务解耦**：知识库单独使用 Milvus 集合 `ai_knowledge_vectors_v1`，不与 `ai_menu_vectors_v2` 混用。
 3. **可重算、可清理、可溯源**：支持单篇重建、换模型/切分版本全量重建、下线彻底清理，命中结果带 `fileKey` / `title` / `section` 供引用与下载原文。
 4. **复用现有工程约定**：归属校验复用 `ManagedFileClient`，内部调用复用 `X-Internal-Token`，chunk 账本复用 `ai_vector_document`，并发互斥复用 `ScheduledTaskLock`。
@@ -115,7 +115,7 @@ file:
     # 现有 IMAGE / DOCUMENT 保持不变
     KNOWLEDGE:
       label: 知识库文档
-      extensions: [pdf, md, txt]
+      extensions: [pdf, md, txt, json]
       max-size: 20MB
       inline: false
   biz-types:
@@ -133,12 +133,12 @@ file:
 
 > **注**：`inline: false` 使对外下载保持 `attachment` + 需登录 + `Cache-Control: private, no-store`，避免下线或内部知识文档被匿名缓存外泄。
 
-### 4.2 支持纯文本（`.md` / `.txt`）校验（仅限 `KNOWLEDGE` 组）
+### 4.2 支持纯文本（`.md` / `.txt` / `.json`）校验（仅限 `KNOWLEDGE` 组）
 
-现有 `FileTypeValidator` 基于魔数识别二进制格式（PDF `%PDF-` 已开箱即用），而 `.md` / `.txt` 没有魔数。设计原则：**不破坏全局二进制魔数校验的严谨性**。
+现有 `FileTypeValidator` 基于魔数识别二进制格式（PDF `%PDF-` 已开箱即用），而 `.md` / `.txt` / `.json` 没有魔数。设计原则：**不破坏全局二进制魔数校验的严谨性**。
 
 - `FileTypeValidator` 保持现有二进制魔数逻辑不动，新增显式方法 `detectTextFormat(String originalName, InputStream/byte[] sample)`（或在 `FileStorageServiceImpl` 仅当 `policy.allowTextExtensions()` / 组为 `KNOWLEDGE` 时调用）：
-  1. 扩展名严格白名单（仅小写 `md`、`txt`）；
+  1. 扩展名严格白名单（仅小写 `md`、`txt`、`json`）；
   2. 读取前部样本字节（如前 8KB）做 UTF-8 严格解码（`CodingErrorAction.REPORT`）；
   3. 拒绝包含 `0x00`（NUL）字节或异常比例不可打印控制字符的内容（防止把 EXE / ELF / ZIP 改名 `.txt` 混入）；
   4. 映射 MIME：`.md` → `text/markdown; charset=utf-8`（或 `text/plain`），`.txt` → `text/plain; charset=utf-8`；
@@ -184,7 +184,7 @@ X-Internal-Token: <internal.scope.token>
 | `category` | `VARCHAR(64)` | NOT NULL DEFAULT `'general'` | 文档分类，如 `rule` / `faq` / `guide` / `notice` / `nutrition` |
 | `file_key` | `CHAR(32)` | NOT NULL | `file-service` 文件键（32 位十六进制） |
 | `file_name` | `VARCHAR(255)` | NOT NULL | 上传时的原始文件名，仅展示 |
-| `file_ext` | `VARCHAR(16)` | NOT NULL | 文件扩展名（`pdf` / `md` / `txt`） |
+| `file_ext` | `VARCHAR(16)` | NOT NULL | 文件扩展名（`pdf` / `md` / `txt` / `json`） |
 | `file_sha256` | `CHAR(64)` | NOT NULL | 原件 SHA-256（用于检测文件替换与去重提示） |
 | `file_size` | `BIGINT UNSIGNED` | NOT NULL | 原件字节数 |
 | `doc_version` | `INT UNSIGNED` | NOT NULL DEFAULT `1` | 业务版本号，每次替换原件或修改影响检索的标题/分类时递增 |
@@ -250,6 +250,7 @@ Spring AI 2.1.0 的 Milvus 自动配置默认只创建一个绑定 `spring.ai.ve
 |---|---|---|
 | `.md` | 自研轻量解析器：按 `#` / `##` / `###` 标题切分章节，维护章节面包屑（如 `退款规则 > 超时退款`），超长章节再按段落/句号二次滑窗切分 | 零新增依赖 |
 | `.txt` | 按空行分段，再按目标长度 + overlap 滑动合并/切分，尽量不截断中文句子 | 零新增依赖 |
+| `.json` | Jackson 读取结构后按「结构路径 + 标量内容」展开：对象中的标量字段合并为一节、数组元素各自成节（如 `[{"question","answer"}]` 按每条问答入库），再由统一切块器按长度滑窗 | 复用已有 Jackson，无新增依赖 |
 | `.pdf` | 优先复用 Spring AI 生态的 `PagePdfDocumentReader`（`spring-ai-pdf-document-reader`）或直接引入 Apache PDFBox 提取文本 + 页码 | 开工前先核对本地 `.m2` 缓存中 2.1.0 版本可用性；无现成版本时在 `pom.xml` 按约定声明依赖 |
 
 默认切块参数（均可通过 `ai.knowledge.chunk.*` 配置）：
@@ -369,10 +370,10 @@ Content-Type: application/json
 
 | 错误码 | HTTP | 含义 |
 |---|---|---|
-| `AI_400_03` | 400 | 知识文档参数或文件类型不合法 |
-| `AI_404_02` | 404 | 知识文档不存在或已删除 |
+| `AI_400_04` | 400 | 知识文档参数或文件类型不合法（原计划 `AI_400_03` 已被反馈接口占用） |
+| `AI_404_03` | 404 | 知识文档不存在或已删除（原计划 `AI_404_02` 已被反馈接口占用） |
 | `AI_409_02` | 409 | 知识库索引任务正在执行或文档状态冲突 |
-| `AI_503_08` | 503 | 知识文档解析或原件拉取失败 |
+| `AI_503_08` | 503 | 知识文档解析、原件拉取或向量写入失败 |
 
 （检索向量库不可用继续复用 `AI_503_05`；同步失败继续复用或细化为 `AI_503_08`，编码时核对 `AiErrorCode` 避免重号。）
 
@@ -452,12 +453,12 @@ Content-Type: application/json
 - `file-service`：如拍板支持 `.md` / `.txt`，补充文本校验分支与单测；
 - `file-service`：`FileBindingInternalController` 新增 `GET /internal/files/{fileKey}/content` 与单测；
 - 运行 `tools/check-file-policy.py` 校验策略配置自洽。
-- **验收**：学生上传 `AI_KNOWLEDGE_DOC` 返回 403；管理员上传合法 PDF / MD / TXT 返回 200 并拿到 `fileKey`；伪造 `.txt` 二进制返回 400；无/错 `X-Internal-Token` 调内部流接口被拒，正确 token 可流式读取完整字节且与 `sha256` 一致。
+- **验收**：学生上传 `AI_KNOWLEDGE_DOC` 返回 403；管理员上传合法 PDF / MD / TXT / JSON 返回 200 并拿到 `fileKey`；伪造 `.txt` 或 `.json` 二进制返回 400；无/错 `X-Internal-Token` 调内部流接口被拒，正确 token 可流式读取完整字节且与 `sha256` 一致。
 
 ### 阶段 2：`ai-service` 知识库存储、解析、同步与检索（2 天）
-- 编写并执行 `V9__create_ai_knowledge_tables.sql`（按规范含 `SET NAMES utf8mb4;` 并完成 HEX 编码核验）；
+- 编写并执行 `V10__create_ai_knowledge_document.sql`（按规范含 `SET NAMES utf8mb4;` 并完成 HEX 编码核验）；
 - 装配独立 `@Qualifier("knowledgeVectorStore")`（指向 `ai_knowledge_vectors_v1`）；
-- 实现文档解析切块器（`.md` 标题层级、`.txt` 段落、`.pdf` 按页）；
+- 实现文档解析切块器（`.md` 标题层级、`.txt` 段落、`.pdf` 按页、`.json` 结构路径）；
 - 实现 `AiKnowledgeService`：登记、更新、单篇/全量重建、启停、逻辑删除、检索与定时对账任务；
 - 编写管理接口与检索接口（角色注解 + 审计注解 + 错误码）；
 - 补充核心单测（Markdown 切分、文本防乱码、先删登记再删向量顺序、停用清理顺序、权限校验、无命中返回）。
@@ -471,7 +472,7 @@ Content-Type: application/json
 
 ### 阶段 4：Vue 管理端接入（1~2 天）
 - 在 `E:/oreder_sys_cloud_admin` 新增知识库管理页面（严格遵循管理端 `DESIGN.md` / `tokens.css` 的圆角、毛玻璃与动效规范，以及文案克制约定）；
-- 功能：文档列表/筛选、上传 PDF/MD/TXT 并创建文档、替换原件、重建按钮、启停/删除（删除确认弹窗含「同时删除原始文件」勾选框，默认不勾选）、状态徽章与失败原因展示、在线下载原件预览、调试检索测试框。
+- 功能：文档列表/筛选、上传 PDF/MD/TXT/JSON 并创建文档、替换原件、重建按钮、启停/删除（删除确认弹窗含「同时删除原始文件」勾选框，默认不勾选）、状态徽章与失败原因展示、在线下载原件预览、调试检索测试框。
 - **验收**：管理端可独立完成「上传 → 索引 → 检索验证 → 替换 → 停用 → 删除」全流程闭环。
 
 ---
@@ -480,7 +481,9 @@ Content-Type: application/json
 
 | 编号 | 决策点 | 确认结论 | 落地说明 |
 |---|---|---|---|
-| **D1** | 第一期支持哪些文件格式 | **B：`pdf` + `md` + `txt`** | `file-service` 新增 `KNOWLEDGE` 类型组，保留现有二进制魔数识别不动，仅对该组增加轻量 UTF-8 文本校验分支 |
+| **D1** | 第一期支持哪些文件格式 | **B：`pdf` + `md` + `txt` + `json`** | `file-service` 新增 `KNOWLEDGE` 类型组，保留现有二进制魔数识别不动，仅对该组增加轻量 UTF-8 文本校验分支；JSON 在 ai-service 按结构路径展开后切块 |
+| **D1-1** | 诗词类结构化 JSON（`title`/`author`/`paragraphs`）如何切块 | **数据识别优先：按「一首一块」解析，不套用逐字段展开** | 通用展开会把一首诗拆成 `author: …`、`paragraphs[0]: …` 碎片，诗句与出处分离后无法检索。解析器对根节点为数组且元素含 `paragraphs` + `title`/`author` 的 JSON 走诗词分支：一首一块，标题、作者、体裁写入引用位置（随块进入元数据与向量文本）；超长诗按联滑窗切分并保留一行重叠。该分支不受普通文档 500 块与最小字数限制，改用 `ai.knowledge.chunk.max-chunks-per-dataset`（默认 20000）；普通 PDF/Markdown/TXT 与问答类 JSON 的限制保持不变 |
+| **D1-2** | 分类是否允许自由填写 | **收敛为配置化白名单，管理端下拉选择** | 检索按分类精确过滤，自由填写会让同一类文档出现多种写法导致过滤漏召回。白名单由 `ai.knowledge.categories` 配置提供（默认 `rule`/`faq`/`guide`/`notice`/`nutrition`/`tang-poetry`），登记与修改按白名单校验并统一小写落库，管理端通过 `GET /ai/admin/knowledge/categories` 取选项，新增分类改配置即可 |
 | **D2** | 对话侧如何接入知识库 | **C：双入口共存（`help_center` 场景 + `assistant` 只读工具 `searchKnowledgeBase`）** | 用户已具备云模型（可稳定支持 function calling），同时保留 `help_center` 强制检索场景用于规则问答入口与本地模型兜底；两者复用同一套知识检索服务 |
 | **D3** | 删除知识文档时是否删除 `file-service` 原件 | **默认保留（`deleteFile=false`），由操作者按原因显式选择是否同步删除（`deleteFile=true`）** | 常规下线保留原件防误删；文件内容本身有误时，管理员在删除确认弹窗中勾选「同时删除原始文件」即可一并逻辑删除 |
 | **D4** | 内部流接口 `GET /internal/files/{fileKey}/content` 的可见范围 | **A：仅放行 `KNOWLEDGE` 组** | 按最小权限原则，内部读取流仅允许拉取 `KNOWLEDGE` 组文件，不放开 `DOCUMENT` 或 `IMAGE` 组 |
@@ -494,3 +497,21 @@ Content-Type: application/json
 - **中文注释**：新增与修改的类、接口、方法、字段及关键步骤（尤其是幂等删除顺序、文本格式校验、并发租约、异常降级）必须配详细中文注释。
 - **端边界**：知识库管理功能只接入 Vue 管理端（`E:/oreder_sys_cloud_admin`），绝不接入 uni-app（`E:/order_system_cloud_user`）。
 - **管理端视觉与文案**：遵循圆角 + 毛玻璃 + 动效令牌规范及页面文案克制要求。
+
+---
+
+## 15. 实施进度与未验证项（2026-12-21）
+
+### 15.1 已完成
+
+- **数据库**：`V10__create_ai_knowledge_document.sql`、`V11__seed_help_center_scene.sql` 已用本机 root 账号执行；`ai_knowledge_document` 23 列、3 个索引（含文件键唯一键），中文注释经 `HEX(column_comment)` 核验无 `C3` 双重编码；`help_center` 场景默认 `enabled=0`，Prompt 已预置。
+- **file-service / common-web**：`KNOWLEDGE` 类型组（pdf/md/txt/json、20 MB、禁止内联、仅管理员与总经理上传）；文本扩展名严格 UTF-8 校验；内部元数据接口补 `originalName`/`fileExt`/`fileSize`/`sha256`；内部读取与内部删除均只放行 `KNOWLEDGE` 组；`ManagedFileClient` 增加 `requireMetadata`、`openContent`、`deleteKnowledgeFile`，内容流读取使用独立 30 秒超时。
+- **ai-service**：台账服务补齐分页/详情与错误码；新增 `AiKnowledgeSyncService`（拉原件 + 校验摘要 + 重建）、`AiKnowledgeAdminService` 与 8 个管理接口、`/ai/knowledge/search` 检索接口、`AiKnowledgeIndexScheduler`（租约 `ai-knowledge-sync`、扫描待处理/失败未超限/模型或结构过期）；索引时边读边算 SHA-256，与台账摘要不一致即失败。
+- **对话 RAG**：`help_center` 强制检索、无命中固定拒答并跳过模型；`assistant` 仅知识库可用时注册 `searchKnowledgeBase` 工具；来源追加到回答末尾；知识库未启用时帮助中心返回 503，不编造回答。
+- **管理端**：新增「知识库」页面（筛选、分页、上传/编辑替换、单篇与批量重建、启停、删除时可选同时删除原件、状态徽章与失败原因、检索测试、原件下载）；路由与侧栏仅对 SYSTEM_ADMIN、GENERAL_MANAGER 开放。
+
+### 15.2 未验证项（受「禁止擅自运行 Maven」约束）
+
+- 未执行编译、单元测试与启动，Java 与 Vue 改动仅做过静态阅读检查。
+- 未在运行环境验证：Milvus `ai_knowledge_vectors_v1` 建集合、Ollama embedding、文件服务内部流/删除、管理接口鉴权与审计、定时对账、帮助中心与工具召回效果。
+- 运行前需设置 `AI_KNOWLEDGE_ENABLED=true`，并确认 `INTERNAL_SCOPE_TOKEN`、`FILE_SERVICE_BASE_URL` 在 ai-service 环境可用；验收按第 12 节阶段 2~4 的验收条目逐项执行。

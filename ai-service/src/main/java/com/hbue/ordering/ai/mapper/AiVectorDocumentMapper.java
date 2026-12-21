@@ -28,6 +28,21 @@ import java.util.List;
 public interface AiVectorDocumentMapper extends BaseMapper<AiVectorDocumentDO> {
 
     /**
+     * 查询某篇知识文档在指定集合中的块登记。集合与来源同时限定，
+     * 避免清理知识文档时影响编号相同的菜品。
+     * @param collectionName 知识集合名
+     * @param sourceId 知识文档编号
+     * @return 该文档的全部块登记
+     */
+    @Select("""
+            SELECT * FROM ai_vector_document
+            WHERE collection_name = #{collectionName}
+              AND source_type = 'knowledge_chunk' AND source_id = #{sourceId}
+            """)
+    List<AiVectorDocumentDO> selectKnowledgeChunks(@Param("collectionName") String collectionName,
+                                                   @Param("sourceId") Long sourceId);
+
+    /**
      * 查询指定集合的全部向量登记行。
      *
      * <p>菜品规模较小（当前为几十到几百条），一次性读出后与商品快照在内存中比对，
