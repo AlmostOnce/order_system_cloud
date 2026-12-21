@@ -1,0 +1,34 @@
+name: AI 功能冒烟
+
+# 在配置了独立测试环境的运行器上执行，报告随每次工作流保留。
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - 'ai-service/**'
+      - 'search-service/**'
+      - 'scripts/ai-ci-smoke.py'
+      - '.github/workflows/ai-smoke.yml'
+
+jobs:
+  smoke:
+    runs-on: [self-hosted, ai-smoke]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: 执行 AI 功能冒烟
+        env:
+          AI_SMOKE_BASE_URL: ${{ vars.AI_SMOKE_BASE_URL }}
+          AI_SMOKE_TOKEN: ${{ secrets.AI_SMOKE_TOKEN }}
+          AI_SMOKE_ADMIN_TOKEN: ${{ secrets.AI_SMOKE_ADMIN_TOKEN }}
+          AI_SMOKE_REPORT: artifacts/ai-smoke.json
+        run: python3 scripts/ai-ci-smoke.py
+      - name: 保留冒烟报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/ai-smoke.json
+          if-no-files-found: warn
+          retention-days: 30
