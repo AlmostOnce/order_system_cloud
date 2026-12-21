@@ -16,7 +16,8 @@ package com.hbue.ordering.ai.dto;
  * @param inputTokens   输入 token 数
  * @param outputTokens  输出 token 数
  * @param totalTokens   合计 token 数
- * @param durationMs    模型调用耗时（毫秒）
+ * @param durationMs     模型调用耗时（毫秒）
+ * @param invocationId   本次成功调用的审计主键，供前端提交赞/踩反馈；审计写入失败时为空
  * @author order-system
  * @date 2026-12-17
  */
@@ -30,6 +31,7 @@ public record AiChatResponse(
         int inputTokens,
         int outputTokens,
         int totalTokens,
-        long durationMs
+        long durationMs,
+        Long invocationId
 ) {
 }

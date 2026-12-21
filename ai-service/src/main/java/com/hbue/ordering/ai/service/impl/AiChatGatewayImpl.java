@@ -11,10 +11,17 @@ import com.hbue.ordering.common.core.exception.BusinessException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallingManager;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 对话模型调用网关实现：降级链、瞬时失败重试与熔断。
@@ -29,6 +36,12 @@ import java.util.List;
  * 在拿到回答后写入，并记录本实现返回的实际提供方与模型。</p>
  *
  * <p>本类不做输入防护、配额、会话读写，也不记录用户输入或模型回答正文。</p>
+ *
+ * <p><b>工具调用</b>：请求携带工具回调时，单跳调用改走 Spring AI 的 {@code ChatClient}
+ * 并由 {@code ToolCallingAdvisor} 执行「模型请求工具 → 执行工具 → 回传结果 → 再调模型」
+ * 的循环；轮次上限由 {@link ToolCallingManager} 统一配置，防止模型反复调用工具放大成本。
+ * 工具执行由调用方装配的只读工具对象完成，网关不决定工具权限。未携带工具时仍走
+ * 原生的 {@code ChatModel.call}，保持既有行为不变。</p>
  *
  * @author order-system
  * @date 2026-12-18
@@ -71,6 +84,19 @@ public class AiChatGatewayImpl implements AiChatGateway {
     private final AiProperties.Resilience resilience;
 
     /**
+     * 工具调用管理器：限制单工具与总调用次数，并负责执行模型请求的工具。
+     */
+    private final ToolCallingManager toolCallingManager;
+
+    /**
+     * 按模型缓存带工具调用能力的 ChatClient。
+     *
+     * <p>ChatClient 只是模型与工具助手的包装，构建一次后线程安全可复用；按 ChatModel
+     * 区分主备两跳，避免每次请求重复构建顾问链。</p>
+     */
+    private final Map<ChatModel, ChatClient> toolChatClients = new ConcurrentHashMap<>();
+
+    /**
      * 创建模型调用网关实现。
      *
      * @param hops                 模型跳列表，不能为空
@@ -96,19 +122,60 @@ public class AiChatGatewayImpl implements AiChatGateway {
         this.invocationLogService = invocationLogService;
         this.metrics = metrics;
         this.resilience = properties.getResilience();
+        AiProperties.Tools toolProperties = properties.getTools();
+        // 工具调用上限来自配置并在启动时校验；这里再做一次兜底，避免测试或手动构造时为空。
+        int maxCallsPerTool = toolProperties == null ? 2 : toolProperties.getMaxCallsPerTool();
+        int maxTotalCalls = toolProperties == null ? 5 : toolProperties.getMaxTotalCalls();
+        this.toolCallingManager = ToolCallingManager.builder()
+                .maxCallsPerTool(maxCallsPerTool)
+                .maxTotalToolCalls(maxTotalCalls)
+                .build();
     }
 
     /**
-     * 按降级链执行一次对话模型调用。
+     * 按降级链执行一次对话模型调用（不带工具）。
      *
      * @param messages 已装配好的系统指令、历史与本轮输入
-     * @param context  审计上下文：用户、场景与 Prompt 版本
+     * @param context  审计上下文
+     * @return 模型响应及实际生效的提供方与模型
+     */
+    @Override
+    public Result call(List<Message> messages, CallContext context) {
+        return call(messages, context, List.of());
+    }
+
+    /**
+     * 按降级链执行一次对话模型调用，可携带只读工具。
+     *
+     * @param messages      已装配好的系统指令、历史与本轮输入
+     * @param context       审计上下文：用户、场景与 Prompt 版本
+     * @param toolCallbacks 本轮允许模型调用的工具回调，可为空
      * @return 模型响应及实际生效的提供方与模型
      * @throws BusinessException 整条链没有可用模型或全部调用失败时抛出
      *                           {@link AiErrorCode#MODEL_DEGRADED}
      */
     @Override
-    public Result call(List<Message> messages, CallContext context) {
+    public Result call(List<Message> messages, CallContext context, List<ToolCallback> toolCallbacks) {
+        return execute(messages, context, toolCallbacks, null);
+    }
+
+    /**
+     * 通过模型流逐段发送正文。已输出正文后发生错误时停止降级，避免拼接不同模型的回答。
+     */
+    @Override
+    public Result stream(List<Message> messages, CallContext context, List<ToolCallback> tools,
+                         java.util.function.Consumer<String> onText) {
+        return execute(messages, context, tools, java.util.Objects.requireNonNull(onText));
+    }
+
+    /**
+     * 统一执行普通和流式调用。首段正文发出前允许按既有规则重试与切换。
+     * 发送失败或已输出后模型失败时立即退出，由上层释放未结算的预留。
+     */
+    private Result execute(List<Message> messages, CallContext context, List<ToolCallback> toolCallbacks,
+                           java.util.function.Consumer<String> onText) {
+        var emitted = new java.util.concurrent.atomic.AtomicBoolean();
+        List<ToolCallback> tools = toolCallbacks == null ? List.of() : toolCallbacks;
         long startedAt = System.nanoTime();
         boolean attempted = false;
         RuntimeException lastFailure = null;
@@ -137,7 +204,13 @@ public class AiChatGatewayImpl implements AiChatGateway {
                 }
                 long attemptStartedAt = System.nanoTime();
                 try {
-                    ChatResponse response = hop.chatModel().call(new Prompt(messages));
+                    ChatResponse response = onText != null
+                            ? streamModel(hop.chatModel(), messages, tools, text -> {
+                                emitted.set(true);
+                                onText.accept(text);
+                            })
+                            : tools.isEmpty() ? hop.chatModel().call(new Prompt(messages))
+                            : callWithTools(hop.chatModel(), messages, tools);
                     circuitBreaker.recordSuccess(hop.provider());
                     metrics.modelAttempt(hop.provider(), hop.model(), true, attempt > 1);
                     return new Result(response, hop.provider(), hop.model());
@@ -157,6 +230,8 @@ public class AiChatGatewayImpl implements AiChatGateway {
                                     + "retryable={}，durationMs={}，exceptionType={}",
                             context.sceneCode(), hop.provider(), hop.model(), attempt,
                             retryable, durationMs, failure.getClass().getSimpleName());
+                    // 已发送部分正文时不能重试，否则客户端会收到重复或混合内容。
+                    if (emitted.get()) throw new BusinessException(AiErrorCode.MODEL_UNAVAILABLE);
                     if (!retryable || attempt >= maxAttempts) {
                         break;
                     }
@@ -179,6 +254,55 @@ public class AiChatGatewayImpl implements AiChatGateway {
                 context.sceneCode(), hops.size(), durationMs,
                 lastFailure == null ? "none(全部被熔断跳过)" : lastFailure.getClass().getSimpleName());
         throw new BusinessException(AiErrorCode.MODEL_DEGRADED);
+    }
+
+    /**
+     * 聚合 Spring AI 的增量响应，保留最终用量供现有结算流程使用。
+     * 工具场景复用现有顾问链，只有正文增量会交付客户端。
+     */
+    private ChatResponse streamModel(ChatModel model, List<Message> messages, List<ToolCallback> tools,
+                                     java.util.function.Consumer<String> onText) {
+        reactor.core.publisher.Flux<ChatResponse> chunks;
+        if (tools.isEmpty()) {
+            chunks = model.stream(new Prompt(messages));
+        } else {
+            ChatClient client = toolChatClients.computeIfAbsent(model, m -> ChatClient.builder(m)
+                    .defaultAdvisors(ToolCallingAdvisor.builder().toolCallingManager(toolCallingManager).build())
+                    .build());
+            chunks = client.prompt(new Prompt(messages)).toolCallbacks(tools).stream().chatResponse();
+        }
+        var result = new java.util.concurrent.atomic.AtomicReference<ChatResponse>();
+        new org.springframework.ai.chat.model.MessageAggregator().aggregate(chunks.doOnNext(chunk -> {
+            if (chunk.getResult() == null || chunk.getResult().getOutput() == null) return;
+            String text = chunk.getResult().getOutput().getText();
+            if (text != null && !text.isEmpty()) onText.accept(text);
+        }), result::set).blockLast(java.time.Duration.ofMillis(resilience.getTotalTimeoutMs()));
+        return result.get();
+    }
+
+    /**
+     * 带工具回调调用单个模型跳。
+     *
+     * <p>{@code ChatClient} 会把工具回调合并进该模型的默认选项，并在返回工具调用请求时
+     * 由 {@code ToolCallingAdvisor} 执行工具、把结果追加到会话后再调用模型，直到模型给出
+     * 最终回答或触发调用次数上限。工具异常在工具集内部已转换为错误结果返回模型，
+     * 不会以异常形式穿透到网关。</p>
+     *
+     * @param chatModel     当前跳的对话模型
+     * @param messages      已装配好的消息
+     * @param toolCallbacks 本轮工具回调
+     * @return 聚合后的最终模型响应
+     */
+    private ChatResponse callWithTools(ChatModel chatModel, List<Message> messages, List<ToolCallback> toolCallbacks) {
+        ChatClient client = toolChatClients.computeIfAbsent(chatModel, model -> ChatClient.builder(model)
+                .defaultAdvisors(ToolCallingAdvisor.builder()
+                        .toolCallingManager(toolCallingManager)
+                        .build())
+                .build());
+        return client.prompt(new Prompt(messages))
+                .toolCallbacks(toolCallbacks)
+                .call()
+                .chatResponse();
     }
 
     /**

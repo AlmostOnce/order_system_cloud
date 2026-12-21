@@ -74,9 +74,10 @@ public class AiInvocationLogServiceImpl
      * @param promptVersion 使用的 Prompt 版本；内部维护类调用没有版本化 Prompt 时传空
      * @param usage         token 用量
      * @param durationMs    调用耗时（毫秒）
+     * @return 成功落库后回填的调用审计主键；写入失败时返回 null（不阻断对话）
      */
     @Override
-    public void recordSuccess(long userId, String sceneCode, String provider, String model,
+    public Long recordSuccess(long userId, String sceneCode, String provider, String model,
                               Integer promptVersion, AiTokenUsage usage, long durationMs) {
         AiInvocationLogDO row = baseRow(userId, sceneCode, provider, model, durationMs);
         row.setPromptVersion(promptVersion);
@@ -85,7 +86,7 @@ public class AiInvocationLogServiceImpl
         row.setOutputTokens(actualUsage.outputTokens());
         row.setTotalTokens(actualUsage.totalTokens());
         row.setStatus(STATUS_SUCCESS);
-        write(row);
+        return write(row);
     }
 
     /**
@@ -136,13 +137,16 @@ public class AiInvocationLogServiceImpl
      * 把审计行写入数据库；任何写入异常都被吞掉并记录错误日志。
      *
      * @param row 待写入的审计行
+     * @return 插入成功时回填的自增主键；失败时返回 null
      */
-    private void write(AiInvocationLogDO row) {
+    private Long write(AiInvocationLogDO row) {
         try {
             mapper.insertRow(row);
+            return row.getId();
         } catch (RuntimeException exception) {
             log.error("写入 AI 调用审计失败，scene={}, provider={}, model={}",
                     row.getSceneCode(), row.getProvider(), row.getModel(), exception);
+            return null;
         }
     }
 

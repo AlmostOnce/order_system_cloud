@@ -33,7 +33,8 @@ import java.util.Objects;
  * <p>与其它业务服务保持一致：使用认证服务的 RSA 公钥校验签名、签发方和有效期，
  * 再检查共享 Redis 中的注销黑名单，并通过 {@link JwtUserIdentity} 把公开用户 UUID
  * 换成内部用户编号、校验登录凭据版本。只有存活探测与接口文档匿名放行，AI 业务
- * 端点一律要求认证；默认拒绝未声明的路径，避免后续新增调试接口时被意外公开。</p>
+ * 端点一律要求认证；运行指标端点只允许 SYSTEM_ADMIN 读取；默认拒绝未声明的路径，
+ * 避免后续新增调试接口时被意外公开。</p>
  *
  * <p>菜单向量同步属于管理侧写接口，需要角色限制：因此启用方法级安全，由
  * Controller 方法上的 {@code @PreAuthorize} 限制 SYSTEM_ADMIN / GENERAL_MANAGER；
@@ -73,6 +74,9 @@ public class AiSecurityConfig {
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
+                        // 指标端点暴露 token 消耗、配额拒绝与调用量等运行数据，只允许系统管理员读取，
+                        // 避免任意已认证用户借此推断平台调用规模；监控抓取可使用管理员令牌。
+                        .requestMatchers("/actuator/metrics", "/actuator/metrics/**").hasRole("SYSTEM_ADMIN")
                         // 存活探测不访问业务数据，允许匿名用于本地与容器健康检查。
                         .requestMatchers("/ai/ping").permitAll()
                         // 对话入口需要已验证身份：用户 ID 只能从 JWT 中取得，不接受请求体传入。

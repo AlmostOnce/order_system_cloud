@@ -11,6 +11,7 @@ import com.hbue.ordering.ai.service.AiConversationMemory;
 import com.hbue.ordering.ai.service.AiInputGuard;
 import com.hbue.ordering.ai.service.AiInvocationLogService;
 import com.hbue.ordering.ai.service.AiMessageOutboxService;
+import com.hbue.ordering.ai.service.AiToolProvider;
 import com.hbue.ordering.ai.service.AiModelCatalog;
 import com.hbue.ordering.ai.service.AiPromptTemplateService;
 import com.hbue.ordering.ai.service.AiQuotaService;
@@ -115,6 +116,8 @@ class AiChatServiceImplTest {
      */
     private AiMessageOutboxService outboxService;
 
+    private AiToolProvider toolProvider;
+
     /**
      * 配额预留凭据。
      */
@@ -137,11 +140,12 @@ class AiChatServiceImplTest {
         modelCatalog = mock(AiModelCatalog.class);
         conversationMemory = mock(AiConversationMemory.class);
         outboxService = mock(AiMessageOutboxService.class);
+        toolProvider = mock(AiToolProvider.class);
 
         chatService = new AiChatServiceImpl(
                 chatGateway, sceneConfigMapper, promptTemplateService, quotaService,
                 concurrencyLimiter, metrics, inputGuard, invocationLogService,
-                modelCatalog, conversationMemory, outboxService);
+                modelCatalog, conversationMemory, outboxService, toolProvider);
 
         AiSceneConfigDO sceneConfig = new AiSceneConfigDO();
         sceneConfig.setEnabled(1);
@@ -202,7 +206,7 @@ class AiChatServiceImplTest {
      */
     @Test
     void shouldReleaseReservationWhenGatewayFails() {
-        when(chatGateway.call(anyList(), any(AiChatGateway.CallContext.class)))
+        when(chatGateway.call(anyList(), any(AiChatGateway.CallContext.class), anyList()))
                 .thenThrow(new BusinessException(AiErrorCode.MODEL_DEGRADED));
 
         BusinessException exception = assertThrows(BusinessException.class,
@@ -221,7 +225,10 @@ class AiChatServiceImplTest {
      */
     @Test
     void shouldSettleAndAuditSuccess() {
-        when(chatGateway.call(anyList(), any(AiChatGateway.CallContext.class)))
+        when(invocationLogService.recordSuccess(
+                anyLong(), anyString(), anyString(), anyString(),
+                any(), any(AiTokenUsage.class), anyLong())).thenReturn(42L);
+        when(chatGateway.call(anyList(), any(AiChatGateway.CallContext.class), anyList()))
                 .thenReturn(new AiChatGateway.Result(
                         answer("建议试试青菜粥"), "ollama", "qwen2.5:1.5b"));
 
@@ -230,6 +237,7 @@ class AiChatServiceImplTest {
         assertEquals(AiScene.ASSISTANT.getCode(), response.scene());
         assertEquals("conv-1", response.conversationId());
         assertEquals("建议试试青菜粥", response.answer());
+        assertEquals(42L, response.invocationId());
         verify(quotaService).settle(reservation, 0L);
         verify(quotaService, never()).release(any());
         verify(conversationMemory).appendTurn(
@@ -248,7 +256,7 @@ class AiChatServiceImplTest {
      */
     @Test
     void shouldSettleButNotReleaseWhenAnswerBlank() {
-        when(chatGateway.call(anyList(), any(AiChatGateway.CallContext.class)))
+        when(chatGateway.call(anyList(), any(AiChatGateway.CallContext.class), anyList()))
                 .thenReturn(new AiChatGateway.Result(
                         answer("   "), "ollama", "qwen2.5:1.5b"));
 
@@ -270,7 +278,7 @@ class AiChatServiceImplTest {
      */
     @Test
     void shouldReleaseReservationWhenResponseStructureEmpty() {
-        when(chatGateway.call(anyList(), any(AiChatGateway.CallContext.class)))
+        when(chatGateway.call(anyList(), any(AiChatGateway.CallContext.class), anyList()))
                 .thenReturn(new AiChatGateway.Result(
                         new ChatResponse(List.of()), "ollama", "qwen2.5:1.5b"));
 
@@ -302,7 +310,7 @@ class AiChatServiceImplTest {
      */
     @Test
     void shouldAcceptSceneCodeIgnoringCase() {
-        when(chatGateway.call(anyList(), any(AiChatGateway.CallContext.class)))
+        when(chatGateway.call(anyList(), any(AiChatGateway.CallContext.class), anyList()))
                 .thenReturn(new AiChatGateway.Result(
                         answer("回答"), "ollama", "qwen2.5:1.5b"));
 

@@ -39,6 +39,16 @@ public enum AiErrorCode implements ErrorCode {
     ADMIN_CONFIG_NOT_FOUND("AI_404_01", "AI 配置不存在或已被删除", 404),
 
     /**
+     * 提交反馈时关联的模型调用记录不存在或已归档清理。
+     */
+    FEEDBACK_INVOCATION_NOT_FOUND("AI_404_02", "对应的 AI 调用记录不存在", 404),
+
+    /**
+     * 提交反馈的目标调用状态不允许评价（如调用本身已失败未产生回答）。
+     */
+    FEEDBACK_NOT_ALLOWED("AI_400_03", "仅支持对已成功的 AI 回答提交反馈", 400),
+
+    /**
      * 管理端并发修改冲突：同一场景的 Prompt 版本号被其它请求抢先占用。
      *
      * <p>版本号由「当前最大值 + 1」生成，多实例并发创建时可能撞上唯一键

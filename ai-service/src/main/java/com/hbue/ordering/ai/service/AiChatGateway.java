@@ -3,6 +3,7 @@ package com.hbue.ordering.ai.service;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.tool.ToolCallback;
 
 import java.util.List;
 
@@ -23,15 +24,47 @@ import java.util.List;
 public interface AiChatGateway {
 
     /**
-     * 按降级链执行一次对话模型调用。
+     * 按降级链执行一次对话模型调用（不带工具）。
+     *
+     * <p>保留给会话压缩等不需要工具的内部调用，实现上等价于传入空的工具列表。</p>
      *
      * @param messages 已装配好的系统指令、历史与本轮输入
      * @param context  审计上下文：用户、场景与 Prompt 版本
      * @return 模型响应及实际生效的提供方与模型
+     */
+    default Result call(List<Message> messages, CallContext context) {
+        return call(messages, context, List.of());
+    }
+
+    /**
+     * 按降级链执行一次对话模型调用，可携带只读工具。
+     *
+     * <p>工具列表属于当前请求：由对话服务按登录用户构造并传入。网关只在单跳内执行
+     * 工具调用循环（模型请求工具 → 执行工具 → 把结果回传模型），循环轮次受工具
+     * 调用上限约束；每次模型调用的 token 用量由框架聚合到最终响应的元数据中。</p>
+     *
+     * @param messages      已装配好的系统指令、历史与本轮输入
+     * @param context       审计上下文：用户、场景与 Prompt 版本
+     * @param toolCallbacks 本轮允许模型调用的工具回调，可为空
+     * @return 模型响应及实际生效的提供方与模型
      * @throws com.hbue.ordering.common.core.exception.BusinessException
      *         整条链没有可用模型或全部调用失败时抛出降级错误码
      */
-    Result call(List<Message> messages, CallContext context);
+    Result call(List<Message> messages, CallContext context, List<ToolCallback> toolCallbacks);
+
+    /**
+     * 流式调用模型并逐段交付正文，结束后返回聚合响应供配额结算与审计。
+     *
+     * @param messages 本轮上下文
+     * @param context 调用审计上下文
+     * @param tools 本轮只读工具
+     * @param onText 正文增量接收器，发送失败时抛出异常以终止调用
+     * @return 完整响应及实际提供方
+     */
+    default Result stream(List<Message> messages, CallContext context, List<ToolCallback> tools,
+                          java.util.function.Consumer<String> onText) {
+        throw new UnsupportedOperationException("当前网关不支持流式调用");
+    }
 
     /**
      * 降级链中的一跳：一个提供方、一个模型与对应的调用实现。

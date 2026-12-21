@@ -15,6 +15,7 @@ import com.hbue.ordering.ai.service.AiMessageOutboxService;
 import com.hbue.ordering.ai.service.AiModelCatalog;
 import com.hbue.ordering.ai.service.AiPromptTemplateService;
 import com.hbue.ordering.ai.service.AiQuotaService;
+import com.hbue.ordering.ai.service.AiToolProvider;
 import com.hbue.ordering.ai.model.AiTokenUsage;
 import com.hbue.ordering.ai.support.AiErrorCode;
 import com.hbue.ordering.ai.support.AiMetrics;
@@ -28,6 +29,7 @@ import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -54,8 +56,10 @@ import java.util.concurrent.TimeUnit;
  *       归属校验失败才拒绝（越权不能降级）。</li>
  * </ul>
  *
- * <p>本类仍不执行任何有副作用的写操作，也不调用业务写接口；后续接入只读工具时，仍
- * 须遵守「工具以当前登录用户身份执行、服务端二次校验权限」。</p>
+ * <p>本类不执行任何有副作用的写操作，也不调用业务写接口。只读工具由
+ * {@link AiToolProvider} 按当前用户与原始访问令牌装配：令牌只透传给下游服务，工具
+ * 在每个请求内独立创建；工具执行失败不中断对话，模型只会收到工具的错误结果。
+ * 工具调用轨迹不进入会话上下文，会话历史仍只保存用户消息与最终回答。</p>
  *
  * @author order-system
  * @date 2026-12-17
@@ -124,6 +128,11 @@ public class AiChatServiceImpl implements AiChatService {
     private final AiMessageOutboxService outboxService;
 
     /**
+     * 只读业务工具装配器，按当前用户与访问令牌构造本轮可用的工具回调。
+     */
+    private final AiToolProvider toolProvider;
+
+    /**
      * 创建助手对话服务。
      *
      * @param chatGateway            模型调用网关（降级链、重试与熔断）
@@ -137,6 +146,7 @@ public class AiChatServiceImpl implements AiChatService {
      * @param modelCatalog           当前生效模型信息解析器
      * @param conversationMemory     会话记忆端口
      * @param outboxService          展示消息投递任务服务
+     * @param toolProvider           只读业务工具装配器
      */
     public AiChatServiceImpl(AiChatGateway chatGateway,
                              AiSceneConfigMapper sceneConfigMapper,
@@ -148,7 +158,8 @@ public class AiChatServiceImpl implements AiChatService {
                              AiInvocationLogService invocationLogService,
                              AiModelCatalog modelCatalog,
                              AiConversationMemory conversationMemory,
-                             AiMessageOutboxService outboxService) {
+                             AiMessageOutboxService outboxService,
+                             AiToolProvider toolProvider) {
         this.chatGateway = chatGateway;
         this.sceneConfigMapper = sceneConfigMapper;
         this.promptTemplateService = promptTemplateService;
@@ -160,22 +171,57 @@ public class AiChatServiceImpl implements AiChatService {
         this.modelCatalog = modelCatalog;
         this.conversationMemory = conversationMemory;
         this.outboxService = outboxService;
+        this.toolProvider = toolProvider;
     }
 
     /**
-     * 执行一次助手对话。
+     * 执行一次助手对话（不提供依赖用户身份的工具）。
      *
      * @param userId                从已验证 JWT 解析出的内部用户编号
      * @param message               用户消息原文
      * @param requestedConversationId 客户端携带的对话标识，可为空
      * @param sceneCode             场景编码，可为空；为空按 assistant 处理
      * @return 模型回答与调用元数据
+     */
+    @Override
+    public AiChatResponse chat(long userId, String message, String requestedConversationId,
+                               String sceneCode) {
+        return chat(userId, message, requestedConversationId, sceneCode, null);
+    }
+
+    /**
+     * 执行一次助手对话，可携带当前用户的访问令牌以启用只读业务工具。
+     *
+     * @param userId                从已验证 JWT 解析出的内部用户编号
+     * @param message               用户消息原文
+     * @param requestedConversationId 客户端携带的对话标识，可为空
+     * @param sceneCode             场景编码，可为空；为空按 assistant 处理
+     * @param authorization         当前请求的 Authorization 头原文，可为空；为空不提供工具
+     * @return 模型回答与调用元数据
      * @throws BusinessException 输入非法、场景未知或关闭、配额不足、并发超限、Prompt 缺失、
      *                          会话不属于当前用户或模型不可用时抛出
      */
     @Override
     public AiChatResponse chat(long userId, String message, String requestedConversationId,
-                               String sceneCode) {
+                               String sceneCode, String authorization) {
+        return execute(userId, message, requestedConversationId, sceneCode, authorization, null);
+    }
+
+    /**
+     * 流式对话共享普通对话的配额、上下文、工具和审计流程。
+     * 接收器失败时异常沿调用链传播，未结算预留由统一清理逻辑释放。
+     */
+    @Override
+    public AiChatResponse stream(long userId, String message, String conversationId, String sceneCode,
+                                 String authorization, java.util.function.Consumer<String> onText) {
+        return execute(userId, message, conversationId, sceneCode, authorization,
+                java.util.Objects.requireNonNull(onText));
+    }
+
+    /** 根据是否提供增量接收器选择模型调用方式，其余业务规则保持一致。 */
+    private AiChatResponse execute(long userId, String message, String requestedConversationId,
+                                   String sceneCode, String authorization,
+                                   java.util.function.Consumer<String> onText) {
         // 1. 输入防护必须在任何模型或配额操作之前，非法输入不消耗资源。
         String guardedInput = inputGuard.prepare(message);
         // 场景只决定服务端配置与配额维度，不接受客户端指定 Prompt、模型或用户身份。
@@ -197,7 +243,16 @@ public class AiChatServiceImpl implements AiChatService {
         try {
             // 4. 取启用中的 Prompt；取不到就不发起模型调用，避免产生无法追溯版本的消费。
             AiPromptTemplateService.ActivePrompt prompt = promptTemplateService.requireActive(scene);
+            // 4.1 装配本轮只读工具：没有可信访问令牌时不提供工具，避免无身份查询。
+            List<ToolCallback> toolCallbacks = resolveToolCallbacks(userId, scene.getCode(), authorization);
             String systemPrompt = inputGuard.systemPrompt(prompt.content());
+            if (!toolCallbacks.isEmpty()) {
+                String toolHint = toolProvider.systemHint();
+                if (toolHint != null && !toolHint.isBlank()) {
+                    // 工具规则随代码发布而不是依赖 Prompt 版本数据，保证工具清单与规则同步生效。
+                    systemPrompt = systemPrompt + "\n\n" + toolHint.strip();
+                }
+            }
             String userPrompt = inputGuard.wrapForModel(guardedInput);
             String provider = modelCatalog.provider();
             String configuredModel = modelCatalog.model();
@@ -233,8 +288,9 @@ public class AiChatServiceImpl implements AiChatService {
                 try {
                     // 网关负责按提供方熔断、对瞬时失败重试并逐跳写失败审计；
                     // 这里只处理整条链的最终结果。
-                    result = chatGateway.call(messages,
-                            new AiChatGateway.CallContext(userId, scene.getCode(), prompt.version()));
+                    var context = new AiChatGateway.CallContext(userId, scene.getCode(), prompt.version());
+                    result = onText == null ? chatGateway.call(messages, context, toolCallbacks)
+                            : chatGateway.stream(messages, context, toolCallbacks, onText);
                 } catch (RuntimeException exception) {
                     durationMs = elapsedMillis(startedAt);
                     // 失败审计已由网关按跳写入，这里只登记整体失败指标，避免同一失败重复计数。
@@ -300,8 +356,8 @@ public class AiChatServiceImpl implements AiChatService {
                     conversationId, userId, guardedInput, answer,
                     scene.getCode(), responseModel, usage.inputTokens(), usage.outputTokens()));
 
-            // 12. 成功调用写审计与指标，返回回答与可排查的配置元数据。
-            invocationLogService.recordSuccess(
+            // 12. 成功调用写审计与指标，返回回答与可排查的配置元数据（含调用主键供用户反馈）。
+            Long invocationId = invocationLogService.recordSuccess(
                     userId, scene.getCode(), provider, responseModel,
                     prompt.version(), usage, durationMs);
             metrics.chatSuccess(scene.getCode(), provider, responseModel, usage, durationMs);
@@ -309,7 +365,7 @@ public class AiChatServiceImpl implements AiChatService {
                     scene.getCode(), provider, responseModel, prompt.version(), usage.totalTokens(), durationMs);
             return new AiChatResponse(
                     scene.getCode(), conversationId, answer, provider, responseModel, prompt.version(),
-                    usage.inputTokens(), usage.outputTokens(), usage.totalTokens(), durationMs);
+                    usage.inputTokens(), usage.outputTokens(), usage.totalTokens(), durationMs, invocationId);
         } catch (RuntimeException exception) {
             // 尚未结算就退出的路径（Prompt 缺失、会话校验失败、模型异常、空回答等）释放预留：
             // 这些请求没有可信的实际用量，不能让用户额度被白占。限流与配额拒绝发生在
@@ -319,6 +375,26 @@ public class AiChatServiceImpl implements AiChatService {
             }
             throw exception;
         }
+    }
+
+    /**
+     * 解析本轮可用的工具回调。
+     *
+     * <p>请求未携带 Authorization 时直接返回空列表，不调用工具装配器；装配器返回空
+     * 表示工具关闭或配置拒绝提供，同样按无工具处理。这样在内部无身份调用与测试替身
+     * 未配置时不会把 null 传入网关。</p>
+     *
+     * @param userId        当前用户内部编号
+     * @param sceneCode     场景编码
+     * @param authorization 当前请求的 Authorization 头原文，可为空
+     * @return 非空工具回调列表
+     */
+    private List<ToolCallback> resolveToolCallbacks(long userId, String sceneCode, String authorization) {
+        if (authorization == null || authorization.isBlank() || toolProvider == null) {
+            return List.of();
+        }
+        List<ToolCallback> callbacks = toolProvider.toolCallbacks(userId, sceneCode, authorization);
+        return callbacks == null ? List.of() : callbacks;
     }
 
     /**

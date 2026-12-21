@@ -132,6 +132,17 @@
             <groupId>org.springframework.ai</groupId>
             <artifactId>spring-ai-starter-model-openai</artifactId>
         </dependency>
+        <!--
+            OpenAI 兼容备用模型使用的 okhttp-jvm 5.5.1 需要 Okio 3.18.1 中的
+            Okio.socket(Socket)。现有依赖管理将传递依赖降到了 3.4.0，运行时连接云模型
+            会触发 NoSuchMethodError，绕过网关对普通调用异常的降级处理。
+            在 AI 模块显式固定 JVM 实现版本，使其与 OkHttp 声明的版本一致。
+        -->
+        <dependency>
+            <groupId>com.squareup.okio</groupId>
+            <artifactId>okio-jvm</artifactId>
+            <version>3.18.1</version>
+        </dependency>
         <dependency>
             <groupId>com.alibaba.cloud.ai</groupId>
             <artifactId>spring-ai-alibaba-starter-dashscope</artifactId>

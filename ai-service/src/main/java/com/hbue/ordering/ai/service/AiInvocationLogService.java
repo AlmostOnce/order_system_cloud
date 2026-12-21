@@ -33,8 +33,9 @@ public interface AiInvocationLogService extends IService<AiInvocationLogDO> {
      * @param promptVersion 使用的 Prompt 版本；内部维护类调用没有版本化 Prompt 时传空
      * @param usage         token 用量
      * @param durationMs    调用耗时（毫秒）
+     * @return 成功落库后回填的调用审计主键；写入失败时返回 null（不阻断对话）
      */
-    void recordSuccess(long userId, String sceneCode, String provider, String model,
+    Long recordSuccess(long userId, String sceneCode, String provider, String model,
                        Integer promptVersion, AiTokenUsage usage, long durationMs);
 
     /**

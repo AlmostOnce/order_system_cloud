@@ -1,0 +1,29 @@
+package com.hbue.ordering.ai.service;
+
+import com.hbue.ordering.ai.dto.AiChatRequest;
+import com.hbue.ordering.ai.dto.AiChatResponse;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+/**
+ * 对话 HTTP 请求编排接口，负责将当前请求上下文交给对话服务并适配流式响应。
+ */
+public interface AiChatEndpointService {
+    /**
+     * 执行普通对话，业务失败交由统一异常处理器转换。
+     *
+     * @param principal 当前登录主体
+     * @param request 对话请求
+     * @return 完整回答
+     */
+    AiChatResponse chat(Jwt principal, AiChatRequest request);
+
+    /**
+     * 执行流式对话，逐段发送正文并在结束时发送完整响应。
+     *
+     * @param principal 当前登录主体
+     * @param request 对话请求
+     * @return SSE 事件流
+     */
+    SseEmitter stream(Jwt principal, AiChatRequest request);
+}

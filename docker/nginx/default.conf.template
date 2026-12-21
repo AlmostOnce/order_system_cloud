@@ -23,6 +23,17 @@ server {
         try_files $uri =404;
     }
 
+    # AI 增量事件需要立即转发，等待模型首字时允许较长的上游读取时间。
+    location = /api/ai/chat/stream {
+        proxy_pass http://${NGINX_GATEWAY_HOST}:9090;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Request-Id $request_id;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_read_timeout 140s;
+    }
+
     # 不改写 /api 路径；WebSocket 与普通 HTTP 使用同一网关入口。
     location /api/ {
         proxy_pass http://${NGINX_GATEWAY_HOST}:9090;
