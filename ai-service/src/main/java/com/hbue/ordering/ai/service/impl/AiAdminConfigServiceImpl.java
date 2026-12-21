@@ -9,7 +9,9 @@ import com.hbue.ordering.ai.mapper.AiSceneConfigMapper;
 import com.hbue.ordering.ai.model.AiPromptTemplateDO;
 import com.hbue.ordering.ai.model.AiSceneConfigDO;
 import com.hbue.ordering.ai.service.AiAdminConfigService;
+import com.hbue.ordering.ai.service.AiPromptTemplateService;
 import com.hbue.ordering.ai.support.AiErrorCode;
+import com.hbue.ordering.ai.support.AiPromptTemplateValidator;
 import com.hbue.ordering.ai.support.AiScene;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import org.slf4j.Logger;
@@ -17,6 +19,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.List;
 
@@ -68,15 +72,31 @@ public class AiAdminConfigServiceImpl
     private final AiPromptTemplateMapper promptTemplateMapper;
 
     /**
+     * Prompt 模板变量白名单校验器。
+     */
+    private final AiPromptTemplateValidator promptTemplateValidator;
+
+    /**
+     * Prompt 读取服务，用于在启用新版本提交后主动失效本机缓存。
+     */
+    private final AiPromptTemplateService promptTemplateService;
+
+    /**
      * 创建管理端配置实现。
      *
-     * @param sceneConfigMapper    场景配置数据访问
-     * @param promptTemplateMapper Prompt 数据访问
+     * @param sceneConfigMapper       场景配置数据访问
+     * @param promptTemplateMapper    Prompt 数据访问
+     * @param promptTemplateValidator Prompt 模板变量校验器
+     * @param promptTemplateService   Prompt 读取服务
      */
     public AiAdminConfigServiceImpl(AiSceneConfigMapper sceneConfigMapper,
-                                    AiPromptTemplateMapper promptTemplateMapper) {
+                                    AiPromptTemplateMapper promptTemplateMapper,
+                                    AiPromptTemplateValidator promptTemplateValidator,
+                                    AiPromptTemplateService promptTemplateService) {
         this.sceneConfigMapper = sceneConfigMapper;
         this.promptTemplateMapper = promptTemplateMapper;
+        this.promptTemplateValidator = promptTemplateValidator;
+        this.promptTemplateService = promptTemplateService;
     }
 
     /**
@@ -139,11 +159,14 @@ public class AiAdminConfigServiceImpl
     @Override
     public AiPromptTemplateVO createPrompt(AiPromptCreateRequest request) {
         AiScene scene = requireScene(request.getSceneCode());
+        String content = request.getContent() == null ? "" : request.getContent().strip();
+        // 保存草稿前即校验模板变量白名单，把拼写错误和未知槽位拦在发布之前。
+        promptTemplateValidator.validate(content);
         int nextVersion = promptTemplateMapper.selectMaxVersion(scene.getCode()) + 1;
         AiPromptTemplateDO row = new AiPromptTemplateDO();
         row.setCode(scene.getCode());
         row.setVersion(nextVersion);
-        row.setContent(request.getContent().strip());
+        row.setContent(content);
         row.setStatus(STATUS_DRAFT);
         row.setRemark(request.getRemark() == null ? null : request.getRemark().strip());
         try {
@@ -176,6 +199,8 @@ public class AiAdminConfigServiceImpl
         }
         // 历史数据可能包含已下线场景的 Prompt，这里再次校验，避免启用不可达配置。
         requireScene(row.getCode());
+        // 启用前再次校验模板变量，防止历史遗留或直接入库的 DRAFT 含未知占位符。
+        promptTemplateValidator.validate(row.getContent());
         // 锁场景配置行，串行化同场景启用；否则两个并发事务可能各激活一个版本，留下两个 ACTIVE。
         // 场景行是每个场景固定存在的一行，比锁 Prompt 行更可靠（没有 ACTIVE 时也有稳定锁对象）。
         if (sceneConfigMapper.selectBySceneCodeForUpdate(row.getCode()) == null) {
@@ -184,9 +209,31 @@ public class AiAdminConfigServiceImpl
         promptTemplateMapper.archiveActiveByCode(row.getCode());
         promptTemplateMapper.activateById(id);
         row.setStatus(STATUS_ACTIVE);
+        evictPromptCacheAfterCommit(row.getCode());
         log.info("AI Prompt 版本已启用，scene={}, version={}, id={}",
                 row.getCode(), row.getVersion(), id);
         return toPromptVO(row);
+    }
+
+    /**
+     * 在事务提交后失效本机 Prompt 缓存；无活跃事务（如纯单元测试）时立即失效。
+     *
+     * <p>若在事务提交前就清缓存，并发读线程可能在旧事务尚未提交时读到旧版本并重新
+     * 写回缓存；注册 {@code afterCommit} 回调可确保失效发生在可见性生效之后。</p>
+     *
+     * @param sceneCode 场景编码
+     */
+    private void evictPromptCacheAfterCommit(String sceneCode) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    promptTemplateService.evict(sceneCode);
+                }
+            });
+            return;
+        }
+        promptTemplateService.evict(sceneCode);
     }
 
     /**

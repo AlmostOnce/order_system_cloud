@@ -33,6 +33,16 @@ public interface AiPromptTemplateService extends IService<AiPromptTemplateDO> {
     ActivePrompt requireActive(AiScene scene);
 
     /**
+     * 主动失效指定场景的 Prompt 缓存（管理端启用新版本后调用）。
+     *
+     * <p>提供默认空实现，避免无缓存的替身或历史实现必须重写该方法。</p>
+     *
+     * @param sceneCode 场景编码
+     */
+    default void evict(String sceneCode) {
+    }
+
+    /**
      * 当前启用 Prompt 的不可变快照。
      *
      * @param code     Prompt 编码
