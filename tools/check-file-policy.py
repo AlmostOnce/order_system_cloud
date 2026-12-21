@@ -23,7 +23,7 @@ CALL_HINT = re.compile(r'\b(?:requireFileKey|requireImageKey|resolveUpdateKey|up
 BIZ_CONST = re.compile(r'\b[A-Z0-9_]*BIZ_TYPE[A-Z0-9_]*\s*=\s*"([A-Z][A-Z0-9_]{2,})"')
 
 # 大写字符串只有落到这些形态才视为 bizType 候选，避免把角色编码、错误码当成业务类型。
-BIZ_SHAPE = re.compile(r'^(?:[A-Z][A-Z0-9_]*_(?:IMAGE|ATTACHMENT|FILE|DOCUMENT|AVATAR)|OTHER)$')
+BIZ_SHAPE = re.compile(r'^(?:[A-Z][A-Z0-9_]*_(?:IMAGE|ATTACHMENT|FILE|DOCUMENT|AVATAR|DOC)|OTHER)$')
 
 
 def read(path):

@@ -96,6 +96,14 @@ public class FileStorageServiceImpl extends ServiceImpl<FileObjectMapper, FileOb
     private static final int HEADER_BYTES = 32;
 
     /**
+     * 文本格式校验读取的样本字节数。
+     *
+     * <p>md/txt 没有魔数，只能按内容是否是可解码文本来判断；读取前 8KB 足以覆盖正常文本，
+     * 又不会把 20MB 文档整份读进内存。</p>
+     */
+    private static final int TEXT_SAMPLE_BYTES = 8192;
+
+    /**
      * 摘要计算的读缓冲大小。
      */
     private static final int DIGEST_BUFFER_BYTES = 8192;
@@ -228,7 +236,8 @@ public class FileStorageServiceImpl extends ServiceImpl<FileObjectMapper, FileOb
         uploadQuota.reserve(uploaderId, file.getSize());
 
         // 只读文件头做识别：现有格式的特征都在前 12 字节内，无需整份内容。
-        DetectedFormat format = fileTypeValidator.detect(readHeader(file));
+        // 魔数识别不到时，仅对组内允许的 md/txt 追加文本校验。
+        DetectedFormat format = detectFormat(file, policy);
 
         // 先识别真实格式，再与类型组允许列表比对；识别不等于授权。
         requireAllowedFormat(format, policy);
@@ -884,6 +893,72 @@ public class FileStorageServiceImpl extends ServiceImpl<FileObjectMapper, FileOb
                     "读取上传文件失败"
             );
         }
+    }
+
+    /**
+     * 识别上传文件的真实格式。
+     *
+     * <p>顺序固定：先按魔数识别二进制格式，识别不到再尝试文本校验。这样 PDF 即使被改名成
+     * {@code .txt} 也会按 PDF 处理，从而被不允许 PDF 的类型组拒绝，而不是当成纯文本放行。</p>
+     *
+     * @param file   上传文件
+     * @param policy 业务类型所属的类型组策略，可为 null
+     * @return 识别结果；无法识别或文本校验失败时返回 null，由调用方拒绝
+     */
+    private DetectedFormat detectFormat(MultipartFile file, FileGroupPolicy policy) {
+        // 现有格式的特征都在前 32 字节内，先做廉价的二进制识别。
+        DetectedFormat binary = fileTypeValidator.detect(readHeader(file));
+        if (binary != null) {
+            return binary;
+        }
+
+        // 文本格式只对组内明确允许的扩展名生效；其余未知内容仍返回 null 由调用方拒绝。
+        if (policy == null) {
+            return null;
+        }
+        String extension = originalExtension(file.getOriginalFilename());
+        if (!fileTypeValidator.isTextExtension(extension) || !policy.allows(extension)) {
+            return null;
+        }
+        return fileTypeValidator.detectText(readSample(file), extension);
+    }
+
+    /**
+     * 读取文件前部样本用于文本校验。
+     *
+     * @param file 上传文件
+     * @return 最多 {@link #TEXT_SAMPLE_BYTES} 字节的样本
+     * @throws BusinessException 读取失败时抛出
+     */
+    private byte[] readSample(MultipartFile file) {
+        try (InputStream inputStream = file.getInputStream()) {
+            return inputStream.readNBytes(TEXT_SAMPLE_BYTES);
+        } catch (IOException exception) {
+            throw new BusinessException(
+                    CommonErrorCode.INTERNAL_ERROR,
+                    "读取上传文件失败"
+            );
+        }
+    }
+
+    /**
+     * 提取原始文件名的小写扩展名。
+     *
+     * <p>扩展名只用于判断是否进入文本校验分支，最终格式仍以校验结果为准；
+     * 文件名没有扩展名或只有结尾的点时返回 null。</p>
+     *
+     * @param originalName 原始文件名，可为空
+     * @return 小写扩展名，无法提取时返回 null
+     */
+    private String originalExtension(String originalName) {
+        if (originalName == null) {
+            return null;
+        }
+        int index = originalName.lastIndexOf('.');
+        if (index < 0 || index == originalName.length() - 1) {
+            return null;
+        }
+        return originalName.substring(index + 1).trim().toLowerCase(Locale.ROOT);
     }
 
     /**

@@ -12,6 +12,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -43,6 +44,14 @@ public class ManagedFileClient {
     private final RestClient client;
 
     /**
+     * 文件服务内部内容流客户端。
+     *
+     * <p>与元数据客户端分开是因为两者的超时口径不同：元数据查询要求快速失败，内容读取要
+     * 容纳 20MB 文档的完整传输。共用一个 5 秒读超时的客户端会让大文件读取在正常网络下也失败。</p>
+     */
+    private final RestClient contentClient;
+
+    /**
      * 服务间内部调用凭据。
      */
     private final String internalToken;
@@ -52,14 +61,22 @@ public class ManagedFileClient {
      *
      * @param fileServiceBaseUrl 文件服务基础地址
      * @param internalToken      内部调用凭据
+     * @param contentReadTimeoutMs 内容流读取超时（毫秒）
      */
     public ManagedFileClient(@Value("${file.service-base-url:http://localhost:9102}") String fileServiceBaseUrl,
-                             @Value("${internal.scope.token:}") String internalToken) {
+                             @Value("${internal.scope.token:}") String internalToken,
+                             @Value("${file.content-read-timeout-ms:30000}") int contentReadTimeoutMs) {
         this.internalToken = internalToken;
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(3000);
         factory.setReadTimeout(5000);
         this.client = RestClient.builder().baseUrl(fileServiceBaseUrl).requestFactory(factory).build();
+
+        // 内容读取单独放宽读超时：文档最大 20MB，按 30 秒上限配置，正常网络下远小于该值。
+        SimpleClientHttpRequestFactory contentFactory = new SimpleClientHttpRequestFactory();
+        contentFactory.setConnectTimeout(3000);
+        contentFactory.setReadTimeout(Math.max(1000, contentReadTimeoutMs));
+        this.contentClient = RestClient.builder().baseUrl(fileServiceBaseUrl).requestFactory(contentFactory).build();
     }
 
     /**
@@ -92,6 +109,55 @@ public class ManagedFileClient {
     }
 
     /**
+     * 文件服务内部返回的原件元数据。
+     *
+     * <p>业务侧登记文件引用时需要把文件名、扩展名、大小与摘要一起落库，用于展示、
+     * 判断是否需要重建以及核对原件是否被替换。这些字段全部由文件服务给出，调用方
+     * 不接受客户端自行填写，避免台账信息与真实原件脱节。</p>
+     *
+     * @param fileKey 文件键
+     * @param fileName 原始文件名
+     * @param extension 扩展名（小写）
+     * @param contentType MIME 类型
+     * @param group 类型组名
+     * @param size 字节数
+     * @param sha256 内容摘要
+     */
+    public record FileMetadata(String fileKey, String fileName, String extension, String contentType,
+                               String group, long size, String sha256) {
+    }
+
+    /**
+     * 校验文件归属与类型组，并返回原件元数据。
+     *
+     * <p>与 {@link #requireFileKey} 走同一套归属与类型校验，区别只是把文件服务返回的
+     * 元数据一并交给调用方。需要把原件信息写入业务台账（知识文档的文件名、摘要、
+     * 大小）时使用本方法，避免先校验再单独查一次元数据。</p>
+     *
+     * @param fileKey       文件键
+     * @param operatorId    操作者用户 ID
+     * @param bizType       业务类型，必须与上传时登记的一致
+     * @param bizRef        关联业务主键；为空表示该业务类型不绑定具体单据
+     * @param allowedGroups 本次接受的类型组，至少一个
+     * @return 已校验的原件元数据
+     * @throws BusinessException 键格式错误、文件不存在、归属不符或类型组不符时抛出
+     */
+    public FileMetadata requireMetadata(String fileKey, Long operatorId, String bizType, Long bizRef,
+                                        FileGroup... allowedGroups) {
+        String key = requireValidatedKey(fileKey, operatorId, bizType, allowedGroups);
+        JsonNode data = fetchMetadata(key);
+        requireOwnership(data, key, operatorId, bizType, bizRef);
+        requireGroup(data, allowedGroups);
+        return new FileMetadata(key,
+                data.path("originalName").asText(""),
+                data.path("fileExt").asText(""),
+                data.path("contentType").asText(""),
+                data.path("fileGroup").asText(""),
+                data.path("fileSize").isIntegralNumber() ? data.path("fileSize").asLong() : 0L,
+                data.path("sha256").asText(""));
+    }
+
+    /**
      * 校验文件存在、由当前操作者上传、业务归属一致，且属于调用方接受的类型组。
      *
      * @param fileKey       客户端提交的文件键
@@ -104,6 +170,19 @@ public class ManagedFileClient {
      */
     public String requireFileKey(String fileKey, Long operatorId, String bizType, Long bizRef,
                                  FileGroup... allowedGroups) {
+        return requireMetadata(fileKey, operatorId, bizType, bizRef, allowedGroups).fileKey();
+    }
+
+    /**
+     * 校验键格式、操作者、业务类型、内部凭据与类型组声明，返回规整后的文件键。
+     *
+     * @param fileKey       客户端提交的文件键
+     * @param operatorId    操作者用户 ID
+     * @param bizType       业务类型
+     * @param allowedGroups 本次接受的类型组
+     * @return 32 位十六进制文件键
+     */
+    private String requireValidatedKey(String fileKey, Long operatorId, String bizType, FileGroup... allowedGroups) {
         // 键必须是 32 位十六进制，避免把 URL 或路径片段当成键转发给文件服务。
         String key = FileReferences.normalize(fileKey);
         if (key == null) {
@@ -124,11 +203,79 @@ public class ManagedFileClient {
         if (internalToken == null || internalToken.isBlank()) {
             throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "文件内部调用凭据未配置");
         }
-
-        JsonNode data = fetchMetadata(key);
-        requireOwnership(data, key, operatorId, bizType, bizRef);
-        requireGroup(data, allowedGroups);
         return key;
+    }
+
+    /**
+     * 打开文件服务内部内容流。
+     *
+     * <p>文件服务只对 {@code KNOWLEDGE} 组放行内部读取；调用方拿到流后负责关闭，本方法不缓存、
+     * 不落盘，也不把内容读成字节数组。读取超时由 {@code file.content-read-timeout-ms} 单独
+     * 控制，避免 20MB 文档被元数据接口的短超时截断。</p>
+     *
+     * @param fileKey 文件键
+     * @return 文件内容流，调用方必须在使用后关闭
+     * @throws BusinessException 键格式错误、凭据缺失、文件不允许内部读取或文件服务不可用时抛出
+     */
+    public InputStream openContent(String fileKey) {
+        // 键必须是 32 位十六进制，避免把任意字符串、URL 或路径片段转发给文件服务。
+        String key = FileReferences.normalize(fileKey);
+        if (key == null) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "文件键不能为空");
+        }
+
+        // 缺少内部凭据时无法证明调用方身份，宁可失败也不要以匿名身份读取内容。
+        if (internalToken == null || internalToken.isBlank()) {
+            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "文件内部调用凭据未配置");
+        }
+
+        try {
+            return contentClient.get().uri("/internal/files/{key}/content", key)
+                    .header("X-Internal-Token", internalToken)
+                    .exchange((request, response) -> {
+                        // 403/404 都说明无法证明可读，统一按服务不可用上抛，不把内部状态暴露给调用方。
+                        if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
+                            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE,
+                                    "无法读取文件内容，请稍后重试");
+                        }
+                        return response.getBody();
+                    });
+        } catch (RestClientException exception) {
+            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "文件服务暂不可用，请稍后重试");
+        }
+    }
+
+    /**
+     * 逻辑删除知识库原件。
+     *
+     * <p>只调用文件服务的内部删除入口，该入口限定 {@code KNOWLEDGE} 组，因此本方法
+     * 不能用来删除头像、工单附件等其它业务文件。删除是幂等操作：文件已被删除时按
+     * 成功返回，管理端重复提交不会看到「文件不存在」的错误。</p>
+     *
+     * @param fileKey 文件键
+     * @throws BusinessException 键格式错误、凭据缺失、文件不允许内部删除或文件服务不可用时抛出
+     */
+    public void deleteKnowledgeFile(String fileKey) {
+        // 键必须是 32 位十六进制，避免把任意字符串、URL 或路径片段转发给文件服务。
+        String key = FileReferences.normalize(fileKey);
+        if (key == null) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "文件键不能为空");
+        }
+
+        // 缺少内部凭据时无法证明调用方身份，宁可失败也不要以匿名身份删除内容。
+        if (internalToken == null || internalToken.isBlank()) {
+            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "文件内部调用凭据未配置");
+        }
+
+        try {
+            client.delete().uri("/internal/files/{key}", key)
+                    .header("X-Internal-Token", internalToken)
+                    .retrieve().toBodilessEntity();
+        } catch (HttpClientErrorException.NotFound exception) {
+            // 文件已删除：重复删除按幂等成功处理，不向调用方报错。
+        } catch (RestClientException exception) {
+            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "文件服务暂不可用，请稍后重试");
+        }
     }
 
     /**

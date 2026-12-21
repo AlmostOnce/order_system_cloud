@@ -39,7 +39,7 @@ class ManagedImageClientTest {
         });
         server.start();
         return new ManagedImageClient(
-                new ManagedFileClient("http://127.0.0.1:" + server.getAddress().getPort(), "internal-test"));
+                new ManagedFileClient("http://127.0.0.1:" + server.getAddress().getPort(), "internal-test", 30000));
     }
 
     private String meta(long uploader, String bizType, Object ref, String contentType) {

@@ -9,7 +9,6 @@ import com.hbue.ordering.file.service.FileStorageService;
 import com.hbue.ordering.file.vo.FileMetaVO;
 import com.hbue.ordering.file.vo.FileUploadVO;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import org.springframework.core.io.InputStreamResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -20,7 +19,6 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
@@ -251,42 +249,5 @@ public class FileController {
 
         // 全部字符都被过滤时退回占位名，避免空文件名。
         return builder.length() == 0 ? "file" : builder.toString();
-    }
-
-    /**
-     * 带显式长度的输入流资源。
-     *
-     * <p>{@link InputStreamResource} 的 {@code contentLength()} 依赖流自身的
-     * {@code available()}，对文件流并不准确；这里用元数据里的字节数覆盖，
-     * 保证 Content-Length 与实体长度一致。流只被读取一次。</p>
-     */
-    private static final class SizedInputStreamResource extends InputStreamResource {
-
-        /**
-         * 内容字节数。
-         */
-        private final long contentLength;
-
-        /**
-         * 创建带长度的流资源。
-         *
-         * @param inputStream   内容输入流
-         * @param contentLength 内容字节数
-         */
-        private SizedInputStreamResource(InputStream inputStream, long contentLength) {
-            super(inputStream, "file content");
-            this.contentLength = contentLength;
-        }
-
-        /**
-         * {@inheritDoc}
-         *
-         * <p>返回 -1 表示长度未知，让消息转换器不要写入 Content-Length，
-         * 而不是写一个 0 把实体截断。</p>
-         */
-        @Override
-        public long contentLength() {
-            return contentLength > 0 ? contentLength : -1;
-        }
     }
 }

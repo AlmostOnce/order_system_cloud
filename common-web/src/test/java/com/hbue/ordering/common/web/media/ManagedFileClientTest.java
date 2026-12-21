@@ -71,7 +71,7 @@ class ManagedFileClientTest {
             exchange.close();
         });
         server.start();
-        return new ManagedFileClient("http://127.0.0.1:" + server.getAddress().getPort(), "internal-test");
+        return new ManagedFileClient("http://127.0.0.1:" + server.getAddress().getPort(), "internal-test", 30000);
     }
 
     /**

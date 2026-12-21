@@ -2,6 +2,14 @@ package com.hbue.ordering.file.storage;
 
 import org.springframework.stereotype.Component;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.Set;
+
 /**
  * 文件类型识别器。
  *
@@ -12,7 +20,8 @@ import org.springframework.stereotype.Component;
  * 是否放行由 {@code FileGroupPolicy} 按业务类型所属的类型组决定。这样放开某类格式
  * 只需调整配置，且不会顺带对所有业务类型生效。</p>
  *
- * <p>可识别的格式：{@code jpg/jpeg/png/gif/webp/pdf}。刻意不识别 docx/xlsx——它们本质
+ * <p>可识别的二进制格式：{@code jpg/jpeg/png/gif/webp/pdf}；{@code md/txt/json} 没有魔数，
+ * 由 {@link #detectText(byte[], String)} 单独做 UTF-8 文本校验。刻意不识别 docx/xlsx——它们本质
  * 是 zip，魔数与普通压缩包相同，要区分必须解压解析 OOXML，成本与攻击面都更高。</p>
  *
  * @author order-system
@@ -68,6 +77,22 @@ public class FileTypeValidator {
     };
 
     /**
+     * 需要文本校验的扩展名：只放行知识库使用的 Markdown、纯文本与 JSON。
+     *
+     * <p>JSON 同样是 UTF-8 文本，没有魔数，必须走严格文本校验；是否允许上传仍由
+     * 业务类型所属的类型组决定，这里只负责识别。</p>
+     */
+    private static final Set<String> TEXT_EXTENSIONS = Set.of("md", "txt", "json");
+
+    /**
+     * 文本样本中允许出现的控制字符占比上限。
+     *
+     * <p>纯文本正常只包含换行、制表与可打印字符；二进制内容解码后通常会出现大量控制字符，
+     * 比例超过该阈值即判定为「改名成 .txt 的二进制文件」。</p>
+     */
+    private static final double MAX_CONTROL_CHAR_RATIO = 0.01d;
+
+    /**
      * 根据文件头魔数识别真实格式。
      *
      * @param content 文件字节内容
@@ -115,6 +140,94 @@ public class FileTypeValidator {
     }
 
     /**
+     * 判断扩展名是否属于需要文本校验的格式。
+     *
+     * <p>只用于魔数无法识别的 {@code md} / {@code txt} / {@code json}。其它格式仍走
+     * 二进制魔数校验，不要在调用方把该方法当成「允许上传」的判断。</p>
+     *
+     * @param ext 原始文件名中的小写扩展名
+     * @return 需要文本校验返回 true
+     */
+    public boolean isTextExtension(String ext) {
+        return ext != null && TEXT_EXTENSIONS.contains(ext.toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * 校验纯文本样本并返回识别结果。
+     *
+     * <p>md/txt/json 没有魔数，无法像图片/PDF 那样只看文件头。这里做三层校验：
+     * 严格 UTF-8 解码（非法字节直接拒绝）、拒绝 NUL 字节（二进制内容的典型特征）、
+     * 控制字符占比不超过 1%。下载侧仍由类型组强制 {@code attachment} 并带
+     * {@code X-Content-Type-Options: nosniff}，因此即使内容带有 HTML 片段也不会被浏览器执行。</p>
+     *
+     * @param sample 文件前部样本字节（建议 8KB）
+     * @param ext    原始扩展名，必须是 md、txt 或 json
+     * @return 识别结果；扩展名不支持、为空或校验失败时返回 null
+     */
+    public DetectedFormat detectText(byte[] sample, String ext) {
+        // 只接受白名单内的文本扩展名，其它扩展名不能被文本分支兜底放行。
+        if (sample == null || sample.length == 0 || !isTextExtension(ext)) {
+            return null;
+        }
+
+        // NUL 字节不会出现在正常文本中，出现即视为二进制内容。
+        for (byte value : sample) {
+            if (value == 0) {
+                return null;
+            }
+        }
+
+        // 严格解码：非法 UTF-8 序列不能被替换字符掩盖后当作正常文本入库。
+        String text = decodeUtf8(sample);
+        if (text == null || text.isEmpty()) {
+            return null;
+        }
+
+        // 统计控制字符；换行、回车与制表是正常排版字符，不计入异常。
+        int controlChars = 0;
+        for (int index = 0; index < text.length(); index++) {
+            char current = text.charAt(index);
+            if (current == '\t' || current == '\n' || current == '\r') {
+                continue;
+            }
+            if (Character.isISOControl(current)) {
+                controlChars++;
+            }
+        }
+        // 至少允许 1 个控制字符，避免极短样本因四舍五入被误判。
+        int allowed = Math.max(1, (int) (text.length() * MAX_CONTROL_CHAR_RATIO));
+        if (controlChars > allowed) {
+            return null;
+        }
+
+        String normalized = ext.toLowerCase(Locale.ROOT);
+        return new DetectedFormat(normalized, resolveContentType(normalized));
+    }
+
+    /**
+     * 严格按 UTF-8 解码样本。
+     *
+     * <p>样本按固定字节数截取时可能切断末尾的多字节字符，这种情况不是内容非法。
+     * 因此从末尾回退最多 3 个字节重试，仍失败才判定为非 UTF-8 文本。</p>
+     *
+     * @param sample 样本字节
+     * @return 解码后的文本；非法 UTF-8 返回 null
+     */
+    private String decodeUtf8(byte[] sample) {
+        for (int trim = 0; trim <= 3 && trim < sample.length; trim++) {
+            try {
+                CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT);
+                return decoder.decode(ByteBuffer.wrap(sample, 0, sample.length - trim)).toString();
+            } catch (CharacterCodingException exception) {
+                // 末尾被样本长度截断时继续回退；其它位置非法会在下一轮继续失败并最终返回 null。
+            }
+        }
+        return null;
+    }
+
+    /**
      * 根据扩展名解析 MIME 类型。
      *
      * @param ext 小写扩展名
@@ -141,6 +254,15 @@ public class FileTypeValidator {
         }
         if ("pdf".equals(ext)) {
             return "application/pdf";
+        }
+        if ("md".equals(ext)) {
+            return "text/markdown; charset=utf-8";
+        }
+        if ("txt".equals(ext)) {
+            return "text/plain; charset=utf-8";
+        }
+        if ("json".equals(ext)) {
+            return "application/json; charset=utf-8";
         }
 
         // 未知扩展名返回 null。

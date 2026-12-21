@@ -108,6 +108,14 @@ file:
       extensions: [pdf]
       max-size: 20MB
       inline: false
+    KNOWLEDGE:
+      # 知识库原件：PDF 走魔数识别，md/txt/json 没有魔数，由 FileTypeValidator 单独做 UTF-8 文本校验。
+      # JSON 只放行知识库，不扩大工单附件等其它业务类型的格式面。
+      # 与 DOCUMENT 分组而不是共用，避免顺带放开学生工单附件的格式与大小。
+      label: 知识库文档
+      extensions: [pdf, md, txt, json]
+      max-size: 20MB
+      inline: false
 
   # 业务类型 → 类型组。未登记的类型一律拒绝，不再静默归入 OTHER。
   # 新增业务类型时只需在此登记并指向已有组，不需要改代码。
@@ -121,12 +129,16 @@ file:
     SUPPORT_IMAGE: IMAGE
     OTHER: IMAGE
     TICKET_ATTACHMENT: DOCUMENT
+    # AI 知识库原件。登记时 ai-service 会按该业务类型校验归属与 KNOWLEDGE 组。
+    AI_KNOWLEDGE_DOC: KNOWLEDGE
 
   # 组 → 允许上传的角色；不配置表示不限角色。
   # 文档组必须配置（启动时校验），否则任何登录用户都能传 20MB 文件。
   # 角色编码取自 RoleCode：CUSTOMER/STALL_MANAGER/RESTAURANT_MANAGER/GENERAL_MANAGER/SYSTEM_ADMIN。
   upload-roles:
     DOCUMENT: [CUSTOMER, STALL_MANAGER, RESTAURANT_MANAGER, GENERAL_MANAGER, SYSTEM_ADMIN]
+    # 知识库只允许管理员与总经理上传，普通用户与档口角色不得污染公共知识域。
+    KNOWLEDGE: [SYSTEM_ADMIN, GENERAL_MANAGER]
 
 # 接口文档：本地默认开启，生产环境可通过 SWAGGER_ENABLED=false 关闭。
 springdoc:
