@@ -184,7 +184,7 @@ docker compose --profile mq up -d --force-recreate rocketmq-init
 
 ## 系统边界
 
-- 当前共 17 个可运行服务（2 个入口 + 15 个业务服务）：新增服务必须先回答「能学到什么新技术」，否则并入现有服务。
+- 当前共 18 个可运行服务（2 个入口 + 16 个业务服务）：新增服务必须先回答「能学到什么新技术」，否则并入现有服务。
 - `audit-service` 是这条规则之外的例外：它不是按技术点拆的，而是按「数据生命周期 / 访问主体 / 演进节奏」三条判据拆出的独立审计域——只追加、留存 6 个月以上、只给系统管理员、账号只授 `INSERT`/`SELECT`。理由与代价见 `docs/services/audit/AUDIT_SERVICE_IMPL.md`。
 - 已评估可合并项：statistics 与 recommendation 同为 MQ 投影读模型，可合并为一个投影服务；stock 仅服务下单扣减，可并入 product。当前保留独立主要用于覆盖不同技术点，全量启动约需 4–6GB 内存，按链路按需启动即可。
 - Postman 集合导出在 `docs/postman/`（网关合并版 + 各服务直连版）。
