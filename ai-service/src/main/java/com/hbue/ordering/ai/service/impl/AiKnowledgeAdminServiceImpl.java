@@ -1,6 +1,7 @@
 package com.hbue.ordering.ai.service.impl;
 
 import com.hbue.ordering.ai.config.AiKnowledgeProperties;
+import com.hbue.ordering.ai.dto.AiKnowledgeCategoryVO;
 import com.hbue.ordering.ai.dto.AiKnowledgeDocumentCreateRequest;
 import com.hbue.ordering.ai.dto.AiKnowledgeDocumentPageVO;
 import com.hbue.ordering.ai.dto.AiKnowledgeDocumentUpdateRequest;
@@ -62,6 +63,7 @@ public class AiKnowledgeAdminServiceImpl implements AiKnowledgeAdminService {
     private final AiKnowledgeDocumentService documentService;
     private final AiKnowledgeSyncService syncService;
     private final AiKnowledgeSearchService searchService;
+    private final AiKnowledgeAsyncIndexer asyncIndexer;
     private final ManagedFileClient fileClient;
     private final AiKnowledgeProperties properties;
 
@@ -72,6 +74,7 @@ public class AiKnowledgeAdminServiceImpl implements AiKnowledgeAdminService {
      * @param documentService 台账写入与查询
      * @param syncService 索引编排
      * @param searchService 知识检索
+     * @param asyncIndexer 登记后的异步索引触发器
      * @param fileClient 文件服务内部客户端
      * @param properties 知识库配置，提供分类白名单
      */
@@ -79,20 +82,28 @@ public class AiKnowledgeAdminServiceImpl implements AiKnowledgeAdminService {
                                        AiKnowledgeDocumentService documentService,
                                        AiKnowledgeSyncService syncService,
                                        AiKnowledgeSearchService searchService,
+                                       AiKnowledgeAsyncIndexer asyncIndexer,
                                        ManagedFileClient fileClient,
                                        AiKnowledgeProperties properties) {
         this.documents = documents;
         this.documentService = documentService;
         this.syncService = syncService;
         this.searchService = searchService;
+        this.asyncIndexer = asyncIndexer;
         this.fileClient = fileClient;
         this.properties = properties;
     }
 
-    /** 分类白名单与登记校验同源，管理端下拉直接使用该列表。 */
+    /** 分类白名单与登记校验同源；名称缺失时退回编码，保证下拉至少可用。 */
     @Override
-    public List<String> categories() {
-        return List.copyOf(properties.getCategories());
+    public List<AiKnowledgeCategoryVO> categories() {
+        var labels = properties.getCategoryLabels();
+        List<AiKnowledgeCategoryVO> result = new ArrayList<>(properties.getCategories().size());
+        for (String code : properties.getCategories()) {
+            String label = labels == null ? null : labels.get(code);
+            result.add(new AiKnowledgeCategoryVO(code, label == null || label.isBlank() ? code : label));
+        }
+        return List.copyOf(result);
     }
 
     /** 管理页列表，筛选值原样交给台账服务做参数绑定与长度收敛。 */
@@ -119,6 +130,8 @@ public class AiKnowledgeAdminServiceImpl implements AiKnowledgeAdminService {
     public AiKnowledgeDocumentVO create(AiKnowledgeDocumentCreateRequest request, long operator) {
         var metadata = requireKnowledgeFile(request.getFileKey(), operator);
         var created = documentService.create(request.getTitle(), request.getCategory(), metadata, operator);
+        // 台账已落库，立即异步开始索引；接口不等 embedding，直接返回待索引状态。
+        asyncIndexer.trigger(created.getId());
         return toVO(created);
     }
 
@@ -138,13 +151,22 @@ public class AiKnowledgeAdminServiceImpl implements AiKnowledgeAdminService {
                 : requireKnowledgeFile(request.getFileKey(), operator);
         documentService.update(id, request.getVersion(), request.getTitle(), request.getCategory(),
                 metadata, operator);
-        return toVO(documentService.requireActive(id));
+        var updated = documentService.requireActive(id);
+        // 只有标题、分类或原件变化才会置为 PENDING；无变化时不重复向量化。
+        if ("PENDING".equals(updated.getIndexStatus())) {
+            asyncIndexer.trigger(id);
+        }
+        return toVO(updated);
     }
 
     /** 启停只改状态与索引标记，向量清理与重建由台账服务和定时任务完成。 */
     @Override
     public AiKnowledgeDocumentVO updateEnabled(long id, boolean enabled, long operator) {
         documentService.setEnabled(id, enabled, operator);
+        if (enabled) {
+            // 重新启用会把状态置为 PENDING，立即补建向量，不必等下一轮定时扫描。
+            asyncIndexer.trigger(id);
+        }
         return toVO(documentService.requireActive(id));
     }
 
@@ -254,7 +276,8 @@ public class AiKnowledgeAdminServiceImpl implements AiKnowledgeAdminService {
         return new AiKnowledgeDocumentVO(document.getId(), document.getTitle(), document.getCategory(),
                 document.getFileKey(), document.getFileName(), document.getFileExt(), document.getFileSize(),
                 document.getDocVersion(), Integer.valueOf(1).equals(document.getEnabled()),
-                document.getIndexStatus(), document.getChunkCount(), document.getIndexSchemaVersion(),
+                document.getIndexStatus(), document.getIndexProgress(), document.getChunkCount(),
+                document.getChunkTotal(), document.getIndexSchemaVersion(),
                 document.getEmbeddingModel(), document.getEmbeddingDimension(), document.getLastError(),
                 document.getLastIndexedAt(), document.getRetryCount(), document.getCreatedAt(),
                 document.getUpdatedAt());

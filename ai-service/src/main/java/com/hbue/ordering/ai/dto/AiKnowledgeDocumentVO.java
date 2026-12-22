@@ -19,7 +19,9 @@ import java.time.LocalDateTime;
  * @param docVersion 影响检索的内容版本
  * @param enabled 是否参与检索
  * @param indexStatus 索引状态
- * @param chunkCount 最近成功索引的块数
+ * @param indexProgress 当前索引进度百分比，仅索引中有效
+ * @param chunkCount 已写入文本块数，成功后为最终块数
+ * @param chunkTotal 本次索引解析出的块总数
  * @param indexSchemaVersion 最近成功索引的结构版本
  * @param embeddingModel 最近成功索引的向量模型
  * @param embeddingDimension 最近成功索引的向量维度
@@ -42,7 +44,9 @@ public record AiKnowledgeDocumentVO(
         Integer docVersion,
         boolean enabled,
         String indexStatus,
+        Integer indexProgress,
         Integer chunkCount,
+        Integer chunkTotal,
         String indexSchemaVersion,
         String embeddingModel,
         Integer embeddingDimension,

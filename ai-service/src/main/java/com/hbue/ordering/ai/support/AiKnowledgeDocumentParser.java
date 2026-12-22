@@ -22,8 +22,11 @@ import java.util.Map;
 
 /**
  * 从原件流提取知识文本并切块。PDF 保留页码，Markdown 保留标题路径，
- * TXT 按正文切分，JSON 按结构路径展开；诗词数据集（元素含 title/author/paragraphs
- * 的 JSON 数组）按「一首一块」处理，不套用通用的逐字段展开。
+ * TXT 按正文切分，JSON 按结构路径展开；结构化数据集不套用逐字段展开：
+ * 诗词数据集（元素含 title/author/paragraphs 的 JSON 数组）按「一首一块」处理，
+ * 作者数据集（元素含 name/desc 的 JSON 数组）按「一位作者一块」处理。
+ * 两类数据集共用 {@code ai.knowledge.chunk.max-chunks-per-dataset} 的上限，
+ * 不受普通文档 500 块限制，否则上千条目的数据集在上传后必然失败。
  */
 public final class AiKnowledgeDocumentParser {
 
@@ -163,6 +166,11 @@ public final class AiKnowledgeDocumentParser {
         if (isPoemDataset(root)) {
             return parsePoems(root);
         }
+        // 作者数据集必须排在诗词之后：诗词判定靠 paragraphs，作者判定要求没有 paragraphs，
+        // 两者在结构上互斥，靠顺序即可做到零歧义
+        if (isAuthorDataset(root)) {
+            return parseAuthors(root);
+        }
         List<AiKnowledgeTextChunker.Section> sections = new ArrayList<>();
         flattenJson(root, "", sections, 0);
         if (sections.isEmpty()) {
@@ -190,6 +198,30 @@ public final class AiKnowledgeDocumentParser {
             boolean hasMeta = (element.get("title") != null && !element.get("title").isNull())
                     || (element.get("author") != null && !element.get("author").isNull());
             return hasParagraphs && hasMeta;
+        }
+        return false;
+    }
+
+    /**
+     * 判断 JSON 是否为作者数据集。
+     *
+     * <p>判定同样看结构而不是文件名：根节点为非空数组，对象元素同时含 {@code name}
+     * 与 {@code desc} 两个标量字段，且不含 {@code paragraphs} 数组。最后一个条件用于
+     * 与诗词数据集互斥，调用方必须先判诗词再判作者。</p>
+     *
+     * @param root JSON 根节点
+     * @return 是否按作者数据集处理
+     */
+    private boolean isAuthorDataset(JsonNode root) {
+        if (root == null || !root.isArray() || root.size() == 0) return false;
+        for (JsonNode element : root) {
+            if (element == null || !element.isObject()) continue;
+            // 含 paragraphs 的一律按诗词处理，避免把诗集误判成作者数据
+            JsonNode paragraphs = element.get("paragraphs");
+            if (paragraphs != null && paragraphs.isArray()) return false;
+            JsonNode name = element.get("name");
+            JsonNode desc = element.get("desc");
+            return name != null && name.isValueNode() && desc != null && desc.isValueNode();
         }
         return false;
     }
@@ -234,6 +266,98 @@ public final class AiKnowledgeDocumentParser {
             throw new IllegalArgumentException("诗词数据集未提取到有效诗句，请确认字段为 title/author/paragraphs");
         }
         return List.copyOf(chunks);
+    }
+
+    /**
+     * 按「一位作者一块」解析作者数据集。
+     *
+     * <p>作者数据集是单层数组，每个元素只有姓名与生平。若落入通用展开，每位作者
+     * 会各占一节，三千多位作者直接超过 {@link #MAX_JSON_SECTIONS}；即使放宽章节
+     * 上限，普通文档的切块上限也会拒绝整份文件。这里按作者合并成一节，一位作者
+     * 通常只产生一块，个别生平超长的作者才会多块。</p>
+     *
+     * <p>块内重复「姓名：」行而不是只写引用位置：引用位置用于展示出处，向量化只读
+     * 正文，姓名缺失时检索「李世民生平」虽能靠元数据命中，但模型无法确认这段生平
+     * 属于谁，容易把不同作者的事迹混在一起回答。</p>
+     *
+     * @param root 数据集根节点
+     * @return 按原文顺序排列的作者块
+     */
+    private List<AiKnowledgeTextChunker.Chunk> parseAuthors(JsonNode root) {
+        List<AiKnowledgeTextChunker.Chunk> chunks = new ArrayList<>();
+        for (JsonNode element : root) {
+            if (element == null || !element.isObject()) continue;
+            String name = text(element, "name");
+            String desc = text(element, "desc");
+            // 生平为空说明该条没有可检索内容；姓名缺失仍保留，用「佚名」占位而非整条丢弃
+            if (desc.isEmpty()) continue;
+            String displayName = name.isEmpty() ? "佚名" : name;
+            String section = "作者 · " + displayName;
+            for (String piece : splitAuthorDesc(displayName, desc)) {
+                if (chunks.size() >= maxDatasetChunks) {
+                    throw new IllegalArgumentException("作者数据集块数超过上限，请拆分后再上传");
+                }
+                chunks.add(new AiKnowledgeTextChunker.Chunk(chunks.size(), section,
+                        "姓名：" + displayName + "\n" + piece));
+            }
+        }
+        if (chunks.isEmpty()) {
+            throw new IllegalArgumentException("作者数据集未提取到有效内容，请确认字段为 name/desc");
+        }
+        return List.copyOf(chunks);
+    }
+
+    /**
+     * 按单块码点上限切分作者生平。
+     *
+     * <p>不复用 {@link #splitPoemBody(List)}：后者按行累加，只有当前块已有内容时才
+     * 判断是否换块，单行本身超过上限时不做切分；而作者生平正是一整段长文本，
+     * 直接套用会生成远超上限的块。</p>
+     *
+     * <p>切点先从窗口尾部向前回退到最近的句末标点，避免一句话被劈成两段；回退不足
+     * 半个窗口时按上限硬切，防止标点紧贴窗口开头导致切出只有标点的碎片。每块都为
+     * 「姓名：」行预留长度，保证整块（含姓名行）仍不超过单块上限。</p>
+     *
+     * @param displayName 展示用姓名，已处理「佚名」兜底
+     * @param desc 作者生平原文
+     * @return 按原文顺序排列的正文片段，每段非空
+     */
+    private List<String> splitAuthorDesc(String displayName, String desc) {
+        // 姓名行与换行会一起进入块正文，预留后正文才不会把整块顶出上限
+        int headerCodePoints = "姓名：".codePointCount(0, "姓名：".length())
+                + displayName.codePointCount(0, displayName.length()) + 1;
+        int limit = Math.max(1, chunker.maxChars() - headerCodePoints);
+        List<String> pieces = new ArrayList<>();
+        int start = 0;
+        while (start < desc.length()) {
+            int remaining = desc.codePointCount(start, desc.length());
+            int end = desc.offsetByCodePoints(start, Math.min(limit, remaining));
+            if (end < desc.length()) {
+                int cut = sentenceEndBefore(desc, start, end);
+                // 只接受退回到窗口中点之后的切点，否则宁可硬切也不产生极短碎片
+                if (cut > start && cut - start >= (end - start) / 2) end = cut;
+            }
+            String piece = desc.substring(start, end).strip();
+            if (!piece.isEmpty()) pieces.add(piece);
+            start = end;
+        }
+        return pieces;
+    }
+
+    /**
+     * 从窗口尾部向前查找最近的句末标点，返回标点之后的下标。
+     *
+     * @param text 被切分文本
+     * @param start 窗口起点
+     * @param end 窗口终点（不含）
+     * @return 标点之后的下标；窗口内没有句末标点时返回 {@code end}
+     */
+    private int sentenceEndBefore(String text, int start, int end) {
+        for (int index = end - 1; index >= start; index--) {
+            char current = text.charAt(index);
+            if (current == '。' || current == '！' || current == '？' || current == '；') return index + 1;
+        }
+        return end;
     }
 
     /**

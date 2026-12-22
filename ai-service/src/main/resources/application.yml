@@ -246,7 +246,7 @@ identity:
 ai:
   # 知识文档上传、索引和管理链路验收完成后启用。
   knowledge:
-    enabled: ${AI_KNOWLEDGE_ENABLED:false}
+    enabled: ${AI_KNOWLEDGE_ENABLED:true}
     collection-name: ${MILVUS_KNOWLEDGE_COLLECTION:ai_knowledge_vectors_v1}
     # 分类白名单：管理端下拉选项由此返回，登记与修改都按它校验，避免自由填写导致过滤失效。
     categories:
@@ -256,6 +256,8 @@ ai:
       - notice
       - nutrition
       - tang-poetry
+      # 全唐诗作者数据集单独成类：作者条目与诗作内容不同，独立分类便于按类检索与过滤。
+      - tang-author
     chunk:
       max-chars: 500
       overlap-chars: 80

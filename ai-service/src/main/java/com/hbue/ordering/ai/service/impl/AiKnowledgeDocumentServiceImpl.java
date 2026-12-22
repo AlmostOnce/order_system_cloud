@@ -91,6 +91,9 @@ public class AiKnowledgeDocumentServiceImpl implements AiKnowledgeDocumentServic
             // 搜索会过滤非 READY 和旧版本片段，直到新版本索引完成。
             update.set(AiKnowledgeDocumentDO::getDocVersion, Math.addExact(version, 1))
                     .set(AiKnowledgeDocumentDO::getIndexStatus, "PENDING")
+                    .set(AiKnowledgeDocumentDO::getIndexProgress, 0)
+                    .set(AiKnowledgeDocumentDO::getChunkCount, 0)
+                    .set(AiKnowledgeDocumentDO::getChunkTotal, 0)
                     .set(AiKnowledgeDocumentDO::getRetryCount, 0).set(AiKnowledgeDocumentDO::getLastError, null);
         }
         try {
@@ -116,6 +119,9 @@ public class AiKnowledgeDocumentServiceImpl implements AiKnowledgeDocumentServic
         if (enabled) {
             // 重新启用必须重建：停用时向量已清理，旧块不可再被检索命中。
             update.set(AiKnowledgeDocumentDO::getIndexStatus, "PENDING")
+                    .set(AiKnowledgeDocumentDO::getIndexProgress, 0)
+                    .set(AiKnowledgeDocumentDO::getChunkCount, 0)
+                    .set(AiKnowledgeDocumentDO::getChunkTotal, 0)
                     .set(AiKnowledgeDocumentDO::getRetryCount, 0).set(AiKnowledgeDocumentDO::getLastError, null);
         }
         if (documents.update(null, update) != 1) {
@@ -195,7 +201,9 @@ public class AiKnowledgeDocumentServiceImpl implements AiKnowledgeDocumentServic
     private void clearCount(long id) {
         documents.update(null, new LambdaUpdateWrapper<AiKnowledgeDocumentDO>()
                 .eq(AiKnowledgeDocumentDO::getId, id).eq(AiKnowledgeDocumentDO::getEnabled, 0)
-                .set(AiKnowledgeDocumentDO::getChunkCount, 0));
+                .set(AiKnowledgeDocumentDO::getChunkCount, 0)
+                .set(AiKnowledgeDocumentDO::getChunkTotal, 0)
+                .set(AiKnowledgeDocumentDO::getIndexProgress, 0));
     }
 
     /** 将已取得的原件元数据写入台账。 */

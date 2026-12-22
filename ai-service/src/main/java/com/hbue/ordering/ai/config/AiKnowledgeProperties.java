@@ -6,7 +6,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /** 知识库独立配置。切块、索引批次与检索限制不改变菜单向量库参数。 */
 @Data
@@ -25,7 +27,22 @@ public class AiKnowledgeProperties {
      * 管理端下拉选项由此列表返回，登记与修改都按它校验。</p>
      */
     private List<String> categories = new ArrayList<>(
-            List.of("rule", "faq", "guide", "notice", "nutrition", "tang-poetry"));
+            List.of("rule", "faq", "guide", "notice", "nutrition", "tang-poetry", "tang-author"));
+    /**
+     * 分类编码对应的中文名称，只用于管理端展示。
+     *
+     * <p>编码是数据库存储值与 Milvus 过滤条件，必须保持稳定，不能直接拿中文当编码；
+     * 中文名称仅随分类白名单接口返回，前端下拉与列表展示都用它。新增分类时若忘记补
+     * 名称，接口会退回显示编码，不影响登记与检索。</p>
+     */
+    private Map<String, String> categoryLabels = new LinkedHashMap<>(Map.of(
+            "rule", "规则制度",
+            "faq", "常见问题",
+            "guide", "操作指南",
+            "notice", "通知公告",
+            "nutrition", "营养知识",
+            "tang-poetry", "唐诗",
+            "tang-author", "唐诗作者"));
     /** 文档切分参数。 */
     private Chunk chunk = new Chunk();
     /** 索引批次与租约参数。 */
@@ -41,11 +58,11 @@ public class AiKnowledgeProperties {
         private int minChars = 20;
         private int maxChunksPerDoc = 500;
         /**
-         * 结构化数据集（诗词 JSON）单篇允许的块数上限。
+         * 结构化数据集（诗词 JSON、作者 JSON）单篇允许的块数上限。
          *
          * <p>普通文档一份几百块已属异常，因此 {@link #maxChunksPerDoc} 保持 500 不变；
-         * 而诗词数据集一个文件通常包含上千首，按普通上限会被直接拒绝。
-         * 该上限只对识别为诗词数据集的 JSON 生效，不放宽普通文档与 PDF 的限制。</p>
+         * 而结构化数据集一个文件通常包含上千条，按普通上限会被直接拒绝。
+         * 该上限只对解析器识别为结构化数据集的 JSON 生效，不放宽普通文档与 PDF 的限制。</p>
          */
         private int maxChunksPerDataset = 20000;
     }

@@ -1,5 +1,6 @@
 package com.hbue.ordering.ai.service;
 
+import com.hbue.ordering.ai.dto.AiKnowledgeCategoryVO;
 import com.hbue.ordering.ai.dto.AiKnowledgeDocumentCreateRequest;
 import com.hbue.ordering.ai.dto.AiKnowledgeDocumentPageVO;
 import com.hbue.ordering.ai.dto.AiKnowledgeDocumentUpdateRequest;
@@ -38,14 +39,15 @@ public interface AiKnowledgeAdminService {
                                    Boolean enabled, int page, int size);
 
     /**
-     * 查询允许的知识分类白名单。
+     * 查询允许的知识分类白名单及展示名称。
      *
      * <p>管理端下拉选项必须与服务端校验同源，避免前端能选、后端拒收。
-     * 列表由配置 {@code ai.knowledge.categories} 提供，改配置即可扩展分类。</p>
+     * 列表由配置 {@code ai.knowledge.categories} 提供，名称由
+     * {@code ai.knowledge.category-labels} 提供；改配置即可扩展分类。</p>
      *
-     * @return 分类编码列表，顺序与配置一致
+     * @return 分类编码与中文名称，顺序与配置一致
      */
-    List<String> categories();
+    List<AiKnowledgeCategoryVO> categories();
 
     /**
      * 查询文档详情。

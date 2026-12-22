@@ -132,6 +132,10 @@ public interface AiKnowledgeDocumentMapper extends BaseMapper<AiKnowledgeDocumen
      * 手工补录的台账可能没有这些字段。任务只返回状态为 READY 的文档，处理中或已失败
      * 的文档由待处理扫描负责，避免同一篇文档被两条查询重复选中。</p>
      *
+     * <p>该注解 SQL 没有 {@code <script>} 标签，MyBatis 不会按 XML 解析，因此比较符
+     * 必须直接写 {@code <>}。写成 {@code &lt;&gt;} 会原样发给 MySQL，触发
+     * BadSqlGrammarException。</p>
+     *
      * @param schemaVersion 当前切分结构版本
      * @param embeddingModel 当前向量模型名
      * @param embeddingDimension 当前向量维度
@@ -141,9 +145,9 @@ public interface AiKnowledgeDocumentMapper extends BaseMapper<AiKnowledgeDocumen
     @Select("""
             SELECT * FROM ai_knowledge_document
             WHERE is_deleted = 0 AND enabled = 1 AND index_status = 'READY'
-              AND (index_schema_version IS NULL OR index_schema_version &lt;&gt; #{schemaVersion}
-                   OR embedding_model IS NULL OR embedding_model &lt;&gt; #{embeddingModel}
-                   OR embedding_dimension IS NULL OR embedding_dimension &lt;&gt; #{embeddingDimension})
+              AND (index_schema_version IS NULL OR index_schema_version <> #{schemaVersion}
+                   OR embedding_model IS NULL OR embedding_model <> #{embeddingModel}
+                   OR embedding_dimension IS NULL OR embedding_dimension <> #{embeddingDimension})
             ORDER BY id
             LIMIT #{limit}
             """)

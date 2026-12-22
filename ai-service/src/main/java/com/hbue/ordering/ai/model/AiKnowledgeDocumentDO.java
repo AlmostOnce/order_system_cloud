@@ -37,8 +37,12 @@ public class AiKnowledgeDocumentDO {
     private Integer enabled;
     /** PENDING、INDEXING、READY 或 FAILED。 */
     private String indexStatus;
-    /** 最近成功索引的块数。 */
+    /** 当前索引进度百分比，0-100；仅 INDEXING 期间有意义，成功固定 100。 */
+    private Integer indexProgress;
+    /** 已写入的文本块数量；INDEXING 期间随批次增长，成功后为最终块数。 */
     private Integer chunkCount;
+    /** 本次索引解析出的文本块总数，成功后与 chunkCount 一致。 */
+    private Integer chunkTotal;
     /** 最近成功使用的切分与元数据版本。 */
     private String indexSchemaVersion;
     /** 最近成功使用的向量模型名称。 */

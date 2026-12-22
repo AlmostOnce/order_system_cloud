@@ -1,5 +1,6 @@
 package com.hbue.ordering.ai.controller;
 
+import com.hbue.ordering.ai.dto.AiKnowledgeCategoryVO;
 import com.hbue.ordering.ai.dto.AiKnowledgeDocumentCreateRequest;
 import com.hbue.ordering.ai.dto.AiKnowledgeDocumentPageVO;
 import com.hbue.ordering.ai.dto.AiKnowledgeDocumentStatusRequest;
@@ -102,11 +103,11 @@ public class AiKnowledgeAdminController {
      * <p>管理端下拉选项取自此接口，与服务端登记校验同源：前端只能选白名单内的值，
      * 后端也按同一份配置拒绝未知分类，避免两侧规则各写一套后对不上。</p>
      *
-     * @return 分类编码列表
+     * @return 分类编码与中文名称列表
      */
     @GetMapping("/categories")
     @AuditCoverageExempt("分类白名单只读查询，不写入管理操作审计")
-    public ApiResponse<java.util.List<String>> categories() {
+    public ApiResponse<java.util.List<AiKnowledgeCategoryVO>> categories() {
         return ApiResponse.success(adminService.categories());
     }
 

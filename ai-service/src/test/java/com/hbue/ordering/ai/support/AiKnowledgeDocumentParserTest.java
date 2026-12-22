@@ -124,6 +124,65 @@ class AiKnowledgeDocumentParserTest {
         assertTrue(chunks.get(1).text().startsWith(lastLineOfFirst));
     }
 
+    /** 作者数据集按「一位作者一块」入库，姓名同时进入引用位置与块正文。 */
+    @Test
+    void parsesAuthorDatasetByAuthor() throws Exception {
+        var json = """
+                [
+                  {"id": 1, "name": "李白", "desc": "唐代诗人，字太白。"},
+                  {"id": 2, "name": "杜甫", "desc": "唐代诗人，字子美。"}
+                ]
+                """;
+        var chunks = parser.parse("json", stream(json));
+        assertEquals(2, chunks.size());
+        assertEquals("作者 · 李白", chunks.get(0).section());
+        // 姓名行必须在正文开头：检索命中的块自身要能说明生平属于谁
+        assertEquals("姓名：李白\n唐代诗人，字太白。", chunks.get(0).text());
+        assertEquals("作者 · 杜甫", chunks.get(1).section());
+        assertEquals(0, chunks.get(0).index());
+        assertEquals(1, chunks.get(1).index());
+    }
+
+    /** 生平超过单块上限时按句末标点切分，每块都带姓名行且不把句子劈成两段。 */
+    @Test
+    void splitsLongAuthorDescBySentence() throws Exception {
+        var smallParser = new AiKnowledgeDocumentParser(new AiKnowledgeTextChunker(40, 10, 1, 10));
+        String desc = "初唐四杰之一，少年成名。曾任沛王李贤府修撰。因作檄文被贬，后客死他乡。诗文以骈文见长。";
+        var json = "[{\"name\": \"王勃\", \"desc\": \"" + desc + "\"}]";
+        var chunks = smallParser.parse("json", stream(json));
+        assertTrue(chunks.size() > 1);
+        for (var chunk : chunks) {
+            assertTrue(chunk.text().startsWith("姓名：王勃\n"));
+            // 切点回退到句号之后，保证每块都以完整句子结尾
+            assertTrue(chunk.text().endsWith("。"));
+        }
+    }
+
+    /** 问答数组没有 name 与 desc，不能被作者分支误伤，仍按元素下标展开。 */
+    @Test
+    void keepsQaJsonAsGeneric() throws Exception {
+        var json = """
+                [{"question": "食堂几点开门", "answer": "早上七点"}]
+                """;
+        var chunks = parser.parse("json", stream(json));
+        assertEquals(1, chunks.size());
+        assertEquals("[0]", chunks.get(0).section());
+    }
+
+    /** 作者条目超过数据集块数上限时必须整体拒绝，不能只写入一部分。 */
+    @Test
+    void rejectsOversizedAuthorDataset() {
+        var tinyParser = new AiKnowledgeDocumentParser(new AiKnowledgeTextChunker(100, 10, 1, 10), 2);
+        var json = """
+                [{"name": "甲", "desc": "生平一。"},
+                 {"name": "乙", "desc": "生平二。"},
+                 {"name": "丙", "desc": "生平三。"}]
+                """;
+        var failure = assertThrows(IllegalArgumentException.class,
+                () -> tinyParser.parse("json", stream(json)));
+        assertTrue(failure.getMessage().contains("超过上限"));
+    }
+
     /**
      * 将字符串按 UTF-8 包装成解析器输入流。
      *
