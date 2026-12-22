@@ -1,6 +1,7 @@
 package com.hbue.ordering.ai.service.impl;
 
 import com.hbue.ordering.ai.dto.AiChatResponse;
+import com.hbue.ordering.ai.dto.AiKnowledgeSearchHit;
 import com.hbue.ordering.ai.dto.AiMessageOutboxCommand;
 import com.hbue.ordering.ai.mapper.AiSceneConfigMapper;
 import com.hbue.ordering.ai.model.AiSceneConfigDO;
@@ -31,6 +32,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -281,6 +283,46 @@ class AiChatServiceImplTest {
     }
 
     /**
+     * 古诗场景：检索未命中时不拒答，仍按通用知识回答。
+     *
+     * <p>与帮助中心的差别就在这里：帮助中心没有依据必须固定拒答，古诗场景允许模型用
+     * 常识作答。测试同时固定两个分类的检索调用，防止后续把分类过滤改成全分类检索。</p>
+     */
+    @Test
+    void poetrySceneAnswersByCommonKnowledgeWhenNoHits() {
+        var scene = AiScene.POETRY;
+        AiSceneConfigDO config = new AiSceneConfigDO();
+        config.setEnabled(1);
+        when(sceneConfigMapper.selectBySceneCode(scene.getCode())).thenReturn(config);
+        when(promptTemplateService.requireActive(scene))
+                .thenReturn(new AiPromptTemplateService.ActivePrompt("poetry", 1, "古诗提示"));
+        var poetryReservation = new AiQuotaService.QuotaReservation(
+                7L, scene.getCode(), LocalDate.now(), 800);
+        when(quotaService.reserve(7L, scene.getCode())).thenReturn(poetryReservation);
+        var knowledge = mock(AiKnowledgeSearchService.class);
+        when(knowledge.isAvailable()).thenReturn(true);
+        when(knowledge.search(anyString(), any(), any(), eq("tang-poetry"))).thenReturn(List.of());
+        when(knowledge.search(anyString(), any(), any(), eq("tang-author"))).thenReturn(List.of());
+        when(chatGateway.call(anyList(), any(AiChatGateway.CallContext.class), anyList()))
+                .thenReturn(new AiChatGateway.Result(
+                        answer("《静夜思》通常认为是李白所作。"), "ollama", "qwen2.5:1.5b"));
+        var service = new AiChatServiceImpl(chatGateway, sceneConfigMapper, promptTemplateService, quotaService,
+                concurrencyLimiter, metrics, inputGuard, invocationLogService, modelCatalog, conversationMemory,
+                outboxService, toolProvider, mock(AiMenuCardResolver.class), knowledge);
+
+        AiChatResponse response = service.chat(7L, "静夜思是谁写的", "conv-1", scene.getCode());
+
+        assertEquals(scene.getCode(), response.scene());
+        assertTrue(response.answer().contains("静夜思"));
+        // 未命中也要真正调用模型，并回显实际生效的提供方与模型。
+        verify(chatGateway).call(anyList(), any(AiChatGateway.CallContext.class), anyList());
+        assertEquals("ollama", response.provider());
+        // 古诗场景不装配业务工具，避免菜单、订单等实时工具进入无关对话。
+        verify(toolProvider, never()).toolBinding(anyLong(), anyString(), anyString());
+        verify(quotaService, never()).release(any());
+    }
+
+    /**
      * 工具在模型调用期间写入候选，回答结束后使用回查结果填充响应。
      * 回查器替身独立于商品服务，验证编排传递的是本轮候选。
      */
@@ -377,6 +419,83 @@ class AiChatServiceImplTest {
 
         assertEquals(AiScene.ASSISTANT.getCode(), response.scene());
         verify(quotaService).reserve(7L, AiScene.ASSISTANT.getCode());
+    }
+
+    /**
+     * 古诗场景：问题点名作者时只保留该作者的片段，去掉同题的其他作者。
+     */
+    @Test
+    void poetrySceneKeepsSpecifiedAuthorOnly() {
+        var knowledge = mock(AiKnowledgeSearchService.class);
+        when(knowledge.isAvailable()).thenReturn(true);
+        when(knowledge.search(anyString(), any(), any(), eq("tang-poetry"))).thenReturn(List.of(
+                poemHit(11L, "《将进酒》 · 李白 · 古体", 0.92),
+                poemHit(12L, "《将进酒》 · 李贺 · 古体", 0.90)));
+        when(knowledge.search(anyString(), any(), any(), eq("tang-author"))).thenReturn(List.of());
+        when(chatGateway.call(anyList(), any(AiChatGateway.CallContext.class), anyList()))
+                .thenReturn(new AiChatGateway.Result(answer("君不见黄河之水天上来。"), "ollama", "qwen2.5:1.5b"));
+        var service = poetryService(knowledge);
+
+        AiChatResponse response = service.chat(7L, "背李白的将进酒", "conv-1", AiScene.POETRY.getCode());
+
+        // 来源由服务端追加，出现李白而不出现李贺即说明另一作者的片段没有进入上下文。
+        assertTrue(response.answer().contains("李白"));
+        assertFalse(response.answer().contains("李贺"));
+    }
+
+    /**
+     * 古诗场景：同题多作者且问题未点名作者时反问，不调用模型、不产生 token。
+     */
+    @Test
+    void poetrySceneAsksAuthorWhenSameTitleHasTwoAuthors() {
+        var knowledge = mock(AiKnowledgeSearchService.class);
+        when(knowledge.isAvailable()).thenReturn(true);
+        when(knowledge.search(anyString(), any(), any(), eq("tang-poetry"))).thenReturn(List.of(
+                poemHit(11L, "《将进酒》 · 李白 · 古体", 0.92),
+                poemHit(12L, "《将进酒》 · 李贺 · 古体", 0.90)));
+        when(knowledge.search(anyString(), any(), any(), eq("tang-author"))).thenReturn(List.of());
+        var service = poetryService(knowledge);
+
+        AiChatResponse response = service.chat(7L, "背诵将进酒", "conv-1", AiScene.POETRY.getCode());
+
+        assertTrue(response.answer().contains("请告诉我"));
+        assertTrue(response.answer().contains("李白"));
+        assertTrue(response.answer().contains("李贺"));
+        verifyNoInteractions(chatGateway);
+        verify(quotaService).settle(any(AiQuotaService.QuotaReservation.class), eq(0L));
+        verify(quotaService, never()).release(any());
+    }
+
+    /**
+     * 构造一条诗作检索片段；引用位置使用解析器固定格式「《诗题》 · 作者 · 体裁」。
+     *
+     * @param docId   知识文档编号
+     * @param section 引用位置
+     * @param score   相似度
+     * @return 检索片段
+     */
+    private AiKnowledgeSearchHit poemHit(long docId, String section, double score) {
+        return new AiKnowledgeSearchHit(docId, "file-key-" + docId, "test", "tang-poetry",
+                section, 0, "诗句正文", "2026-12-22", score);
+    }
+
+    /**
+     * 装配启用中的古诗场景与通用桩，返回被测服务。
+     *
+     * @param knowledge 知识检索桩
+     * @return 古诗场景的对话服务
+     */
+    private AiChatServiceImpl poetryService(AiKnowledgeSearchService knowledge) {
+        AiSceneConfigDO config = new AiSceneConfigDO();
+        config.setEnabled(1);
+        when(sceneConfigMapper.selectBySceneCode(AiScene.POETRY.getCode())).thenReturn(config);
+        when(promptTemplateService.requireActive(AiScene.POETRY))
+                .thenReturn(new AiPromptTemplateService.ActivePrompt("poetry", 2, "古诗提示"));
+        when(quotaService.reserve(7L, AiScene.POETRY.getCode())).thenReturn(
+                new AiQuotaService.QuotaReservation(7L, AiScene.POETRY.getCode(), LocalDate.now(), 800));
+        return new AiChatServiceImpl(chatGateway, sceneConfigMapper, promptTemplateService, quotaService,
+                concurrencyLimiter, metrics, inputGuard, invocationLogService, modelCatalog, conversationMemory,
+                outboxService, toolProvider, mock(AiMenuCardResolver.class), knowledge);
     }
 
     /**

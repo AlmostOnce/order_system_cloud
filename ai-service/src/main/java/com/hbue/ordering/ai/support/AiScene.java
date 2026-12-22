@@ -1,5 +1,6 @@
 package com.hbue.ordering.ai.support;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -7,8 +8,16 @@ import java.util.Optional;
  *
  * <p>场景编码同时作为 {@code ai_scene_config.scene_code} 与 Prompt 模板的 {@code code}，
  * 业务入口和服务端配置使用同一个值，避免出现「开关配了一个名字、Prompt 用了另一个
- * 名字」导致运行时明明启用了却取不到模板的问题。当前 P0-1 只提供智能点餐助手的
- * 单轮对话基础链路，其它设计场景在对应业务接口落地时再登记。</p>
+ * 名字」导致运行时明明启用了却取不到模板的问题。</p>
+ *
+ * <p>每个场景除编码与显示名外，还携带两条服务端策略，调用方不得由客户端参数改变：</p>
+ *
+ * <ul>
+ *   <li><b>知识检索方式</b>（{@link KnowledgeMode}）：不检索 / 强制检索且无依据拒答 /
+ *       先检索、未命中再按通用知识回答；</li>
+ *   <li><b>是否装配只读业务工具</b>：菜单、购物车、订单等工具只对点餐助手开放，
+ *       帮助中心与古诗场景不查业务数据，避免无关工具污染回答。</li>
+ * </ul>
  *
  * @author order-system
  * @date 2026-12-17
@@ -16,12 +25,45 @@ import java.util.Optional;
 public enum AiScene {
 
     /**
-     * 智能点餐助手。当前仅支持无工具的单轮基础对话，工具调用与多轮记忆尚未接入。
+     * 智能点餐助手。不检索知识库，依靠 Prompt 与只读业务工具查询实时数据。
      */
-    ASSISTANT("assistant", "智能点餐助手"),
+    ASSISTANT("assistant", "智能点餐助手", KnowledgeMode.NONE, List.of(), true),
 
     /** 帮助中心规则问答，服务端先检索知识文档。 */
-    HELP_CENTER("help_center", "帮助中心");
+    HELP_CENTER("help_center", "帮助中心", KnowledgeMode.REQUIRED, List.of(), false),
+
+    /**
+     * 古诗赏析与问答。
+     *
+     * <p>先检索诗词与诗人小传两类知识，再按作者一致、诗作优先、同篇限块收敛；命中就把
+     * 片段作为唯一事实依据并给出来处。同一诗题存在多个作者且问题没有点名作者时，直接
+     * 反问作者而不调用模型，避免模型在两个版本之间串作者。未命中时允许模型按通用文学
+     * 常识回答，但必须在提示词层面约束「不得杜撰诗句、篇目与作者生平」。知识库整体
+     * 不可用时同样降级为常识回答，不阻断对话。</p>
+     */
+    POETRY("poetry", "古诗赏析", KnowledgeMode.OPTIONAL,
+            List.of("tang-poetry", "tang-author"), false);
+
+    /**
+     * 场景与知识库的关系。
+     */
+    public enum KnowledgeMode {
+
+        /**
+         * 不检索知识库，模型只依据 Prompt 与工具结果回答。
+         */
+        NONE,
+
+        /**
+         * 强制检索：知识库不可用时直接失败，检索为空时固定拒答，绝不调用模型编造。
+         */
+        REQUIRED,
+
+        /**
+         * 可选检索：先检索并优先引用检索结果；未命中或检索不可用时降级为通用回答。
+         */
+        OPTIONAL
+    }
 
     /**
      * 稳定场景编码，写入数据库与调用日志。
@@ -34,14 +76,40 @@ public enum AiScene {
     private final String label;
 
     /**
+     * 知识检索方式；决定调用模型前是否检索以及检索失败/为空时的行为。
+     */
+    private final KnowledgeMode knowledgeMode;
+
+    /**
+     * 检索限定的知识分类编码；为空表示不限分类（按检索方式决定是否检索）。
+     *
+     * <p>分类编码与 {@code ai_knowledge_document.category} 一致，来源于知识库分类白名单，
+     * 不在本枚举里维护展示名，避免与服务端配置出现两份分类清单。</p>
+     */
+    private final List<String> knowledgeCategories;
+
+    /**
+     * 是否装配只读业务工具；只有需要查询菜单、购物车、订单等实时数据的场景才为真。
+     */
+    private final boolean businessToolsEnabled;
+
+    /**
      * 创建场景枚举。
      *
-     * @param code  稳定场景编码
-     * @param label 中文显示名
+     * @param code                  稳定场景编码
+     * @param label                 中文显示名
+     * @param knowledgeMode         知识检索方式
+     * @param knowledgeCategories   检索限定的分类编码，空列表表示不限分类
+     * @param businessToolsEnabled  是否装配只读业务工具
      */
-    AiScene(String code, String label) {
+    AiScene(String code, String label, KnowledgeMode knowledgeMode,
+            List<String> knowledgeCategories, boolean businessToolsEnabled) {
         this.code = code;
         this.label = label;
+        this.knowledgeMode = knowledgeMode;
+        // 分类编码会进入向量检索过滤条件，统一去空白并做不可变拷贝，防止调用方修改枚举状态。
+        this.knowledgeCategories = List.copyOf(knowledgeCategories);
+        this.businessToolsEnabled = businessToolsEnabled;
     }
 
     /**
@@ -60,6 +128,33 @@ public enum AiScene {
      */
     public String getLabel() {
         return label;
+    }
+
+    /**
+     * 获取知识检索方式。
+     *
+     * @return 检索方式，不为空
+     */
+    public KnowledgeMode getKnowledgeMode() {
+        return knowledgeMode;
+    }
+
+    /**
+     * 获取检索限定的知识分类编码。
+     *
+     * @return 不可变分类列表；空列表表示不限分类
+     */
+    public List<String> getKnowledgeCategories() {
+        return knowledgeCategories;
+    }
+
+    /**
+     * 判断本场景是否装配只读业务工具。
+     *
+     * @return 需要业务工具时为真
+     */
+    public boolean isBusinessToolsEnabled() {
+        return businessToolsEnabled;
     }
 
     /**

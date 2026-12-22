@@ -18,6 +18,7 @@
 | 业务只读工具（`@Tool`） | ✅ | 五个只读工具 `searchMenu` / `getMyRecentOrders` / `getCartSummary` / `getMyCoupons` / `getOpenWindows`，经 Spring AI `ToolCallingAdvisor` 执行；以当前登录用户身份透传 JWT，用户 ID 只从 JWT 解析，模型参数一律视为不可信并做范围夹取与脱敏；每次调用写 `ai_db.ai_tool_call_log`（只记工具名、参数摘要、耗时、状态与错误码）。带参工具入参声明为 `Object` 并做归一化，容忍小模型把字符串/整数填成对象或数组 |
 | 输入防护 | ✅ | 长度上限（按 Unicode 码点）、手机号掩码、`<user_input>` 数据边界与固定安全说明 |
 | 场景开关 | ✅ | `ai_scene_config.enabled`；关闭后直接 503，不调用模型。对话请求可带 `scene` 选择已登记场景，默认 `assistant`，未知编码按输入错误拒绝 |
+| 古诗场景 | ✅ | `scene=poetry`：先检索 `tang-poetry` 与 `tang-author`，再收敛为「作者一致 → 诗作优先 → 同篇最多两块」；同题多作者且问题未点名作者时直接反问不调模型；Prompt v2 要求背诵类逐字复制片段、作者不符不得使用；命中才附来源，未命中降级为通用知识回答且不装配业务工具。**仅完成源码与单测，未运行 Maven，未做运行期验证** |
 | Prompt 版本化 | ✅ | `ai_prompt_template`，按 `status=ACTIVE` 且 `version` 最大者读取，版本号写入调用日志；已增短 TTL 内存缓存（默认 30s，启用新版本事务提交后主动失效）与模板变量白名单校验 |
 | 反馈接口与管理汇总 | ✅ | `POST /api/ai/feedback`（赞 1 / 踩 -1 + 可选原因，归属与成功状态校验、并发重复提交幂等更新）；`GET /api/ai/admin/feedback/summary`（`SYSTEM_ADMIN` 专属，按场景/提供方/模型/时间窗聚合负面率与 Top 10 负面原因）；对话响应 `invocationId` 关联调用审计主键（**2026-12-21 完成源码与单测，待授权运行 Maven**） |
 | 配置管理接口 | ✅ | `SYSTEM_ADMIN` 可查询场景、启停场景、查看 Prompt 版本、新建 DRAFT 版本并启用；启用时锁定场景配置行串行化，归档旧 ACTIVE 后再激活目标版本；Prompt 正文不入审计流水与日志 |
@@ -366,8 +367,8 @@ Spring AI 的自带重试已经关闭（`spring.ai.retry.max-attempts=1`、OpenA
 
 | 表 | 用途 | 当前状态 |
 |---|---|---|
-| `ai_scene_config` | 场景编码、启停开关 | 种子行 `assistant`（enabled=1） |
-| `ai_prompt_template` | Prompt 名称、版本、正文、状态 | 种子行 `assistant` v1（ACTIVE） |
+| `ai_scene_config` | 场景编码、启停开关 | 种子行 `assistant`、`poetry`（enabled=1），`help_center`（enabled=0，待索引验收后启用） |
+| `ai_prompt_template` | Prompt 名称、版本、正文、状态 | 种子行 `assistant` v2、`poetry` v2、`help_center` v1（ACTIVE） |
 | `ai_invocation_log` | 模型调用事实：场景、模型、Prompt 版本、token、耗时、状态、请求 ID | 空表，运行时写入 |
 | `ai_feedback` | 用户对回答的赞/踩与原因 | 预建表，接口待后续实现 |
 | `ai_vector_document` | 菜单向量登记：集合、来源类型与来源 ID、文档 ID、内容 hash、模型、维度、schema 版本 | V2 已执行；运行时写入 |

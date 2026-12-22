@@ -20,6 +20,7 @@ import com.hbue.ordering.ai.service.AiToolProvider;
 import com.hbue.ordering.ai.service.AiMenuCardResolver;
 import com.hbue.ordering.ai.service.AiKnowledgeSearchService;
 import com.hbue.ordering.ai.support.AiKnowledgeReferences;
+import com.hbue.ordering.ai.support.AiPoetryKnowledge;
 import com.hbue.ordering.ai.support.AiReplyCards;
 import com.hbue.ordering.ai.model.AiTokenUsage;
 import com.hbue.ordering.ai.support.AiErrorCode;
@@ -38,8 +39,11 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -76,6 +80,14 @@ public class AiChatServiceImpl implements AiChatService {
      * 日志对象。只记录场景、模型、token、耗时与异常类型，不记录用户输入或回答正文。
      */
     private static final Logger log = LoggerFactory.getLogger(AiChatServiceImpl.class);
+
+    /**
+     * 可选检索场景单个分类的召回条数，与知识库默认 top-k 保持一致。
+     *
+     * <p>古诗场景要同时覆盖诗词与诗人小传两个分类，而检索接口按单一分类过滤，
+     * 因此按分类分别召回后合并；合并结果再按该上限截断，避免参考片段翻倍推高 token 成本。</p>
+     */
+    private static final int OPTIONAL_KNOWLEDGE_TOP_K = 5;
 
     /**
      * 模型调用网关：按提供方熔断、对瞬时失败重试，并按降级链切换主备模型。
@@ -259,13 +271,14 @@ public class AiChatServiceImpl implements AiChatService {
         try {
             // 4. 取启用中的 Prompt；取不到就不发起模型调用，避免产生无法追溯版本的消费。
             AiPromptTemplateService.ActivePrompt prompt = promptTemplateService.requireActive(scene);
-            // 4.1 帮助中心先强制检索知识库；助手场景装配本轮只读工具（无令牌时不提供工具）。
-            var knowledgeHits = scene == AiScene.HELP_CENTER
-                    ? requireKnowledgeHits(guardedInput)
-                    : List.<AiKnowledgeSearchHit>of();
-            AiToolProvider.ToolBinding binding = scene == AiScene.HELP_CENTER
-                    ? new AiToolProvider.ToolBinding(List.of(), new AiReplyCards())
-                    : resolveToolBinding(userId, scene.getCode(), authorization);
+            // 4.1 场景策略决定调用模型前是否检索知识库：
+            //     帮助中心强制检索、无依据拒答；古诗场景先检索诗词与诗人知识、未命中再按常识回答；
+            //     助手场景不检索，实时数据交给只读工具。
+            List<AiKnowledgeSearchHit> knowledgeHits = resolveKnowledgeHits(scene, guardedInput);
+            // 业务工具只对点餐助手开放：帮助中心与古诗场景不查菜单、购物车与订单，避免无关数据入模。
+            AiToolProvider.ToolBinding binding = scene.isBusinessToolsEnabled()
+                    ? resolveToolBinding(userId, scene.getCode(), authorization)
+                    : new AiToolProvider.ToolBinding(List.of(), new AiReplyCards());
             List<ToolCallback> toolCallbacks = binding.callbacks();
             String systemPrompt = inputGuard.systemPrompt(prompt.content());
             if (!toolCallbacks.isEmpty()) {
@@ -283,16 +296,17 @@ public class AiChatServiceImpl implements AiChatService {
             //    sessionId 为 null，本轮按无上下文继续，但对话标识依然用于展示侧关联。
             String conversationId = resolveConversationId(requestedConversationId);
             String sessionId = conversationMemory.openSession(userId, scene.getCode(), conversationId);
-            if (scene == AiScene.HELP_CENTER && knowledgeHits.isEmpty()) {
-                // 无依据时直接返回固定答复，不调用模型，结算零 token。
-                String refusal = "未在知识库中找到相关依据，请联系人工客服。";
+            // 5.1 固定答复不调用模型、结算零 token：强制检索场景无依据必须拒答，
+            //     古诗场景同题多作者且问题未指定作者时反问，避免模型在两个版本间串作者。
+            String fixedAnswer = resolveFixedAnswer(scene, knowledgeHits, guardedInput);
+            if (fixedAnswer != null) {
                 quotaService.settle(reservation, 0);
                 settled = true;
-                if (onText != null) onText.accept(refusal);
-                conversationMemory.appendTurn(sessionId, userId, inputGuard.wrapForModel(guardedInput), refusal);
+                if (onText != null) onText.accept(fixedAnswer);
+                conversationMemory.appendTurn(sessionId, userId, inputGuard.wrapForModel(guardedInput), fixedAnswer);
                 outboxService.enqueueTurn(new AiMessageOutboxCommand(conversationId, userId, guardedInput,
-                        refusal, scene.getCode(), "knowledge", 0, 0));
-                return new AiChatResponse(scene.getCode(), conversationId, refusal, "knowledge", "none",
+                        fixedAnswer, scene.getCode(), "knowledge", 0, 0));
+                return new AiChatResponse(scene.getCode(), conversationId, fixedAnswer, "knowledge", "none",
                         prompt.version(), 0, 0, 0, 0, null, List.of());
             }
             List<AiMemoryMessage> history = sessionId == null
@@ -465,6 +479,105 @@ public class AiChatServiceImpl implements AiChatService {
             throw new BusinessException(AiErrorCode.INVALID_INPUT, "知识库检索输入不合法");
         } catch (RuntimeException exception) {
             throw new BusinessException(AiErrorCode.VECTOR_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 按场景策略准备本轮的知识参考片段。
+     *
+     * <p>三种策略的差别是成本与可信度的取舍，不能由客户端选择：</p>
+     *
+     * <ul>
+     *   <li>{@code NONE}：不检索，不做任何向量库访问；</li>
+     *   <li>{@code REQUIRED}：检索不可用或结果为空都不得出答案，避免编造规则；</li>
+     *   <li>{@code OPTIONAL}：尽力检索，失败或为空时降级为通用回答，保证对话不中断。</li>
+     * </ul>
+     *
+     * @param scene 已校验的场景
+     * @param query 已做输入防护的问题
+     * @return 命中的片段；{@code NONE} 与降级的可选检索返回空列表，不为 {@code null}
+     */
+    private List<AiKnowledgeSearchHit> resolveKnowledgeHits(AiScene scene, String query) {
+        return switch (scene.getKnowledgeMode()) {
+            case NONE -> List.of();
+            case REQUIRED -> requireKnowledgeHits(query);
+            case OPTIONAL -> searchOptionalKnowledge(query, scene.getKnowledgeCategories());
+        };
+    }
+
+    /**
+     * 判断本轮是否直接返回固定答复而不调用模型。
+     *
+     * <p>两种固定答复有共同的目的：模型在信息不足时一定会「补」，补出来的就是编造。
+     * 强制检索场景没有依据时补的是规则，古诗同题多作者时补的是另一位作者的诗句，
+     * 两种错误都比「多问一句」更糟，因此都在调用前拦下，结算零 token。</p>
+     *
+     * @param scene 已校验的场景
+     * @param hits  本轮收敛后的检索片段
+     * @param query 已做输入防护的问题
+     * @return 固定答复正文；不需要固定答复时返回 {@code null}
+     */
+    private String resolveFixedAnswer(AiScene scene, List<AiKnowledgeSearchHit> hits, String query) {
+        if (scene.getKnowledgeMode() == AiScene.KnowledgeMode.REQUIRED && hits.isEmpty()) {
+            return "未在知识库中找到相关依据，请联系人工客服。";
+        }
+        if (scene == AiScene.POETRY) {
+            // 同题多作者且问题未点名作者时反问；问题已点名作者时该诗题的片段已被收敛到一位作者。
+            return AiPoetryKnowledge.clarificationQuestion(hits, query).orElse(null);
+        }
+        return null;
+    }
+
+    /**
+     * 可选检索：先按场景限定的分类召回，检索不可用或异常时降级为空结果。
+     *
+     * <p>降级而不是失败，是因为这类场景的问题本身可以用通用知识回答：向量库短暂不可用
+     * 时让用户拿到不带出处的答案，比直接 503 更可用；因此这里只记日志不含用户输入正文，
+     * 也不把底层异常文本透传给调用方。</p>
+     *
+     * <p>检索接口一次只接受一个分类，而古诗场景同时覆盖诗词与诗人小传，所以逐分类召回后
+     * 合并：同篇同块只保留相似度更高的一条，最终按相似度倒序截断到单个分类的召回上限，
+     * 保证参考片段的规模与单分类检索一致。合并后再交给 {@link AiPoetryKnowledge#refine}
+     * 做作者一致、诗作优先与同篇限块收敛，避免同题异作者与诗人小传进入上下文。</p>
+     *
+     * @param query      已做输入防护的问题
+     * @param categories 场景限定的分类编码；空列表表示不限分类
+     * @return 收敛后的片段，按相似度排序，可能为空
+     */
+    private List<AiKnowledgeSearchHit> searchOptionalKnowledge(String query, List<String> categories) {
+        if (!knowledgeSearch.isAvailable()) {
+            log.warn("知识库未启用，场景降级为通用回答，categories={}", categories);
+            return List.of();
+        }
+        try {
+            if (categories.isEmpty()) {
+                return AiPoetryKnowledge.refine(
+                        knowledgeSearch.search(query, OPTIONAL_KNOWLEDGE_TOP_K, null, null), query);
+            }
+            Map<String, AiKnowledgeSearchHit> merged = new LinkedHashMap<>();
+            for (String category : categories) {
+                for (AiKnowledgeSearchHit hit : knowledgeSearch.search(
+                        query, OPTIONAL_KNOWLEDGE_TOP_K, null, category)) {
+                    // 以「文档编号 + 块序号」作为唯一键：同一段文本可能同时命中多个分类的查询，
+                    // 保留分数更高的那条，避免同一段内容在上下文里重复出现。
+                    merged.merge(hit.kbDocId() + ":" + hit.chunkIndex(), hit,
+                            (left, right) -> left.score() >= right.score() ? left : right);
+                }
+            }
+            List<AiKnowledgeSearchHit> ordered = merged.values().stream()
+                    .sorted(Comparator.comparingDouble(AiKnowledgeSearchHit::score).reversed())
+                    .limit(OPTIONAL_KNOWLEDGE_TOP_K)
+                    .toList();
+            return AiPoetryKnowledge.refine(ordered, query);
+        } catch (IllegalArgumentException exception) {
+            // 输入已过防护，走到这里说明检索参数或分类编码配置有问题；降级并留下可排查日志。
+            log.warn("知识检索参数不合法，场景降级为通用回答，categories={}", categories);
+            return List.of();
+        } catch (RuntimeException exception) {
+            // 只记录异常类型，避免把向量库地址或提供方响应体写进日志。
+            log.warn("知识检索失败，场景降级为通用回答，categories={}，exceptionType={}",
+                    categories, exception.getClass().getSimpleName());
+            return List.of();
         }
     }
 
