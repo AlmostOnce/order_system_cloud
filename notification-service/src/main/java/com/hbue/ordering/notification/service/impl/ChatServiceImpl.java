@@ -487,6 +487,69 @@ public class ChatServiceImpl extends ServiceImpl<ChatConversationMapper, ChatCon
     }
 
     /**
+     * 清空某顾客在通知侧的 AI 展示会话与消息。
+     *
+     * <p>先锁会话行再删除，与 AI 投递写入互斥；会话不存在时直接返回 0，保证重复调用幂等。</p>
+     *
+     * @param customerId 归属顾客内部编号
+     * @return 删除的会话数量
+     */
+    @Transactional
+    public int clearAiHistory(long customerId) {
+        var c = conversations.byTypeCustomer(CONVERSATION_TYPE_AI, customerId);
+        if (c == null) {
+            return 0;
+        }
+        var locked = conversations.lock(c.getConversationUuid());
+        if (locked == null) {
+            return 0;
+        }
+        return deleteAiConversation(locked);
+    }
+
+    /**
+     * 分批清理超过留存期的 AI 会话，不影响订单聊天。
+     *
+     * <p>只按 AI 会话最近消息时间判断过期；每批限制数量，避免单轮持有过多行锁。</p>
+     *
+     * @param cutoff 留存截止时间
+     * @param limit  单批上限
+     * @return 清理的会话数量
+     */
+    @Transactional
+    public int purgeExpiredAiHistory(java.time.LocalDateTime cutoff, int limit) {
+        if (cutoff == null || limit <= 0) {
+            return 0;
+        }
+        var expired = conversations.expiredAi(cutoff, limit);
+        int removed = 0;
+        for (ChatConversationDO row : expired) {
+            if (row == null) {
+                continue;
+            }
+            var locked = conversations.lock(row.getConversationUuid());
+            if (locked != null) {
+                removed += deleteAiConversation(locked);
+            }
+        }
+        return removed;
+    }
+
+    /**
+     * 删除一个 AI 会话及其消息、阅读水位、待投递事件与会话行。
+     *
+     * @param conversation 已加锁的 AI 会话
+     * @return 删除的会话数量（1）
+     */
+    private int deleteAiConversation(ChatConversationDO conversation) {
+        messages.deleteByConversation(conversation.getId());
+        messages.deleteReadState(conversation.getId());
+        outbox.deleteByConversationUuid(conversation.getConversationUuid());
+        conversations.deleteById(conversation.getId());
+        return 1;
+    }
+
+    /**
      * 判断是否为 AI 助手会话。
      *
      * @param row 会话记录

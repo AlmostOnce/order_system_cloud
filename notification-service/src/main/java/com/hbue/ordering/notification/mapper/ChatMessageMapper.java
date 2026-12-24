@@ -75,4 +75,22 @@ public interface ChatMessageMapper extends BaseMapper<ChatMessageDO> {
             <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach></script>
             """)
     List<ChatMessageDO> revoked(@Param("cid") long cid, @Param("ids") List<String> ids);
+
+    /**
+     * 删除指定会话的全部消息，供清空 AI 历史与留存清理使用。
+     *
+     * @param cid 会话内部主键
+     * @return 删除行数
+     */
+    @Delete("DELETE FROM chat_messages WHERE conversation_id=#{cid}")
+    int deleteByConversation(@Param("cid") long cid);
+
+    /**
+     * 删除指定会话的全部已读水位，避免会话清理后残留孤立水位。
+     *
+     * @param cid 会话内部主键
+     * @return 删除行数
+     */
+    @Delete("DELETE FROM chat_read_state WHERE conversation_id=#{cid}")
+    int deleteReadState(@Param("cid") long cid);
 }

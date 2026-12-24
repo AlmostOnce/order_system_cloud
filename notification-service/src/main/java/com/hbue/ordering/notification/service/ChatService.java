@@ -90,4 +90,25 @@ public interface ChatService extends IService<ChatConversationDO> {
      * @param request    本轮内容与元数据
      */
     void appendAiTurn(long customerId, AiChatTurnRequest request);
+
+    /**
+     * 清空某顾客在通知侧的 AI 展示会话与消息。
+     *
+     * <p>同时删除消息、已读水位、待投递事件与会话行；会话不存在时幂等返回 0。</p>
+     *
+     * @param customerId 归属顾客内部编号
+     * @return 删除的 AI 会话数量（0 或 1）
+     */
+    int clearAiHistory(long customerId);
+
+    /**
+     * 清理最近消息时间早于截止时间的 AI 助手会话与消息。
+     *
+     * <p>供定时留存清理任务分批调用；只处理 AI 会话，不影响订单聊天。</p>
+     *
+     * @param cutoff 留存截止时间
+     * @param limit  单批上限
+     * @return 清理的 AI 会话数量
+     */
+    int purgeExpiredAiHistory(java.time.LocalDateTime cutoff, int limit);
 }

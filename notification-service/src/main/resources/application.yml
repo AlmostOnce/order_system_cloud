@@ -4,6 +4,10 @@ notification:
   chat:
     # 开发库已执行V2聊天迁移；可设为false关闭聊天，保留消息数据及原订单通知。
     enabled: ${NOTIFICATION_CHAT_ENABLED:true}
+    # AI 助手展示会话留存天数（与 AI 服务会话 TTL 一致）与定时清理 cron。
+    ai-retention-days: ${NOTIFICATION_CHAT_AI_RETENTION_DAYS:7}
+    ai-retention-cron: ${NOTIFICATION_CHAT_AI_RETENTION_CRON:0 15 3 * * *}
+    ai-retention-batch: ${NOTIFICATION_CHAT_AI_RETENTION_BATCH:200}
   websocket:
     # 网关放行后握手仍核对来源；Android原生Socket实测Origin为http://localhost（无端口）。
     # 保留局域网和Web开发来源，不取消一次性票据鉴权。

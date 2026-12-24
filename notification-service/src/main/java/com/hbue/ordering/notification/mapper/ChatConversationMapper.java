@@ -53,6 +53,16 @@ public interface ChatConversationMapper extends BaseMapper<ChatConversationDO> {
     ChatConversationDO byTypeCustomer(@Param("type") String type, @Param("customerId") long customerId);
 
     /**
+     * 查询最近消息时间早于留存截止时间的 AI 助手会话，供定时清理任务分批删除。
+     *
+     * @param cutoff 留存截止时间
+     * @param limit  单批上限
+     * @return 过期 AI 会话列表
+     */
+    @Select("SELECT * FROM chat_conversations WHERE conversation_type='AI' AND COALESCE(last_message_at, created_at) < #{cutoff} ORDER BY id LIMIT #{limit}")
+    List<ChatConversationDO> expiredAi(@Param("cutoff") java.time.LocalDateTime cutoff, @Param("limit") int limit);
+
+    /**
      * 随消息事务更新最后序号、摘要和服务端时间。失败时整个发送事务回滚，不能出现摘要指向未提交消息。
      */
     @Update("UPDATE chat_conversations SET last_seq=#{seq},last_content=#{content},last_message_at=CURRENT_TIMESTAMP(3) WHERE id=#{id}")

@@ -2,6 +2,7 @@ package com.hbue.ordering.notification.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.hbue.ordering.notification.model.ChatOutboxDO;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -31,4 +32,13 @@ public interface ChatOutboxMapper extends BaseMapper<ChatOutboxDO> {
      */
     @Update("UPDATE chat_event_outbox SET attempts=attempts+1,next_attempt_at=DATE_ADD(CURRENT_TIMESTAMP(3),INTERVAL 10 SECOND) WHERE id=#{id} AND delivered_at IS NULL")
     int retry(@Param("id") long id);
+
+    /**
+     * 删除指定会话的待投递与已投递事件，避免会话删除后事件继续触发补查或推送。
+     *
+     * @param conversationUuid 会话公开标识
+     * @return 删除行数
+     */
+    @Delete("DELETE FROM chat_event_outbox WHERE conversation_uuid=#{conversationUuid}")
+    int deleteByConversationUuid(@Param("conversationUuid") String conversationUuid);
 }

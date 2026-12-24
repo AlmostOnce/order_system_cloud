@@ -88,6 +88,60 @@ class ChatServiceTest {
         verifyNoInteractions(r, o);
     }
 
+    /**
+     * 清空 AI 展示历史：锁定 AI 会话后删除消息、已读水位、待投递事件与会话行。
+     */
+    @Test
+    void clearAiHistoryDeletesConversationAndRelatedRows() {
+        var row = new ChatConversationDO();
+        row.setId(11L);
+        row.setConversationUuid(CHAT);
+        row.setConversationType("AI");
+        row.setCustomerId(7L);
+        when(c.byTypeCustomer("AI", 7L)).thenReturn(row);
+        when(c.lock(CHAT)).thenReturn(row);
+
+        assertEquals(1, service.clearAiHistory(7L));
+
+        verify(m).deleteByConversation(11L);
+        verify(m).deleteReadState(11L);
+        verify(o).deleteByConversationUuid(CHAT);
+        verify(c).deleteById(11L);
+    }
+
+    /**
+     * 没有 AI 会话时清空操作幂等返回 0。
+     */
+    @Test
+    void clearAiHistoryIsIdempotentWithoutConversation() {
+        when(c.byTypeCustomer("AI", 7L)).thenReturn(null);
+
+        assertEquals(0, service.clearAiHistory(7L));
+        verify(c, never()).deleteById(anyLong());
+    }
+
+    /**
+     * 留存清理只删除超过截止时间的 AI 会话，返回清理数量。
+     */
+    @Test
+    void purgeExpiredAiHistoryDeletesExpiredConversations() {
+        var row = new ChatConversationDO();
+        row.setId(12L);
+        row.setConversationUuid(CHAT);
+        row.setConversationType("AI");
+        row.setCustomerId(8L);
+        var cutoff = java.time.LocalDateTime.now().minusDays(7);
+        when(c.expiredAi(cutoff, 200)).thenReturn(List.of(row));
+        when(c.lock(CHAT)).thenReturn(row);
+
+        assertEquals(1, service.purgeExpiredAiHistory(cutoff, 200));
+
+        verify(m).deleteByConversation(12L);
+        verify(m).deleteReadState(12L);
+        verify(o).deleteByConversationUuid(CHAT);
+        verify(c).deleteById(12L);
+    }
+
     @Test
     void reusedKeyCannotChangeContent() {
         sender();

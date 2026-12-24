@@ -4,6 +4,7 @@ import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.common.web.security.InternalScopeTokenVerifier;
 import com.hbue.ordering.notification.dto.AiChatConversationRequest;
 import com.hbue.ordering.notification.dto.AiChatTurnRequest;
+import com.hbue.ordering.notification.dto.AiHistoryClearRequest;
 import com.hbue.ordering.notification.service.ChatService;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -78,6 +79,24 @@ public class ChatInternalController {
             @RequestBody AiChatTurnRequest request) {
         internalScopeTokenVerifier.verify(internalToken);
         chats.appendAiTurn(request.customerId(), request);
+        return ApiResponse.success(null);
+    }
+
+    /**
+     * 清空某顾客在通知侧的 AI 展示会话与消息。
+     *
+     * <p>由 AI 服务在用户主动清空历史或留存清理时调用；重复调用幂等，不存在会话时直接成功。</p>
+     *
+     * @param internalToken 服务间共享密钥
+     * @param request       归属顾客
+     * @return 处理成功响应
+     */
+    @PostMapping("/ai-history/clear")
+    public ApiResponse<Void> clearAiHistory(
+            @RequestHeader(value = "X-Internal-Token", required = false) String internalToken,
+            @RequestBody AiHistoryClearRequest request) {
+        internalScopeTokenVerifier.verify(internalToken);
+        chats.clearAiHistory(request.customerId());
         return ApiResponse.success(null);
     }
 }
