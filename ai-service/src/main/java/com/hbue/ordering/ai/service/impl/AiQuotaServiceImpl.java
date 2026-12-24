@@ -135,28 +135,31 @@ public class AiQuotaServiceImpl implements AiQuotaService {
     }
 
     /**
-     * 在调用模型前原子预留一次请求的估算 token。
+     * 在调用模型前原子预留一次请求的估算 token，可指定场景每日上限。
      *
      * <p>三个上限按「场景 → 用户 → 全局」顺序判断：场景维度最先触发时说明用户总量
      * 还有余量，但仍不应继续消耗该场景额度，因此返回专用错误码让调用方区分。</p>
      *
-     * @param userId    内部用户编号
-     * @param sceneCode 场景编码；为空按 unknown 记录，不影响计数
+     * @param userId           内部用户编号
+     * @param sceneCode        场景编码；为空按 unknown 记录，不影响计数
+     * @param sceneDailyTokens 场景每日上限覆盖值；为空或非正数时沿用全局配置
      * @return 预留凭据，调用方必须在成功结算或失败时释放
      * @throws BusinessException 场景/用户/全局额度不足，或配额存储不可用时抛出
      */
     @Override
-    public QuotaReservation reserve(long userId, String sceneCode) {
+    public QuotaReservation reserve(long userId, String sceneCode, Long sceneDailyTokens) {
         String scene = sceneCode == null || sceneCode.isBlank() ? "unknown" : sceneCode;
         LocalDate today = LocalDate.now(quotaZone);
         long reserveTokens = properties.getQuota().getReservationTokens();
+        long sceneLimit = sceneDailyTokens != null && sceneDailyTokens > 0
+                ? sceneDailyTokens : properties.getQuota().getSceneDailyTokens();
         Duration ttl = durationUntilNextMidnight();
         try {
             Long result = redis.executeScript(
                     RESERVE_SCRIPT,
                     List.of(sceneKey(today, userId, scene), userKey(today, userId), globalKey(today)),
                     String.valueOf(reserveTokens),
-                    String.valueOf(properties.getQuota().getSceneDailyTokens()),
+                    String.valueOf(sceneLimit),
                     String.valueOf(properties.getQuota().getUserDailyTokens()),
                     String.valueOf(properties.getQuota().getGlobalDailyTokens()),
                     String.valueOf(ttl.toMillis())

@@ -228,6 +228,32 @@ class AiChatGatewayTest {
     }
 
     /**
+     * 校验场景级总超时覆盖值生效：首次尝试已超过覆盖预算后不再重试，也不再切换备用跳。
+     */
+    @Test
+    void shouldApplySceneTimeoutOverrideFromContext() {
+        StubChatModel primary = new StubChatModel(prompt -> {
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            throw new TransientAiException("timeout");
+        });
+        StubChatModel fallback = new StubChatModel(prompt -> answer("备用模型回答"));
+        AiChatGateway gateway = gateway(primary, fallback);
+        // 全局预算 60000ms，场景覆盖 5ms：首次失败后已超预算，不应继续重试或切备用跳。
+        AiChatGateway.CallContext context = new AiChatGateway.CallContext(7L, "assistant", 3, 5);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> gateway.call(messages(), context));
+
+        assertEquals(AiErrorCode.MODEL_DEGRADED.code(), exception.getErrorCode().code());
+        assertEquals(1, primary.calls);
+        assertEquals(0, fallback.calls);
+    }
+
+    /**
      * 构造被测网关。
      *
      * @param primary  主模型桩

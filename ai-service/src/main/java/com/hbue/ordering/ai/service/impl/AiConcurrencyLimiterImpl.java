@@ -108,20 +108,23 @@ public class AiConcurrencyLimiterImpl implements AiConcurrencyLimiter {
     }
 
     /**
-     * 尝试获取一个在途槽位。
+     * 尝试获取一个在途槽位，可指定场景级用户并发上限。
      *
      * <p>用户级与全局级同时占用；任一级超限立即失败，不等待、不排队。</p>
      *
-     * @param userId 内部用户编号
+     * @param userId             内部用户编号
+     * @param userMaxConcurrency 场景级用户并发上限覆盖值；为空或非正数时沿用全局配置
      * @return 槽位句柄
      * @throws BusinessException 用户或全局并发超限（429），或 Redis 不可用（503）时抛出
      */
     @Override
-    public Slot acquire(long userId) {
+    public Slot acquire(long userId, Integer userMaxConcurrency) {
         long slotTtlMillis = Duration.ofSeconds(
                 properties.getQuota().getConcurrencySlotTtlSeconds()).toMillis();
         long now = System.currentTimeMillis();
         String member = UUID.randomUUID().toString();
+        int userLimit = userMaxConcurrency != null && userMaxConcurrency > 0
+                ? userMaxConcurrency : properties.getQuota().getUserMaxConcurrency();
         try {
             Long result = redis.executeScript(
                     ACQUIRE_SCRIPT,
@@ -129,7 +132,7 @@ public class AiConcurrencyLimiterImpl implements AiConcurrencyLimiter {
                     member,
                     String.valueOf(now + slotTtlMillis),
                     String.valueOf(now),
-                    String.valueOf(properties.getQuota().getUserMaxConcurrency()),
+                    String.valueOf(userLimit),
                     String.valueOf(properties.getQuota().getGlobalMaxConcurrency()),
                     String.valueOf(slotTtlMillis)
             );

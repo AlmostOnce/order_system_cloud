@@ -177,12 +177,13 @@ public class AiChatGatewayImpl implements AiChatGateway {
         var emitted = new java.util.concurrent.atomic.AtomicBoolean();
         List<ToolCallback> tools = toolCallbacks == null ? List.of() : toolCallbacks;
         long startedAt = System.nanoTime();
+        long budgetMs = resolveBudgetMs(context);
         boolean attempted = false;
         RuntimeException lastFailure = null;
         int maxAttempts = resilience.isEnabled() ? resilience.getMaxAttemptsPerHop() : 1;
 
         for (Hop hop : hops) {
-            if (deadlineExceeded(startedAt)) {
+            if (deadlineExceeded(startedAt, budgetMs)) {
                 break;
             }
             AiCircuitBreaker.Decision decision = circuitBreaker.allow(hop.provider());
@@ -199,7 +200,7 @@ public class AiChatGatewayImpl implements AiChatGateway {
             boolean probe = decision == AiCircuitBreaker.Decision.PROBE;
 
             for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-                if (deadlineExceeded(startedAt)) {
+                if (deadlineExceeded(startedAt, budgetMs)) {
                     break;
                 }
                 long attemptStartedAt = System.nanoTime();
@@ -208,7 +209,7 @@ public class AiChatGatewayImpl implements AiChatGateway {
                             ? streamModel(hop.chatModel(), messages, tools, text -> {
                                 emitted.set(true);
                                 onText.accept(text);
-                            })
+                            }, budgetMs)
                             : tools.isEmpty() ? hop.chatModel().call(new Prompt(messages))
                             : callWithTools(hop.chatModel(), messages, tools);
                     circuitBreaker.recordSuccess(hop.provider());
@@ -235,7 +236,7 @@ public class AiChatGatewayImpl implements AiChatGateway {
                     if (!retryable || attempt >= maxAttempts) {
                         break;
                     }
-                    if (!sleepBeforeRetry(startedAt)) {
+                    if (!sleepBeforeRetry(startedAt, budgetMs)) {
                         break;
                     }
                 }
@@ -261,7 +262,7 @@ public class AiChatGatewayImpl implements AiChatGateway {
      * 工具场景复用现有顾问链，只有正文增量会交付客户端。
      */
     private ChatResponse streamModel(ChatModel model, List<Message> messages, List<ToolCallback> tools,
-                                     java.util.function.Consumer<String> onText) {
+                                     java.util.function.Consumer<String> onText, long budgetMs) {
         reactor.core.publisher.Flux<ChatResponse> chunks;
         if (tools.isEmpty()) {
             chunks = model.stream(new Prompt(messages));
@@ -276,7 +277,7 @@ public class AiChatGatewayImpl implements AiChatGateway {
             if (chunk.getResult() == null || chunk.getResult().getOutput() == null) return;
             String text = chunk.getResult().getOutput().getText();
             if (text != null && !text.isEmpty()) onText.accept(text);
-        }), result::set).blockLast(java.time.Duration.ofMillis(resilience.getTotalTimeoutMs()));
+        }), result::set).blockLast(java.time.Duration.ofMillis(budgetMs));
         return result.get();
     }
 
@@ -306,13 +307,25 @@ public class AiChatGatewayImpl implements AiChatGateway {
     }
 
     /**
+     * 解析本次调用的总时长预算：场景配置覆盖值优先，否则沿用全局配置。
+     *
+     * @param context 调用上下文
+     * @return 正的总时长预算（毫秒）
+     */
+    private long resolveBudgetMs(CallContext context) {
+        Integer override = context == null ? null : context.timeoutMs();
+        return override != null && override > 0 ? override : resilience.getTotalTimeoutMs();
+    }
+
+    /**
      * 判断整条链的总时长预算是否已经耗尽。
      *
      * @param startedAt 本次调用开始时的纳秒时间戳
+     * @param budgetMs  本次调用的总时长预算（毫秒）
      * @return true 表示不应再发起新的尝试
      */
-    private boolean deadlineExceeded(long startedAt) {
-        return elapsedMillis(startedAt) >= resilience.getTotalTimeoutMs();
+    private boolean deadlineExceeded(long startedAt, long budgetMs) {
+        return elapsedMillis(startedAt) >= budgetMs;
     }
 
     /**
@@ -323,14 +336,15 @@ public class AiChatGatewayImpl implements AiChatGateway {
      * 重试：中断通常意味着调用方已取消请求，继续重试没有意义。</p>
      *
      * @param startedAt 本次调用开始时的纳秒时间戳
+     * @param budgetMs  本次调用的总时长预算（毫秒）
      * @return true 表示可以继续下一次尝试
      */
-    private boolean sleepBeforeRetry(long startedAt) {
+    private boolean sleepBeforeRetry(long startedAt, long budgetMs) {
         long backoff = resilience.getRetryBackoffMs();
         if (backoff <= 0) {
-            return !deadlineExceeded(startedAt);
+            return !deadlineExceeded(startedAt, budgetMs);
         }
-        if (elapsedMillis(startedAt) + backoff >= resilience.getTotalTimeoutMs()) {
+        if (elapsedMillis(startedAt) + backoff >= budgetMs) {
             return false;
         }
         try {

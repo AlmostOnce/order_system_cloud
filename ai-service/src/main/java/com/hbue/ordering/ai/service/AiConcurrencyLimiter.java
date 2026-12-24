@@ -18,16 +18,30 @@ import com.hbue.ordering.common.core.exception.BusinessException;
 public interface AiConcurrencyLimiter {
 
     /**
-     * 尝试获取一个在途槽位。
+     * 尝试获取一个在途槽位（用户并发上限使用全局默认）。
      *
-     * <p>用户级与全局级同时占用；任一级超限立即失败，不等待、不排队。返回的槽位必须
-     * 在 finally 或 try-with-resources 中关闭，否则只能等槽位到期后自动释放。</p>
+     * <p>保留给没有场景配置覆盖的内部调用；等价于传入 {@code null} 的场景并发上限。</p>
      *
      * @param userId 内部用户编号
      * @return 槽位句柄
      * @throws BusinessException 用户或全局并发超限（429），或 Redis 不可用（503）时抛出
      */
-    Slot acquire(long userId);
+    default Slot acquire(long userId) {
+        return acquire(userId, null);
+    }
+
+    /**
+     * 尝试获取一个在途槽位，可指定场景级用户并发上限。
+     *
+     * <p>用户级与全局级同时占用；任一级超限立即失败，不等待、不排队。返回的槽位必须
+     * 在 finally 或 try-with-resources 中关闭，否则只能等槽位到期后自动释放。</p>
+     *
+     * @param userId             内部用户编号
+     * @param userMaxConcurrency 场景级用户并发上限覆盖值；为空或非正数时沿用全局配置
+     * @return 槽位句柄
+     * @throws BusinessException 用户或全局并发超限（429），或 Redis 不可用（503）时抛出
+     */
+    Slot acquire(long userId, Integer userMaxConcurrency);
 
     /**
      * 已获取的在途槽位，支持 try-with-resources。

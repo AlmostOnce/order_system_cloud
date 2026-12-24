@@ -264,7 +264,9 @@ public class AiChatServiceImpl implements AiChatService {
 
         // 3. 原子预留配额：场景、用户总量与全平台三个计数一次扣减，任一项超限整体拒绝，
         //    避免并发窗口内多个请求各自通过预检后一起超额。调用结束后按实际用量校正。
-        AiQuotaService.QuotaReservation reservation = quotaService.reserve(userId, scene.getCode());
+        //    场景每日上限优先取场景配置覆盖值，为空时由配额服务沿用全局默认。
+        AiQuotaService.QuotaReservation reservation =
+                quotaService.reserve(userId, scene.getCode(), sceneConfig.getSceneDailyTokens());
         // settled 区分「已按实际用量结算」与「尚未结算」：结算后即使后续步骤异常，
         // 也不能再释放预留，否则已产生的用量会被错误退回，平台成本被低估。
         boolean settled = false;
@@ -334,12 +336,15 @@ public class AiChatServiceImpl implements AiChatService {
             AiTokenUsage usage;
             long durationMs;
             long startedAt = System.nanoTime();
-            try (AiConcurrencyLimiter.Slot slot = concurrencyLimiter.acquire(userId)) {
+            // 场景级并发上限与总超时均来自场景配置行；为空时由限流器与网关沿用全局默认。
+            try (AiConcurrencyLimiter.Slot slot =
+                         concurrencyLimiter.acquire(userId, sceneConfig.getMaxUserConcurrency())) {
                 AiChatGateway.Result result;
                 try {
                     // 网关负责按提供方熔断、对瞬时失败重试并逐跳写失败审计；
                     // 这里只处理整条链的最终结果。
-                    var context = new AiChatGateway.CallContext(userId, scene.getCode(), prompt.version());
+                    var context = new AiChatGateway.CallContext(
+                            userId, scene.getCode(), prompt.version(), sceneConfig.getTimeoutMs());
                     result = onText == null ? chatGateway.call(messages, context, toolCallbacks)
                             : chatGateway.stream(messages, context, toolCallbacks, onText);
                 } catch (RuntimeException exception) {

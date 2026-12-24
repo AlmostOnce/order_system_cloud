@@ -136,8 +136,8 @@ class AiSearchIntentServiceImplTest {
         when(modelCatalog.model()).thenReturn("qwen2.5:1.5b");
         reservation = new AiQuotaService.QuotaReservation(
                 7L, AiScene.SEARCH_INTENT.getCode(), LocalDate.now(), 800);
-        when(quotaService.reserve(7L, AiScene.SEARCH_INTENT.getCode())).thenReturn(reservation);
-        when(concurrencyLimiter.acquire(7L)).thenReturn(mock(AiConcurrencyLimiter.Slot.class));
+        when(quotaService.reserve(7L, AiScene.SEARCH_INTENT.getCode(), null)).thenReturn(reservation);
+        when(concurrencyLimiter.acquire(7L, null)).thenReturn(mock(AiConcurrencyLimiter.Slot.class));
     }
 
     /**
@@ -210,7 +210,7 @@ class AiSearchIntentServiceImplTest {
     }
 
     /**
-     * 解析成功时按受控词表归一化价格与口味标签，并结算与写审计。
+     * 解析成功时按受控词表归一化价格与口味标签，并结算与写审计；原句含「3号窗口」时保留窗口编号。
      */
     @Test
     void shouldNormalizeIntentAndSettleSuccess() {
@@ -220,7 +220,7 @@ class AiSearchIntentServiceImplTest {
         when(chatGateway.call(anyList(), any(AiChatGateway.CallContext.class), anyList()))
                 .thenReturn(new AiChatGateway.Result(answer(payload), "ollama", "qwen2.5:1.5b"));
 
-        AiSearchIntentResponse response = service.understand(7L, "清淡不辣十五块以内");
+        AiSearchIntentResponse response = service.understand(7L, "3号窗口清淡不辣十五块以内");
 
         assertEquals(List.of("清淡"), response.intent().keywords());
         assertEquals(new BigDecimal("15.00"), response.intent().maxPrice());
@@ -239,7 +239,7 @@ class AiSearchIntentServiceImplTest {
     }
 
     /**
-     * 价格与编号字段遇到区间、负数或浮点编号时只提取合法值，不能把 "15-20" 拼成 1520。
+     * 原句明确区间时按原句两端点收敛模型误填的价格，负数编号与浮点编号被丢弃。
      */
     @Test
     void shouldExtractPriceAndIdNumbersSafely() {
@@ -250,10 +250,38 @@ class AiSearchIntentServiceImplTest {
 
         AiSearchIntentResponse response = service.understand(7L, "15到20元的套餐");
 
-        assertEquals(new BigDecimal("15.00"), response.intent().maxPrice());
-        assertEquals(null, response.intent().minPrice());
+        assertEquals(new BigDecimal("15.00"), response.intent().minPrice());
+        assertEquals(new BigDecimal("20.00"), response.intent().maxPrice());
         assertEquals(null, response.intent().windowId());
         assertEquals(null, response.intent().categoryId());
+    }
+
+    /**
+     * 场景级参数下沉：查询理解场景的每日配额、并发上限与总超时覆盖值传入下游。
+     */
+    @Test
+    void shouldApplySceneLevelParams() {
+        AiSceneConfigDO config = new AiSceneConfigDO();
+        config.setEnabled(1);
+        config.setTimeoutMs(8000);
+        config.setMaxUserConcurrency(2);
+        config.setSceneDailyTokens(6000L);
+        when(sceneConfigMapper.selectBySceneCode(AiScene.SEARCH_INTENT.getCode())).thenReturn(config);
+        var sceneReservation = new AiQuotaService.QuotaReservation(
+                7L, AiScene.SEARCH_INTENT.getCode(), LocalDate.now(), 800);
+        when(quotaService.reserve(7L, AiScene.SEARCH_INTENT.getCode(), 6000L))
+                .thenReturn(sceneReservation);
+        when(concurrencyLimiter.acquire(7L, 2)).thenReturn(mock(AiConcurrencyLimiter.Slot.class));
+        var captor = org.mockito.ArgumentCaptor.forClass(AiChatGateway.CallContext.class);
+        String payload = "{\"keywords\":[\"清淡\"],\"tasteTags\":[\"FLAVOR:LIGHT\"]}";
+        when(chatGateway.call(anyList(), captor.capture(), anyList()))
+                .thenReturn(new AiChatGateway.Result(answer(payload), "ollama", "qwen2.5:1.5b"));
+
+        service.understand(7L, "清淡");
+
+        verify(quotaService).reserve(7L, AiScene.SEARCH_INTENT.getCode(), 6000L);
+        verify(concurrencyLimiter).acquire(7L, 2);
+        assertEquals(8000, captor.getValue().timeoutMs());
     }
 
     /**

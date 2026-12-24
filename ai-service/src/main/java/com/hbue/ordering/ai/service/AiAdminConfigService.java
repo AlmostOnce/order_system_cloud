@@ -5,6 +5,7 @@ import com.hbue.ordering.ai.model.AiSceneConfigDO;
 import com.hbue.ordering.ai.dto.AiPromptCreateRequest;
 import com.hbue.ordering.ai.dto.AiPromptTemplateVO;
 import com.hbue.ordering.ai.dto.AiSceneConfigVO;
+import com.hbue.ordering.ai.dto.AiSceneUpdateRequest;
 
 import java.util.List;
 
@@ -34,14 +35,17 @@ public interface AiAdminConfigService extends IService<AiSceneConfigDO> {
     List<AiSceneConfigVO> listScenes();
 
     /**
-     * 切换场景启用状态。
+     * 整行更新场景配置：启停状态与场景级运行参数（超时、并发、每日配额、思考开关）。
+     *
+     * <p>数值参数传 {@code null} 表示沿用全局默认；服务层按全局配置校验取值范围，
+     * 避免写入永远不生效或与全局约束冲突的值。</p>
      *
      * @param sceneCode 场景编码
-     * @param enabled   是否启用
+     * @param request   场景配置更新请求
      * @return 更新后的场景配置
-     * @throws com.hbue.ordering.common.core.exception.BusinessException 编码未登记或场景行不存在时抛出
+     * @throws com.hbue.ordering.common.core.exception.BusinessException 编码未登记、参数越界或场景行不存在时抛出
      */
-    AiSceneConfigVO updateSceneEnabled(String sceneCode, boolean enabled);
+    AiSceneConfigVO updateScene(String sceneCode, AiSceneUpdateRequest request);
 
     /**
      * 查询 Prompt 版本列表。

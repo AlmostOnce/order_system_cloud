@@ -52,12 +52,26 @@ public interface AiSceneConfigMapper extends BaseMapper<AiSceneConfigDO> {
     List<AiSceneConfigDO> selectAll();
 
     /**
-     * 更新场景启用状态。
+     * 整行更新场景配置：启停状态与场景级运行参数一次写入。
      *
-     * @param sceneCode 场景编码；只接受服务端枚举中的稳定编码
-     * @param enabled   1 启用、0 关闭
+     * <p>三个数值参数传 {@code null} 表示该场景沿用全局默认；思考开关用 0/1 落库。
+     * 只按场景编码更新既有行，不负责插入缺失场景。</p>
+     *
+     * @param sceneCode          场景编码；只接受服务端枚举中的稳定编码
+     * @param enabled            1 启用、0 关闭
+     * @param timeoutMs          场景超时（毫秒），可为空
+     * @param maxUserConcurrency 单用户场景并发上限，可为空
+     * @param sceneDailyTokens   单用户场景每日 token 上限，可为空
+     * @param thinkingEnabled    思考开关：1 开启、0 关闭
      * @return 受影响行数；0 表示场景行不存在
      */
-    @Update("UPDATE ai_scene_config SET enabled = #{enabled} WHERE scene_code = #{sceneCode}")
-    int updateEnabled(@Param("sceneCode") String sceneCode, @Param("enabled") int enabled);
+    @Update("UPDATE ai_scene_config SET enabled = #{enabled}, timeout_ms = #{timeoutMs}, "
+            + "max_user_concurrency = #{maxUserConcurrency}, scene_daily_tokens = #{sceneDailyTokens}, "
+            + "thinking_enabled = #{thinkingEnabled} WHERE scene_code = #{sceneCode}")
+    int updateScene(@Param("sceneCode") String sceneCode,
+                    @Param("enabled") int enabled,
+                    @Param("timeoutMs") Integer timeoutMs,
+                    @Param("maxUserConcurrency") Integer maxUserConcurrency,
+                    @Param("sceneDailyTokens") Long sceneDailyTokens,
+                    @Param("thinkingEnabled") int thinkingEnabled);
 }

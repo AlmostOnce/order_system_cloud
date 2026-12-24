@@ -1,8 +1,10 @@
 package com.hbue.ordering.ai.service.impl;
 
+import com.hbue.ordering.ai.config.AiProperties;
 import com.hbue.ordering.ai.dto.AiPromptCreateRequest;
 import com.hbue.ordering.ai.dto.AiPromptTemplateVO;
 import com.hbue.ordering.ai.dto.AiSceneConfigVO;
+import com.hbue.ordering.ai.dto.AiSceneUpdateRequest;
 import com.hbue.ordering.ai.mapper.AiPromptTemplateMapper;
 import com.hbue.ordering.ai.mapper.AiSceneConfigMapper;
 import com.hbue.ordering.ai.model.AiPromptTemplateDO;
@@ -22,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -60,6 +63,11 @@ class AiAdminConfigServiceImplTest {
     private AiAdminConfigServiceImpl service;
 
     /**
+     * 测试配置：使用默认全局配额与并发上限校验场景参数。
+     */
+    private AiProperties properties;
+
+    /**
      * 初始化测试依赖。
      */
     @BeforeEach
@@ -67,11 +75,13 @@ class AiAdminConfigServiceImplTest {
         sceneConfigMapper = mock(AiSceneConfigMapper.class);
         promptTemplateMapper = mock(AiPromptTemplateMapper.class);
         promptTemplateService = mock(AiPromptTemplateService.class);
+        properties = new AiProperties();
         service = new AiAdminConfigServiceImpl(
                 sceneConfigMapper,
                 promptTemplateMapper,
                 new AiPromptTemplateValidator(),
-                promptTemplateService);
+                promptTemplateService,
+                properties);
     }
 
     /**
@@ -93,15 +103,16 @@ class AiAdminConfigServiceImplTest {
     }
 
     /**
-     * 校验未登记场景不能切换启停。
+     * 校验未登记场景不能更新配置。
      */
     @Test
-    void shouldRejectUnknownSceneWhenToggling() {
+    void shouldRejectUnknownSceneWhenUpdating() {
         BusinessException exception = assertThrows(BusinessException.class,
-                () -> service.updateSceneEnabled("unknown", false));
+                () -> service.updateScene("unknown", sceneRequest(false)));
 
         assertEquals(AiErrorCode.INVALID_INPUT.code(), exception.getErrorCode().code());
-        verify(sceneConfigMapper, never()).updateEnabled(anyString(), anyInt());
+        verify(sceneConfigMapper, never()).updateScene(
+                anyString(), anyInt(), any(), any(), any(), anyInt());
     }
 
     /**
@@ -109,12 +120,104 @@ class AiAdminConfigServiceImplTest {
      */
     @Test
     void shouldReturnNotFoundWhenSceneRowMissing() {
-        when(sceneConfigMapper.updateEnabled("assistant", 0)).thenReturn(0);
+        when(sceneConfigMapper.updateScene(eq("assistant"), eq(0), any(), any(), any(), anyInt()))
+                .thenReturn(0);
 
         BusinessException exception = assertThrows(BusinessException.class,
-                () -> service.updateSceneEnabled("assistant", false));
+                () -> service.updateScene("assistant", sceneRequest(false)));
 
         assertEquals(AiErrorCode.ADMIN_CONFIG_NOT_FOUND.code(), exception.getErrorCode().code());
+    }
+
+    /**
+     * 校验场景级运行参数写入并原样回显到视图。
+     */
+    @Test
+    void shouldUpdateSceneParamsAndReturnView() {
+        AiSceneUpdateRequest request = sceneRequest(true);
+        request.setTimeoutMs(15000);
+        request.setMaxUserConcurrency(2);
+        request.setSceneDailyTokens(8000L);
+        request.setThinkingEnabled(true);
+        when(sceneConfigMapper.updateScene("assistant", 1, 15000, 2, 8000L, 1)).thenReturn(1);
+        AiSceneConfigDO updated = new AiSceneConfigDO();
+        updated.setSceneCode("assistant");
+        updated.setEnabled(1);
+        updated.setDescription("智能点餐助手");
+        updated.setTimeoutMs(15000);
+        updated.setMaxUserConcurrency(2);
+        updated.setSceneDailyTokens(8000L);
+        updated.setThinkingEnabled(1);
+        when(sceneConfigMapper.selectBySceneCode("assistant")).thenReturn(updated);
+
+        AiSceneConfigVO view = service.updateScene("assistant", request);
+
+        assertEquals(true, view.enabled());
+        assertEquals(15000, view.timeoutMs());
+        assertEquals(2, view.maxUserConcurrency());
+        assertEquals(8000L, view.sceneDailyTokens());
+        assertEquals(true, view.thinkingEnabled());
+        verify(sceneConfigMapper).updateScene("assistant", 1, 15000, 2, 8000L, 1);
+    }
+
+    /**
+     * 校验场景每日配额不得大于用户每日总量，否则用户上限先触发、场景上限形同虚设。
+     */
+    @Test
+    void shouldRejectSceneQuotaGreaterThanUserDaily() {
+        AiSceneUpdateRequest request = sceneRequest(true);
+        request.setSceneDailyTokens(properties.getQuota().getUserDailyTokens() + 1);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.updateScene("assistant", request));
+
+        assertEquals(AiErrorCode.INVALID_INPUT.code(), exception.getErrorCode().code());
+        verify(sceneConfigMapper, never()).updateScene(
+                anyString(), anyInt(), any(), any(), any(), anyInt());
+    }
+
+    /**
+     * 校验场景并发上限不得大于全局并发上限，避免用户维度先于全局维度失效。
+     */
+    @Test
+    void shouldRejectSceneConcurrencyGreaterThanGlobal() {
+        AiSceneUpdateRequest request = sceneRequest(true);
+        request.setMaxUserConcurrency(properties.getQuota().getGlobalMaxConcurrency() + 1);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.updateScene("assistant", request));
+
+        assertEquals(AiErrorCode.INVALID_INPUT.code(), exception.getErrorCode().code());
+        verify(sceneConfigMapper, never()).updateScene(
+                anyString(), anyInt(), any(), any(), any(), anyInt());
+    }
+
+    /**
+     * 校验场景超时超出范围时拒绝，不写入数据库。
+     */
+    @Test
+    void shouldRejectOutOfRangeTimeout() {
+        AiSceneUpdateRequest request = sceneRequest(true);
+        request.setTimeoutMs(1000);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.updateScene("assistant", request));
+
+        assertEquals(AiErrorCode.INVALID_INPUT.code(), exception.getErrorCode().code());
+        verify(sceneConfigMapper, never()).updateScene(
+                anyString(), anyInt(), any(), any(), any(), anyInt());
+    }
+
+    /**
+     * 构造只带启用状态的场景更新请求。
+     *
+     * @param enabled 是否启用
+     * @return 请求
+     */
+    private AiSceneUpdateRequest sceneRequest(boolean enabled) {
+        AiSceneUpdateRequest request = new AiSceneUpdateRequest();
+        request.setEnabled(enabled);
+        return request;
     }
 
     /**

@@ -14,6 +14,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
@@ -100,6 +102,19 @@ class AiConcurrencyLimiterImplTest {
 
         assertEquals(AiErrorCode.CONCURRENCY_LIMITED.code(), exception.getErrorCode().code());
         verify(metrics).concurrencyRejected("global");
+    }
+
+    /**
+     * 校验场景级并发上限覆盖值传入 Lua 脚本的用户上限参数，全局上限仍取全局配置。
+     */
+    @Test
+    void shouldPassUserConcurrencyOverrideToScript() {
+        when(redis.executeScript(any(), anyList(), any(Object[].class))).thenReturn(1L);
+
+        limiter.acquire(7L, 2);
+
+        verify(redis).executeScript(any(), anyList(),
+                anyString(), anyString(), anyString(), eq("2"), eq("4"), anyString());
     }
 
     /**

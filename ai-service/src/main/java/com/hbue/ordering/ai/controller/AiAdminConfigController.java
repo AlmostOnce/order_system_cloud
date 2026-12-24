@@ -3,7 +3,7 @@ package com.hbue.ordering.ai.controller;
 import com.hbue.ordering.ai.dto.AiPromptCreateRequest;
 import com.hbue.ordering.ai.dto.AiPromptTemplateVO;
 import com.hbue.ordering.ai.dto.AiSceneConfigVO;
-import com.hbue.ordering.ai.dto.AiSceneToggleRequest;
+import com.hbue.ordering.ai.dto.AiSceneUpdateRequest;
 import com.hbue.ordering.ai.service.AiAdminConfigService;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.common.web.audit.AuditCoverageExempt;
@@ -23,7 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * AI 管理端配置接口：场景启停与 Prompt 版本管理。
+ * AI 管理端配置接口：场景配置与 Prompt 版本管理。
  *
  * <p>类级 {@link PreAuthorize} 限定 SYSTEM_ADMIN：Prompt 与场景配置影响所有用户的
  * 模型行为，不向餐厅经理或普通店员开放。读接口不写管理审计，写接口统一进入审计
@@ -67,19 +67,18 @@ public class AiAdminConfigController {
     }
 
     /**
-     * 切换场景启用状态。
+     * 更新场景配置：启停状态与场景级运行参数（超时、并发、每日配额、思考开关）。
      *
      * @param sceneCode 场景编码
-     * @param request   启停请求
+     * @param request   场景配置更新请求（整行更新，数值参数为空表示沿用全局默认）
      * @return 更新后的场景配置
      */
     @PutMapping("/scenes/{sceneCode}")
-    @Audited(action = "AI_SCENE_TOGGLE", targetType = "AI_SCENE")
+    @Audited(action = "AI_SCENE_UPDATE", targetType = "AI_SCENE")
     public ApiResponse<AiSceneConfigVO> updateScene(
             @PathVariable("sceneCode") String sceneCode,
-            @Valid @RequestBody AiSceneToggleRequest request) {
-        return ApiResponse.success(
-                adminConfigService.updateSceneEnabled(sceneCode, request.getEnabled()));
+            @Valid @RequestBody AiSceneUpdateRequest request) {
+        return ApiResponse.success(adminConfigService.updateScene(sceneCode, request));
     }
 
     /**

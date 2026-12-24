@@ -165,9 +165,9 @@ class AiChatServiceImplTest {
         when(modelCatalog.model()).thenReturn("qwen2.5:1.5b");
         reservation = new AiQuotaService.QuotaReservation(
                 7L, AiScene.ASSISTANT.getCode(), LocalDate.now(), 800);
-        when(quotaService.reserve(7L, AiScene.ASSISTANT.getCode())).thenReturn(reservation);
+        when(quotaService.reserve(7L, AiScene.ASSISTANT.getCode(), null)).thenReturn(reservation);
         AiConcurrencyLimiter.Slot slot = mock(AiConcurrencyLimiter.Slot.class);
-        when(concurrencyLimiter.acquire(7L)).thenReturn(slot);
+        when(concurrencyLimiter.acquire(7L, null)).thenReturn(slot);
         when(conversationMemory.openSession(7L, AiScene.ASSISTANT.getCode(), "conv-1"))
                 .thenReturn("session-1");
         when(conversationMemory.loadHistory("session-1", 7L)).thenReturn(List.of());
@@ -258,6 +258,35 @@ class AiChatServiceImplTest {
                 any(AiTokenUsage.class), anyLong());
     }
 
+    /**
+     * 校验场景级参数下沉：场景行的每日配额、并发上限与总超时分别传给配额、限流与网关。
+     */
+    @Test
+    void shouldApplySceneLevelParams() {
+        AiSceneConfigDO sceneConfig = new AiSceneConfigDO();
+        sceneConfig.setEnabled(1);
+        sceneConfig.setTimeoutMs(15000);
+        sceneConfig.setMaxUserConcurrency(2);
+        sceneConfig.setSceneDailyTokens(9000L);
+        when(sceneConfigMapper.selectBySceneCode(AiScene.ASSISTANT.getCode())).thenReturn(sceneConfig);
+        var sceneReservation = new AiQuotaService.QuotaReservation(
+                7L, AiScene.ASSISTANT.getCode(), LocalDate.now(), 800);
+        when(quotaService.reserve(7L, AiScene.ASSISTANT.getCode(), 9000L)).thenReturn(sceneReservation);
+        when(concurrencyLimiter.acquire(7L, 2)).thenReturn(mock(AiConcurrencyLimiter.Slot.class));
+        var captor = org.mockito.ArgumentCaptor.forClass(AiChatGateway.CallContext.class);
+        when(chatGateway.call(anyList(), captor.capture(), anyList()))
+                .thenReturn(new AiChatGateway.Result(answer("好的"), "ollama", "qwen2.5:1.5b"));
+        when(invocationLogService.recordSuccess(
+                anyLong(), anyString(), anyString(), anyString(),
+                any(), any(AiTokenUsage.class), anyLong())).thenReturn(1L);
+
+        chatService.chat(7L, "你好", "conv-1", AiScene.ASSISTANT.getCode());
+
+        verify(quotaService).reserve(7L, AiScene.ASSISTANT.getCode(), 9000L);
+        verify(concurrencyLimiter).acquire(7L, 2);
+        assertEquals(15000, captor.getValue().timeoutMs());
+    }
+
     /** 帮助中心无匹配依据时直接返回，不能产生模型调用费用。 */
     @Test
     void helpCenterWithoutHitsSkipsModel() {
@@ -268,7 +297,7 @@ class AiChatServiceImplTest {
         when(promptTemplateService.requireActive(scene))
                 .thenReturn(new AiPromptTemplateService.ActivePrompt("help_center", 1, "帮助问答"));
         var helpReservation = new AiQuotaService.QuotaReservation(7L, scene.getCode(), LocalDate.now(), 800);
-        when(quotaService.reserve(7L, scene.getCode())).thenReturn(helpReservation);
+        when(quotaService.reserve(7L, scene.getCode(), null)).thenReturn(helpReservation);
         var knowledge = mock(AiKnowledgeSearchService.class);
         // 帮助中心必须先确认知识库可用，否则会按 503 提前失败而不是走拒答分支。
         when(knowledge.isAvailable()).thenReturn(true);
@@ -298,7 +327,7 @@ class AiChatServiceImplTest {
                 .thenReturn(new AiPromptTemplateService.ActivePrompt("poetry", 1, "古诗提示"));
         var poetryReservation = new AiQuotaService.QuotaReservation(
                 7L, scene.getCode(), LocalDate.now(), 800);
-        when(quotaService.reserve(7L, scene.getCode())).thenReturn(poetryReservation);
+        when(quotaService.reserve(7L, scene.getCode(), null)).thenReturn(poetryReservation);
         var knowledge = mock(AiKnowledgeSearchService.class);
         when(knowledge.isAvailable()).thenReturn(true);
         when(knowledge.search(anyString(), any(), any(), eq("tang-poetry"))).thenReturn(List.of());
@@ -418,7 +447,7 @@ class AiChatServiceImplTest {
         AiChatResponse response = chatService.chat(7L, "你好", "conv-1", "ASSISTANT");
 
         assertEquals(AiScene.ASSISTANT.getCode(), response.scene());
-        verify(quotaService).reserve(7L, AiScene.ASSISTANT.getCode());
+        verify(quotaService).reserve(7L, AiScene.ASSISTANT.getCode(), null);
     }
 
     /**
@@ -491,7 +520,7 @@ class AiChatServiceImplTest {
         when(sceneConfigMapper.selectBySceneCode(AiScene.POETRY.getCode())).thenReturn(config);
         when(promptTemplateService.requireActive(AiScene.POETRY))
                 .thenReturn(new AiPromptTemplateService.ActivePrompt("poetry", 2, "古诗提示"));
-        when(quotaService.reserve(7L, AiScene.POETRY.getCode())).thenReturn(
+        when(quotaService.reserve(7L, AiScene.POETRY.getCode(), null)).thenReturn(
                 new AiQuotaService.QuotaReservation(7L, AiScene.POETRY.getCode(), LocalDate.now(), 800));
         return new AiChatServiceImpl(chatGateway, sceneConfigMapper, promptTemplateService, quotaService,
                 concurrencyLimiter, metrics, inputGuard, invocationLogService, modelCatalog, conversationMemory,

@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -163,6 +164,19 @@ class AiQuotaServiceImplTest {
         quotaService.release(reservation);
 
         verify(redis).executeScript(any(), anyList(), eq("-800"));
+    }
+
+    /**
+     * 校验场景级每日上限覆盖值传入 Lua 脚本的场景额度参数，为空时沿用全局默认。
+     */
+    @Test
+    void shouldPassSceneDailyLimitOverrideToScript() {
+        stubScriptResult(1L);
+
+        quotaService.reserve(7L, "assistant", 9000L);
+
+        verify(redis).executeScript(any(), anyList(),
+                eq("800"), eq("9000"), eq("20000"), eq("5000000"), anyString());
     }
 
     /**

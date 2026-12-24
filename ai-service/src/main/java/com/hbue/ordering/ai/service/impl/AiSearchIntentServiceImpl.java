@@ -178,8 +178,10 @@ public class AiSearchIntentServiceImpl implements AiSearchIntentService {
             throw new BusinessException(AiErrorCode.SCENE_DISABLED);
         }
 
-        // 3. 原子预留配额：查询理解同样消耗模型额度，与对话共用用户级与全局级计数。
-        AiQuotaService.QuotaReservation reservation = quotaService.reserve(userId, scene.getCode());
+        // 3. 原子预留配额：查询理解同样消耗模型额度，与对话共用用户级与全局级计数；
+        //    场景每日上限优先取场景配置覆盖值，为空时沿用全局默认。
+        AiQuotaService.QuotaReservation reservation =
+                quotaService.reserve(userId, scene.getCode(), sceneConfig.getSceneDailyTokens());
         // settled 区分「已按实际用量结算」与「尚未结算」：结算后即使后续步骤异常，
         // 也不能再释放预留，否则已产生的成本会被退回，平台预算被低估。
         boolean settled = false;
@@ -194,11 +196,14 @@ public class AiSearchIntentServiceImpl implements AiSearchIntentService {
             String model = modelCatalog.model();
             long startedAt = System.nanoTime();
             ChatResponse response;
-            // 5. 先取并发槽位再发起模型调用：槽位只覆盖模型调用本身。
-            try (AiConcurrencyLimiter.Slot slot = concurrencyLimiter.acquire(userId)) {
+            // 5. 先取并发槽位再发起模型调用：槽位只覆盖模型调用本身；
+            //    场景级并发与总超时取场景配置行，为空时沿用全局默认。
+            try (AiConcurrencyLimiter.Slot slot =
+                         concurrencyLimiter.acquire(userId, sceneConfig.getMaxUserConcurrency())) {
                 // 显式传空工具列表：查询理解不装配任何业务工具，模型只输出结构化意图。
                 AiChatGateway.Result result = chatGateway.call(messages,
-                        new AiChatGateway.CallContext(userId, scene.getCode(), prompt.version()), List.of());
+                        new AiChatGateway.CallContext(userId, scene.getCode(), prompt.version(),
+                                sceneConfig.getTimeoutMs()), List.of());
                 response = result.response();
                 provider = result.provider();
                 model = result.model();
@@ -220,7 +225,7 @@ public class AiSearchIntentServiceImpl implements AiSearchIntentService {
             settled = true;
 
             // 7. 解析与归一化模型输出；解析失败按不可用结束，由调用方回退关键词检索。
-            SearchIntent intent = parseIntent(response.getResult().getOutput().getText());
+            SearchIntent intent = parseIntent(response.getResult().getOutput().getText(), guarded);
             if (intent == null) {
                 invocationLogService.recordFailure(userId, scene.getCode(), provider, model,
                         prompt.version(), AiErrorCode.INTENT_PARSE_FAILED.code(), durationMs);
@@ -268,10 +273,11 @@ public class AiSearchIntentServiceImpl implements AiSearchIntentService {
     /**
      * 解析模型输出为检索意图。
      *
-     * @param text 模型返回的原始文本，可为空
+     * @param text      模型返回的原始文本，可为空
+     * @param queryText 用户原始查询文本（经输入防护处理），用于确定性复核价格上下限方向与编号来源
      * @return 归一化后的意图；无法解析时返回 {@code null}
      */
-    private SearchIntent parseIntent(String text) {
+    private SearchIntent parseIntent(String text, String queryText) {
         if (text == null || text.isBlank()) {
             return null;
         }
@@ -297,7 +303,8 @@ public class AiSearchIntentServiceImpl implements AiSearchIntentService {
                 readStringList(raw.get("excludeTasteTags")),
                 readId(raw.get("windowId")),
                 readId(raw.get("categoryId")));
-        return SearchIntentNormalizer.normalize(parsed);
+        // 原句复核：小模型容易把「X块以内」抽到 minPrice 或编造窗口号，这里按原句确定性纠正。
+        return SearchIntentNormalizer.normalize(parsed, queryText);
     }
 
     /**

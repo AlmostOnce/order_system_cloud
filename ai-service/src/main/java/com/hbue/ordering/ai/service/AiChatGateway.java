@@ -79,11 +79,26 @@ public interface AiChatGateway {
     /**
      * 一次网关调用的审计上下文。
      *
+     * <p>{@code timeoutMs} 是场景级总时长预算覆盖值：为空或非正数时沿用
+     * {@code ai.resilience.total-timeout-ms}。保留三参构造供既有调用方使用。</p>
+     *
      * @param userId        内部用户编号
      * @param sceneCode     场景编码
      * @param promptVersion 使用的 Prompt 版本，可为空
+     * @param timeoutMs     场景级总超时覆盖值（毫秒），可为空
      */
-    record CallContext(long userId, String sceneCode, Integer promptVersion) {
+    record CallContext(long userId, String sceneCode, Integer promptVersion, Integer timeoutMs) {
+
+        /**
+         * 创建不覆盖总超时的调用上下文。
+         *
+         * @param userId        内部用户编号
+         * @param sceneCode     场景编码
+         * @param promptVersion 使用的 Prompt 版本，可为空
+         */
+        public CallContext(long userId, String sceneCode, Integer promptVersion) {
+            this(userId, sceneCode, promptVersion, null);
+        }
     }
 
     /**

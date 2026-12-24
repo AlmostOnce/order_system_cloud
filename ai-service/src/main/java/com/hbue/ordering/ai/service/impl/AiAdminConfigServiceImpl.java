@@ -1,9 +1,11 @@
 package com.hbue.ordering.ai.service.impl;
 
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.hbue.ordering.ai.config.AiProperties;
 import com.hbue.ordering.ai.dto.AiPromptCreateRequest;
 import com.hbue.ordering.ai.dto.AiPromptTemplateVO;
 import com.hbue.ordering.ai.dto.AiSceneConfigVO;
+import com.hbue.ordering.ai.dto.AiSceneUpdateRequest;
 import com.hbue.ordering.ai.mapper.AiPromptTemplateMapper;
 import com.hbue.ordering.ai.mapper.AiSceneConfigMapper;
 import com.hbue.ordering.ai.model.AiPromptTemplateDO;
@@ -82,21 +84,29 @@ public class AiAdminConfigServiceImpl
     private final AiPromptTemplateService promptTemplateService;
 
     /**
+     * AI 业务参数配置：用于校验场景级参数不超过全局约束（如场景每日配额不得大于用户每日总量）。
+     */
+    private final AiProperties properties;
+
+    /**
      * 创建管理端配置实现。
      *
      * @param sceneConfigMapper       场景配置数据访问
      * @param promptTemplateMapper    Prompt 数据访问
      * @param promptTemplateValidator Prompt 模板变量校验器
      * @param promptTemplateService   Prompt 读取服务
+     * @param properties              AI 业务参数配置
      */
     public AiAdminConfigServiceImpl(AiSceneConfigMapper sceneConfigMapper,
                                     AiPromptTemplateMapper promptTemplateMapper,
                                     AiPromptTemplateValidator promptTemplateValidator,
-                                    AiPromptTemplateService promptTemplateService) {
+                                    AiPromptTemplateService promptTemplateService,
+                                    AiProperties properties) {
         this.sceneConfigMapper = sceneConfigMapper;
         this.promptTemplateMapper = promptTemplateMapper;
         this.promptTemplateValidator = promptTemplateValidator;
         this.promptTemplateService = promptTemplateService;
+        this.properties = properties;
     }
 
     /**
@@ -110,16 +120,28 @@ public class AiAdminConfigServiceImpl
     }
 
     /**
-     * 切换场景启用状态。
+     * 整行更新场景配置。
+     *
+     * <p>数值参数为空表示沿用全局默认；非空时按全局配置校验范围，避免写入永远不生效
+     * 或与全局约束冲突的值（例如场景每日配额大于用户每日总量、场景并发大于全局并发）。
+     * 思考开关当前仅落库与展示，不在此处消费。</p>
      *
      * @param sceneCode 场景编码
-     * @param enabled   是否启用
+     * @param request   场景配置更新请求
      * @return 更新后的场景配置
      */
     @Override
-    public AiSceneConfigVO updateSceneEnabled(String sceneCode, boolean enabled) {
+    public AiSceneConfigVO updateScene(String sceneCode, AiSceneUpdateRequest request) {
         AiScene scene = requireScene(sceneCode);
-        int updated = sceneConfigMapper.updateEnabled(scene.getCode(), enabled ? 1 : 0);
+        validateSceneParams(request);
+        int thinkingEnabled = Boolean.TRUE.equals(request.getThinkingEnabled()) ? 1 : 0;
+        int updated = sceneConfigMapper.updateScene(
+                scene.getCode(),
+                Boolean.TRUE.equals(request.getEnabled()) ? 1 : 0,
+                request.getTimeoutMs(),
+                request.getMaxUserConcurrency(),
+                request.getSceneDailyTokens(),
+                thinkingEnabled);
         if (updated == 0) {
             // 枚举已登记但数据库缺行，属于部署/迁移缺失，按配置不存在返回 404。
             throw new BusinessException(AiErrorCode.ADMIN_CONFIG_NOT_FOUND);
@@ -128,8 +150,41 @@ public class AiAdminConfigServiceImpl
         if (row == null) {
             throw new BusinessException(AiErrorCode.ADMIN_CONFIG_NOT_FOUND);
         }
-        log.info("AI 场景启停已更新，scene={}, enabled={}", scene.getCode(), enabled);
+        log.info("AI 场景配置已更新，scene={}, enabled={}, timeoutMs={}, maxUserConcurrency={}, "
+                        + "sceneDailyTokens={}, thinkingEnabled={}",
+                scene.getCode(), request.getEnabled(), request.getTimeoutMs(),
+                request.getMaxUserConcurrency(), request.getSceneDailyTokens(), thinkingEnabled == 1);
         return toSceneVO(row);
+    }
+
+    /**
+     * 校验场景级参数与全局约束的一致性。
+     *
+     * <p>DTO 上的注解只约束绝对范围；这里再与当前全局配置比较：场景每日配额不得大于
+     * 用户每日总量（否则用户总量先触发，场景上限形同虚设），场景并发不得大于全局并发
+     * （否则用户维度先失效）。超时范围与 DTO 注解保持一致，这里再兜底一次，避免绕过
+     * 接口层直接调用服务时写入非法值。</p>
+     *
+     * @param request 更新请求
+     */
+    private void validateSceneParams(AiSceneUpdateRequest request) {
+        AiProperties.Quota quota = properties.getQuota();
+        Integer timeoutMs = request.getTimeoutMs();
+        if (timeoutMs != null && (timeoutMs < 5000 || timeoutMs > 600000)) {
+            throw new BusinessException(AiErrorCode.INVALID_INPUT, "场景超时必须在 5000~600000 毫秒之间");
+        }
+        Integer maxUserConcurrency = request.getMaxUserConcurrency();
+        if (maxUserConcurrency != null
+                && (maxUserConcurrency < 1 || maxUserConcurrency > quota.getGlobalMaxConcurrency())) {
+            throw new BusinessException(AiErrorCode.INVALID_INPUT,
+                    "场景并发上限必须在 1 与全局并发上限之间");
+        }
+        Long sceneDailyTokens = request.getSceneDailyTokens();
+        if (sceneDailyTokens != null
+                && (sceneDailyTokens <= 0 || sceneDailyTokens > quota.getUserDailyTokens())) {
+            throw new BusinessException(AiErrorCode.INVALID_INPUT,
+                    "场景每日 token 上限必须为正且不大于用户每日总量");
+        }
     }
 
     /**
@@ -255,7 +310,14 @@ public class AiAdminConfigServiceImpl
      */
     private AiSceneConfigVO toSceneVO(AiSceneConfigDO row) {
         return new AiSceneConfigVO(
-                row.getSceneCode(), row.isEnabledFlag(), row.getDescription(), row.getUpdatedAt());
+                row.getSceneCode(),
+                row.isEnabledFlag(),
+                row.getDescription(),
+                row.getTimeoutMs(),
+                row.getMaxUserConcurrency(),
+                row.getSceneDailyTokens(),
+                row.isThinkingEnabledFlag(),
+                row.getUpdatedAt());
     }
 
     /**
