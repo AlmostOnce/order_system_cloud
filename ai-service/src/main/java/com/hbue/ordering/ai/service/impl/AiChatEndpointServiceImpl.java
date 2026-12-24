@@ -3,6 +3,7 @@ package com.hbue.ordering.ai.service.impl;
 import com.hbue.ordering.ai.dto.AiChatRequest;
 import com.hbue.ordering.ai.dto.AiChatResponse;
 import com.hbue.ordering.ai.service.AiChatEndpointService;
+import com.hbue.ordering.ai.service.AiChatHistoryService;
 import com.hbue.ordering.ai.service.AiChatService;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
@@ -25,9 +26,13 @@ public class AiChatEndpointServiceImpl implements AiChatEndpointService {
     /** 对话业务服务，负责模型、配额、会话及审计。 */
     private final AiChatService chatService;
 
-    /** 注入对话业务服务。 */
-    public AiChatEndpointServiceImpl(AiChatService chatService) {
+    /** 对话历史清理服务，负责同步清理模型上下文与展示消息。 */
+    private final AiChatHistoryService historyService;
+
+    /** 注入对话业务服务与历史清理服务。 */
+    public AiChatEndpointServiceImpl(AiChatService chatService, AiChatHistoryService historyService) {
         this.chatService = chatService;
+        this.historyService = historyService;
     }
 
     /** 普通对话直接返回完整结果，异常由全局处理器转换。 */
@@ -79,6 +84,12 @@ public class AiChatEndpointServiceImpl implements AiChatEndpointService {
         emitter.onCompletion(cancel);
         worker.start();
         return emitter;
+    }
+
+    /** 清空当前用户的全部 AI 对话历史，身份只取自已验签 JWT。 */
+    @Override
+    public int clearHistory(Jwt principal) {
+        return historyService.clearHistory(userId(principal));
     }
 
     /**

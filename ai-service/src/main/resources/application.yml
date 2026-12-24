@@ -315,7 +315,7 @@ ai:
     half-open-probe-ttl-seconds: ${AI_RESILIENCE_HALF_OPEN_PROBE_TTL_SECONDS:30}
   # 备用模型：仅在启用且提供端点、密钥、模型名时加入降级链，否则链长为 1。
   fallback:
-    # 未配置备用服务时保持关闭，避免本地单模型启动因缺少备用配置而失败。
+    # 备用跳总开关，默认开启；api-key 为空时链长为 1（等价于不启用备用模型），本地单模型启动不会失败。
     enabled: ${AI_FALLBACK_ENABLED:true}
     # 备用跳的提供方标识，必须与主提供方区分，避免熔断状态混用。
     provider-name: ${AI_FALLBACK_PROVIDER_NAME:openai-compatible}
@@ -343,8 +343,10 @@ ai:
     context-max-tokens: ${AI_MEMORY_CONTEXT_MAX_TOKENS:1200}
     # 压缩后保留原文的轮数，必须小于等于 context-turns。
     summary-keep-turns: ${AI_MEMORY_SUMMARY_KEEP_TURNS:4}
-    # 会话存活天数，到期后清理会话与事件。
+    # 会话存活天数，到期后由清理任务删除会话、事件与投递账本。
     session-ttl-days: ${AI_MEMORY_SESSION_TTL_DAYS:7}
+    # 会话留存清理任务 cron，默认每天 03:30。
+    cleanup-cron: ${AI_MEMORY_CLEANUP_CRON:0 30 3 * * *}
     # 会话归属属性名，写入会话元数据并建立索引。
     user-id-attribute: ${AI_MEMORY_USER_ID_ATTRIBUTE:user_id}
     # 会话压缩：超预算时把更早的对话折成摘要，窗口内保留原文。

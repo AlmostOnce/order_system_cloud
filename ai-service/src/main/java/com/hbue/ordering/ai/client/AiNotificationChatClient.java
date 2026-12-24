@@ -2,6 +2,7 @@ package com.hbue.ordering.ai.client;
 
 import com.hbue.ordering.ai.client.dto.AiChatTurnPayload;
 import com.hbue.ordering.ai.client.dto.AiConversationPayload;
+import com.hbue.ordering.ai.client.dto.AiCustomerHistoryPayload;
 import com.hbue.ordering.common.response.ApiResponse;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -48,4 +49,15 @@ public interface AiNotificationChatClient {
     @PostMapping("/internal/chat/ai-turn")
     ApiResponse<Void> appendAiTurn(@RequestHeader("X-Internal-Token") String internalToken,
                                     @RequestBody AiChatTurnPayload request);
+
+    /**
+     * 清空某顾客在通知侧的 AI 会话与展示消息。
+     *
+     * @param internalToken 服务间共享密钥
+     * @param request       归属顾客
+     * @return 处理结果
+     */
+    @PostMapping("/internal/chat/ai-history/clear")
+    ApiResponse<Void> clearAiHistory(@RequestHeader("X-Internal-Token") String internalToken,
+                                      @RequestBody AiCustomerHistoryPayload request);
 }

@@ -26,4 +26,12 @@ public interface AiChatEndpointService {
      * @return SSE 事件流
      */
     SseEmitter stream(Jwt principal, AiChatRequest request);
+
+    /**
+     * 清空当前用户的全部 AI 对话历史（模型上下文与展示消息）。
+     *
+     * @param principal 当前登录主体
+     * @return 删除的模型上下文会话数量
+     */
+    int clearHistory(Jwt principal);
 }

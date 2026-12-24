@@ -1,0 +1,118 @@
+package com.hbue.ordering.ai.service.impl;
+
+import com.hbue.ordering.ai.client.AiNotificationChatClient;
+import com.hbue.ordering.ai.client.dto.AiCustomerHistoryPayload;
+import com.hbue.ordering.ai.config.AiProperties;
+import com.hbue.ordering.ai.mapper.AiMessageOutboxMapper;
+import com.hbue.ordering.ai.service.AiChatHistoryService;
+import com.hbue.ordering.common.core.error.CommonErrorCode;
+import com.hbue.ordering.common.core.exception.BusinessException;
+import com.hbue.ordering.common.response.ApiResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.ai.session.Session;
+import org.springframework.ai.session.SessionService;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+/**
+ * 清空 AI 对话历史实现。
+ *
+ * <p>执行顺序固定为「ai_db 会话与投递账本 → 通知侧展示会话与消息」：先删 ai_db 可保证
+ * 待投递记录不会在清空后继续写回通知侧；通知侧调用失败时向上返回可重试错误，用户重试
+ * 会再次执行（两侧删除均幂等）。只记录会话数量与异常类型，不记录对话正文。</p>
+ *
+ * @author order-system
+ * @date 2026-12-24
+ */
+@Service
+public class AiChatHistoryServiceImpl implements AiChatHistoryService {
+
+    /** 日志对象。 */
+    private static final Logger log = LoggerFactory.getLogger(AiChatHistoryServiceImpl.class);
+
+    /** 会话服务，按用户索引定位并删除模型上下文会话。 */
+    private final SessionService sessionService;
+
+    /** 业务参数配置，提供用户归属属性名。 */
+    private final AiProperties properties;
+
+    /** 展示消息投递账本数据访问。 */
+    private final AiMessageOutboxMapper outboxMapper;
+
+    /** 通知服务聊天内部接口客户端。 */
+    private final AiNotificationChatClient notificationChatClient;
+
+    /** 服务间共享密钥。 */
+    private final String internalScopeToken;
+
+    /**
+     * 创建清空历史服务。
+     *
+     * @param sessionService         会话服务
+     * @param properties             业务参数配置
+     * @param outboxMapper           投递账本数据访问
+     * @param notificationChatClient 通知服务内部客户端
+     * @param internalScopeToken     服务间共享密钥
+     */
+    public AiChatHistoryServiceImpl(SessionService sessionService, AiProperties properties,
+                                    AiMessageOutboxMapper outboxMapper,
+                                    AiNotificationChatClient notificationChatClient,
+                                    @Value("${internal.scope.token:}") String internalScopeToken) {
+        this.sessionService = sessionService;
+        this.properties = properties;
+        this.outboxMapper = outboxMapper;
+        this.notificationChatClient = notificationChatClient;
+        this.internalScopeToken = internalScopeToken;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public int clearHistory(long userId) {
+        if (internalScopeToken == null || internalScopeToken.isBlank()) {
+            log.error("未配置 internal.scope.token，无法清空对话历史，userId={}", userId);
+            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "暂时无法清空对话历史，请稍后重试");
+        }
+        List<Session> sessions;
+        try {
+            sessions = sessionService.findByMetadata(properties.getMemory().getUserIdAttribute(),
+                    String.valueOf(userId));
+        } catch (RuntimeException failure) {
+            log.warn("查询用户会话失败，userId={}，exceptionType={}", userId, failure.getClass().getSimpleName());
+            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "暂时无法清空对话历史，请稍后重试");
+        }
+        int cleared = 0;
+        try {
+            if (sessions != null) {
+                for (Session session : sessions) {
+                    if (session == null || session.id() == null) {
+                        continue;
+                    }
+                    sessionService.delete(session.id());
+                    cleared++;
+                }
+            }
+            outboxMapper.deleteByUserId(userId);
+        } catch (RuntimeException failure) {
+            log.warn("清理 AI 会话或投递账本失败，userId={}，exceptionType={}",
+                    userId, failure.getClass().getSimpleName());
+            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "暂时无法清空对话历史，请稍后重试");
+        }
+        try {
+            ApiResponse<Void> response = notificationChatClient.clearAiHistory(
+                    internalScopeToken, new AiCustomerHistoryPayload(userId));
+            if (response == null || !CommonErrorCode.SUCCESS.code().equals(response.getCode())) {
+                throw new IllegalStateException("通知侧返回失败");
+            }
+        } catch (RuntimeException failure) {
+            log.warn("通知侧 AI 展示历史清理失败，userId={}，exceptionType={}",
+                    userId, failure.getClass().getSimpleName());
+            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "对话历史清理未完成，请稍后重试");
+        }
+        return cleared;
+    }
+}

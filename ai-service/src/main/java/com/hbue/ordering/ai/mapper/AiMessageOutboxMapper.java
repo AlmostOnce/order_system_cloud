@@ -2,6 +2,7 @@ package com.hbue.ordering.ai.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.hbue.ordering.ai.model.AiMessageOutboxDO;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -110,4 +111,28 @@ public interface AiMessageOutboxMapper extends BaseMapper<AiMessageOutboxDO> {
                    @Param("attempts") int attempts,
                    @Param("nextAttemptAt") LocalDateTime nextAttemptAt,
                    @Param("lastError") String lastError);
+
+    /**
+     * 删除某用户的全部展示消息投递记录。
+     *
+     * <p>用户主动清空对话历史时调用：已投递与待投递记录都含对话正文，一并删除，
+     * 避免待投递记录在清空后继续投递把消息写回通知侧。</p>
+     *
+     * @param userId 用户内部编号
+     * @return 删除行数
+     */
+    @Delete("DELETE FROM ai_message_outbox WHERE user_id = #{userId}")
+    int deleteByUserId(@Param("userId") long userId);
+
+    /**
+     * 删除创建时间早于留存截止时间的投递记录。
+     *
+     * <p>定时清理任务使用：已投递、死信与长期未投递的记录都按同一留存期清理，
+     * 避免正文在投递账本中长期残留。</p>
+     *
+     * @param cutoff 留存截止时间
+     * @return 删除行数
+     */
+    @Delete("DELETE FROM ai_message_outbox WHERE created_at < #{cutoff}")
+    int deleteCreatedBefore(@Param("cutoff") LocalDateTime cutoff);
 }
