@@ -252,7 +252,8 @@ public final class AiKnowledgeDocumentParser {
             String genre = poemGenre(lines);
             // 引用位置形如「《静夜思》· 李白 · 五言绝句」，会随块写入元数据并展示在检索结果里
             StringBuilder section = new StringBuilder("《").append(title.isEmpty() ? "佚题" : title).append("》");
-            if (!author.isEmpty()) section.append(" · ").append(author);
+            // 标题后的分隔符紧接书名号，作者与体裁之间保留空格，保持引用格式一致。
+            if (!author.isEmpty()) section.append("· ").append(author);
             if (!genre.isEmpty()) section.append(" · ").append(genre);
 
             for (String piece : splitPoemBody(lines)) {
