@@ -100,6 +100,60 @@ class SearchIntentNormalizerTest {
     }
 
     /**
+     * 模型把「X块以内」误填为下限时，按原句确定性纠正到 maxPrice。
+     */
+    @Test
+    void correctsMisplacedMaxPriceFromQuery() {
+        SearchIntent raw = new SearchIntent(List.of("鸡肉"), new BigDecimal("15"), null,
+                List.of("SPICE:NONE"), List.of(), null, null);
+        SearchIntent normalized = SearchIntentNormalizer.normalize(raw, "15块以内不辣的鸡肉");
+
+        assertNull(normalized.minPrice());
+        assertEquals(new BigDecimal("15.00"), normalized.maxPrice());
+        assertEquals(List.of("SPICE:NONE"), normalized.tasteTags());
+    }
+
+    /**
+     * 原句明确区间时以两端点为准；前置上限与模糊「元左右」同样按原句收敛。
+     */
+    @Test
+    void correctsPriceRangePrefixAndApproximateBoundsFromQuery() {
+        SearchIntent range = SearchIntentNormalizer.normalize(
+                new SearchIntent(List.of(), new BigDecimal("15"), null, List.of(), List.of(), null, null),
+                "15到20元的套餐");
+        assertEquals(new BigDecimal("15.00"), range.minPrice());
+        assertEquals(new BigDecimal("20.00"), range.maxPrice());
+
+        SearchIntent prefix = SearchIntentNormalizer.normalize(
+                new SearchIntent(List.of(), new BigDecimal("18"), null, List.of(), List.of(), null, null),
+                "不超过12块的套餐");
+        assertNull(prefix.minPrice());
+        assertEquals(new BigDecimal("12.00"), prefix.maxPrice());
+
+        SearchIntent around = SearchIntentNormalizer.normalize(
+                new SearchIntent(List.of(), new BigDecimal("20"), new BigDecimal("50"), List.of(), List.of(), null, null),
+                "20元左右的清淡面食");
+        assertNull(around.minPrice());
+        assertNull(around.maxPrice());
+    }
+
+    /**
+     * 模型输出的窗口/分类编号必须出现在原句对应编号语境中，否则丢弃。
+     */
+    @Test
+    void rejectsWindowAndCategoryIdsNotInQueryContext() {
+        SearchIntent hallucinated = SearchIntentNormalizer.normalize(
+                new SearchIntent(List.of("面"), null, null, List.of(), List.of(), 1L, 3L), "2号窗口有什么面");
+        assertNull(hallucinated.windowId());
+        assertNull(hallucinated.categoryId());
+
+        SearchIntent explicit = SearchIntentNormalizer.normalize(
+                new SearchIntent(List.of("面"), null, null, List.of(), List.of(), 2L, 4L), "2号窗口分类4的面");
+        assertEquals(2L, explicit.windowId());
+        assertEquals(4L, explicit.categoryId());
+    }
+
+    /**
      * 空输入归一化为空意图，不抛异常。
      */
     @Test

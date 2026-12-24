@@ -266,7 +266,8 @@ class ProductHybridSearchServiceImplTest {
     }
 
     /**
-     * 开启口味硬过滤后，实时回查对向量/融合候选执行与 ES 一致的包含与排除规则。
+     * 开启口味硬过滤后，实时回查对向量/融合候选执行与 ES 一致的包含与排除规则：
+     * 包含用全部可选口味，排除只检查固定口味，可调辣度的菜品不会被误杀。
      */
     @Test
     void appliesTasteFilterOnRecheckWhenEnabled() {
@@ -278,20 +279,26 @@ class ProductHybridSearchServiceImplTest {
         when(intentResolver.resolve("Bearer t", "不辣"))
                 .thenReturn(new SearchIntentResolver.ResolvedIntent(intent, false, "CACHE_MISS"));
         when(searchService.searchCandidates(anyString(), any(), any(), any(), any(), anyInt()))
-                .thenReturn(List.of(candidate(1L, 10L, "可调辣度菜", "15.00"), candidate(2L, 10L, "清蒸菜", "12.00")));
+                .thenReturn(List.of(candidate(1L, 10L, "可调辣度菜", "15.00"),
+                        candidate(2L, 10L, "清蒸菜", "12.00"),
+                        candidate(3L, 10L, "固定香辣菜", "14.00")));
         when(vectors.search(anyString(), any(AiMenuVectorClient.Query.class)))
                 .thenReturn(ApiResponse.success(new AiMenuVectorClient.HitPage(List.of())));
         when(lookup.load(10L, 1L)).thenReturn(new ProductSearchDocument(
                 1L, 2L, 10L, 20L, "食堂", "一楼", "窗口", "主食", "可调辣度菜", "", "", new BigDecimal("15.00"), 1,
-                List.of("SPICE:NONE", "SPICE:HOT")));
+                List.of("SPICE:NONE", "SPICE:HOT"), List.of()));
         when(lookup.load(10L, 2L)).thenReturn(new ProductSearchDocument(
                 2L, 2L, 10L, 20L, "食堂", "一楼", "窗口", "主食", "清蒸菜", "", "", new BigDecimal("12.00"), 1,
-                List.of("SPICE:NONE")));
+                List.of("SPICE:NONE"), List.of("SPICE:NONE")));
+        when(lookup.load(10L, 3L)).thenReturn(new ProductSearchDocument(
+                3L, 2L, 10L, 20L, "食堂", "一楼", "窗口", "主食", "固定香辣菜", "", "", new BigDecimal("14.00"), 1,
+                List.of("SPICE:NONE", "SPICE:HOT"), List.of("SPICE:HOT")));
 
         ProductSearchPageVO result = service.search(null, "不辣", null, null, null, 1, 20, "Bearer t");
 
-        assertEquals(1, result.items().size());
-        assertEquals(2L, result.items().getFirst().productId());
+        assertEquals(2, result.items().size());
+        assertEquals(1L, result.items().get(0).productId());
+        assertEquals(2L, result.items().get(1).productId());
     }
 
     /**

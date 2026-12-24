@@ -13,8 +13,9 @@ import java.util.List;
  * Elasticsearch 中的一份可售菜品快照；ID 由窗口和菜品 ID 组成。
  *
  * <p>{@code tasteTags} 保存由商品规格按共享口味词表归一化后的受控编码，使用 Keyword
- * 类型支持精确的包含与排除过滤；旧索引文档没有该字段时按空数组处理，需要通过现有
- * 全量重建与别名切换流程补齐映射后再启用口味硬过滤。</p>
+ * 类型支持精确的包含与排除过滤；{@code mandatoryTasteTags} 保存无法通过换规格避开的
+ * 固定口味编码，排除过滤只使用该字段，避免误杀可调口味的菜品。旧索引文档没有这些
+ * 字段时按空数组处理，需要通过现有全量重建与别名切换流程补齐映射后再启用口味硬过滤。</p>
  */
 @Document(indexName = "menu-products-current", createIndex = false)
 @Setting(shards = 1, replicas = 0)
@@ -54,6 +55,13 @@ public class MenuProductDocument {
      */
     @Field(type = FieldType.Keyword)
     private List<String> tasteTags;
+    /**
+     * 固定口味编码列表，始终是 {@link #tasteTags} 的子集。
+     *
+     * <p>只用于排除过滤：用户明确排斥某口味时，仅排除无法避开该口味的菜品。</p>
+     */
+    @Field(type = FieldType.Keyword)
+    private List<String> mandatoryTasteTags;
 
     public MenuProductDocument() {
     }
@@ -176,5 +184,13 @@ public class MenuProductDocument {
 
     public void setTasteTags(List<String> v) {
         tasteTags = v;
+    }
+
+    public List<String> getMandatoryTasteTags() {
+        return mandatoryTasteTags;
+    }
+
+    public void setMandatoryTasteTags(List<String> v) {
+        mandatoryTasteTags = v;
     }
 }

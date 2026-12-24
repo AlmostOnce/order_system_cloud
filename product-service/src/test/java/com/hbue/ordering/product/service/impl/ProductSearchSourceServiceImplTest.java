@@ -72,6 +72,42 @@ class ProductSearchSourceServiceImplTest {
         assertEquals("盖饭", result.getFirst().categoryName());
         // 已知口味别名归一化为受控编码，未收录自由文本被忽略，列表保持规格原顺序。
         assertEquals(List.of("SPICE:NONE", "FLAVOR:LIGHT"), result.getFirst().tasteTags());
+        // 辣度组只有一个「不辣」选项，无法避开，计入固定口味；口味组存在未识别选项，不产生固定口味。
+        assertEquals(List.of("SPICE:NONE"), result.getFirst().mandatoryTasteTags());
+    }
+
+    @Test
+    void mandatoryTasteTagsOnlyContainFixedGroupTags() {
+        ProductDO product = new ProductDO();
+        product.setProductId(8L);
+        product.setWindowId(2L);
+        product.setSaleStatus(1);
+        product.setProductName("香辣鸡腿");
+        product.setPrice(new BigDecimal("16.00"));
+        DiningWindowDO window = new DiningWindowDO();
+        window.setWindowId(2L);
+        window.setRestaurantId(3L);
+        window.setStatus(1);
+        RestaurantDO restaurant = new RestaurantDO();
+        restaurant.setRestaurantId(3L);
+        restaurant.setStatus(1);
+        when(products.selectById(8L)).thenReturn(product);
+        when(windows.selectById(2L)).thenReturn(window);
+        when(restaurants.selectById(3L)).thenReturn(restaurant);
+        when(specifications.loadActive(List.of(8L))).thenReturn(Map.of(8L, List.of(
+                // 特辣与爆辣都归一化为 SPICE:HOT：整组无法避开辣味，计入固定口味。
+                new ProductSpecificationGroupVO(1L, "辣度", true, 1, List.of(
+                        new ProductSpecificationGroupVO.Option(11L, "特辣", BigDecimal.ZERO, 1),
+                        new ProductSpecificationGroupVO.Option(12L, "爆辣", BigDecimal.ZERO, 2))),
+                // 不辣与中辣映射到不同标签：可调辣度，不产生固定口味。
+                new ProductSpecificationGroupVO(2L, "辣度", false, 2, List.of(
+                        new ProductSpecificationGroupVO.Option(21L, "不辣", BigDecimal.ZERO, 1),
+                        new ProductSpecificationGroupVO.Option(22L, "中辣", BigDecimal.ZERO, 2))))));
+
+        var result = service.document(2L, 8L);
+
+        assertEquals(List.of("SPICE:HOT", "SPICE:NONE", "SPICE:MEDIUM"), result.getFirst().tasteTags());
+        assertEquals(List.of("SPICE:HOT"), result.getFirst().mandatoryTasteTags());
     }
 
     @Test

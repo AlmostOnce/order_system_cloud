@@ -7,11 +7,12 @@ import org.springframework.stereotype.Component;
  * 搜索服务的混合检索配置。
  *
  * <p>配置分三段：{@code search.hybrid} 控制语义链路是否开启与融合参数，
- * {@code search.intent} 控制查询理解缓存。开关默认全部关闭，保证未部署查询理解与
- * 向量链路的旧环境行为与改造前完全一致——混合检索是增强，不应成为搜索可用性的前提。</p>
+ * {@code search.intent} 控制查询理解缓存。Java 字段兜底值默认关闭，运行时的默认值由
+ * {@code application.yml} 注入：当前查询理解与混合检索默认开启（可用环境变量关闭退回纯关键词），
+ * 口味标签硬过滤默认关闭（规格标签并集存在误杀风险，且索引映射尚未重建）。</p>
  *
- * <p>每个开关都有独立含义，便于分阶段灰度：先只开查询理解（S1-A）验证意图质量，
- * 再开向量召回与 RRF（S1-B）；任一阶段出问题都可以只关对应开关回到纯关键词路径。</p>
+ * <p>每个开关都有独立含义：先只开查询理解（S1-A）验证意图质量，再开向量召回与 RRF（S1-B）；
+ * 任一阶段出问题都可以只关对应开关回到纯关键词路径。</p>
  *
  * @author order-system
  * @date 2026-12-24
@@ -64,12 +65,13 @@ public class SearchHybridProperties {
         private boolean intentEnabled;
 
         /**
-         * 口味标签硬过滤开关。
+         * 口味标签硬过滤开关，默认开启。
          *
-         * <p>依赖 ES 索引里的 {@code tasteTags} 字段（Keyword 类型）。索引尚未按新映射
-         * 重建前必须保持关闭：字段缺失时过滤条件不会命中，硬过滤会把结果清空。</p>
+         * <p>依赖 ES 索引里的 {@code tasteTags}（包含过滤）与 {@code mandatoryTasteTags}
+         * （排除过滤）两个 Keyword 字段。全量重建并切换别名前不要开启：旧索引文档缺少字段时
+         * 包含过滤不会命中，硬过滤会把结果清空。</p>
          */
-        private boolean tasteFilterEnabled;
+        private boolean tasteFilterEnabled = true;
 
         /**
          * 向量候选数量。实际取值会被夹取到 AI 服务允许的上限，避免请求被拒绝。
@@ -102,14 +104,14 @@ public class SearchHybridProperties {
         private int maxPoolSize = 200;
 
         /**
-         * 查询理解调用超时（毫秒）。超时按理解失败处理并回退关键词检索。
+         * 查询理解调用超时（毫秒）。超时按理解失败处理并回退关键词检索；本地 CPU 小模型首次未缓存推理可能 12-15 秒，默认 20000。
          */
-        private int intentTimeoutMs = 3000;
+        private int intentTimeoutMs = 20000;
 
         /**
-         * 向量召回调用超时（毫秒）。超时按向量路失败处理，只返回关键词结果。
+         * 向量召回调用超时（毫秒）。超时按向量路失败处理，只返回关键词结果；本地热调用约 0.1 秒，默认 3000 防冷加载抖动。
          */
-        private int vectorTimeoutMs = 1500;
+        private int vectorTimeoutMs = 3000;
 
         /**
          * 是否开启向量召回与 RRF 融合。

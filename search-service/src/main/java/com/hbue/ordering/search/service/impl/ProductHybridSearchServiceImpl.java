@@ -383,7 +383,10 @@ public class ProductHybridSearchServiceImpl implements ProductHybridSearchServic
     }
 
     /**
-     * 按 ES 同款规则校验实时商品的口味标签：包含项须全部具备，排除项命中任一即排除。
+     * 按 ES 同款规则校验实时商品的口味标签：包含项须全部具备，排除项只检查固定口味。
+     *
+     * <p>包含过滤使用全部可选口味 {@code tasteTags}，排除过滤使用 {@code mandatoryTasteTags}，
+     * 与 ES 的 {@code terms} / {@code must_not terms} 条件保持完全一致。</p>
      *
      * @param current 商品实时快照
      * @param intent  检索意图
@@ -394,8 +397,10 @@ public class ProductHybridSearchServiceImpl implements ProductHybridSearchServic
         if (!currentTags.containsAll(intent.tasteTags())) {
             return false;
         }
+        List<String> mandatoryTags = current.mandatoryTasteTags() == null
+                ? List.of() : current.mandatoryTasteTags();
         for (String excluded : intent.excludeTasteTags()) {
-            if (currentTags.contains(excluded)) {
+            if (mandatoryTags.contains(excluded)) {
                 return false;
             }
         }

@@ -226,8 +226,9 @@ public class ProductSearchServiceImpl implements ProductSearchService {
                 range.append("}}}");
                 filters.add(range.toString());
             }
-            // 口味硬过滤依赖索引里的 tasteTags 字段；字段尚未重建时开关关闭，
-            // 不能用不存在的字段假装支持硬过滤。
+            // 口味硬过滤依赖索引里的 tasteTags / mandatoryTasteTags 字段；字段尚未重建时开关关闭，
+            // 不能用不存在的字段假装支持硬过滤。包含过滤用全部可选口味，排除过滤只用固定口味，
+            // 避免把「可选不辣/微辣」的菜品因含辣味选项而误杀。
             if (properties.getHybrid().isTasteFilterEnabled() && intent != null) {
                 for (String tag : intent.tasteTags()) {
                     filters.add("{\"terms\":{\"tasteTags\":[" + encode(tag) + "]}}");
@@ -235,7 +236,7 @@ public class ProductSearchServiceImpl implements ProductSearchService {
                 if (!intent.excludeTasteTags().isEmpty()) {
                     String encoded = intent.excludeTasteTags().stream().map(this::encode)
                             .reduce((left, right) -> left + "," + right).orElse("");
-                    filters.add("{\"bool\":{\"must_not\":[{\"terms\":{\"tasteTags\":[" + encoded + "]}}]}}");
+                    filters.add("{\"bool\":{\"must_not\":[{\"terms\":{\"mandatoryTasteTags\":[" + encoded + "]}}]}}");
                 }
             }
         }
@@ -478,6 +479,8 @@ public class ProductSearchServiceImpl implements ProductSearchService {
                 // 口味标签来自启用规格，规格变化需要触发对账修复；两侧均归一为 null 视为相同。
                 && Objects.equals(left.getTasteTags() == null ? List.of() : left.getTasteTags(),
                 right.getTasteTags() == null ? List.of() : right.getTasteTags())
+                && Objects.equals(left.getMandatoryTasteTags() == null ? List.of() : left.getMandatoryTasteTags(),
+                right.getMandatoryTasteTags() == null ? List.of() : right.getMandatoryTasteTags())
                 && (left.getPrice() == null ? right.getPrice() == null
                 : right.getPrice() != null && left.getPrice().compareTo(right.getPrice()) == 0);
     }
@@ -500,6 +503,7 @@ public class ProductSearchServiceImpl implements ProductSearchService {
         d.setSortOrder(source.sortOrder());
         // 商品快照已保证列表非空，仍做防御性拷贝，避免可变列表逃逸到索引文档。
         d.setTasteTags(source.tasteTags());
+        d.setMandatoryTasteTags(source.mandatoryTasteTags());
         return d;
     }
 

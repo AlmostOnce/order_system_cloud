@@ -27,15 +27,15 @@ spring:
             connectTimeout: 500
             readTimeout: 1500
             loggerLevel: none
-          # 查询理解：读超时按理解失败处理并降级为关键词检索，因此必须明显短于网关超时。
+          # 查询理解：读超时按理解失败处理并降级为关键词检索；本地 CPU 小模型首次未缓存推理可能达 12-15 秒，默认预算 20 秒。
           searchAiSearchIntentClient:
             connectTimeout: 1000
-            readTimeout: ${SEARCH_INTENT_TIMEOUT_MS:3000}
+            readTimeout: ${SEARCH_INTENT_TIMEOUT_MS:20000}
             loggerLevel: none
-          # 向量召回：读超时按向量路失败处理，只返回关键词结果，预算比查询理解更短。
+          # 向量召回：读超时按向量路失败处理，只返回关键词结果；本地热调用约 0.1 秒，预留冷加载余量。
           searchAiMenuVectorClient:
             connectTimeout: 1000
-            readTimeout: ${SEARCH_VECTOR_TIMEOUT_MS:1500}
+            readTimeout: ${SEARCH_VECTOR_TIMEOUT_MS:3000}
             loggerLevel: none
     nacos:
       discovery:
@@ -59,16 +59,17 @@ internal:
   scope:
     token: ${INTERNAL_SCOPE_TOKEN}
 
-# 语义混合检索开关。默认全部关闭：语义链路是搜索增强，不应成为搜索可用性的前提。
-# 分阶段灰度：先只开 intent-enabled 验证查询理解质量，再开 enabled 接入向量召回与 RRF。
+# 语义混合检索开关。查询理解与向量混合默认开启（本地联调）；异常时查询理解自动回退关键词、向量失败回退关键词、ES 失败回退向量。
+# 回滚方式：环境变量 SEARCH_HYBRID_ENABLED=false（或同时设 SEARCH_HYBRID_INTENT_ENABLED=false）即可退回纯关键词路径。
 search:
   hybrid:
-    # 向量召回与 RRF 融合总开关；关闭时只做关键词检索，可按意图增强过滤。
-    enabled: ${SEARCH_HYBRID_ENABLED:false}
-    # 查询理解开关；可独立于向量召回灰度。
-    intent-enabled: ${SEARCH_HYBRID_INTENT_ENABLED:false}
-    # 口味标签硬过滤开关；依赖索引重建出 tasteTags 字段，重建完成前保持关闭。
-    taste-filter-enabled: ${SEARCH_HYBRID_TASTE_FILTER_ENABLED:false}
+    # 向量召回与 RRF 融合总开关；开启后 naturalQuery 参与向量召回并与关键词候选融合。
+    enabled: ${SEARCH_HYBRID_ENABLED:true}
+    # 查询理解开关；依赖 ai-service 的 search_intent 场景与 ACTIVE 提示词。
+    intent-enabled: ${SEARCH_HYBRID_INTENT_ENABLED:true}
+    # 口味标签硬过滤开关：默认开启。包含过滤用 tasteTags（全部可选口味），排除过滤只用 mandatoryTasteTags（固定口味，无法通过换规格避开）。
+    # 开启前必须已按新映射全量重建索引（含 mandatoryTasteTags 字段）并切换别名；旧索引缺字段会把包含过滤结果清空。
+    taste-filter-enabled: ${SEARCH_HYBRID_TASTE_FILTER_ENABLED:true}
     # 向量候选数量；实际取值会被夹取到 AI 服务允许的上限。
     vector-top-k: ${SEARCH_HYBRID_VECTOR_TOP_K:20}
     # RRF 平滑常数，越大越弱化名次差异。
@@ -81,8 +82,8 @@ search:
     # 融合候选池硬上限，防止深分页放大下游调用量。
     max-pool-size: ${SEARCH_HYBRID_MAX_POOL_SIZE:200}
     # 查询理解与向量召回的调用超时，与上面的 Feign 读超时保持一致。
-    intent-timeout-ms: ${SEARCH_INTENT_TIMEOUT_MS:3000}
-    vector-timeout-ms: ${SEARCH_VECTOR_TIMEOUT_MS:1500}
+    intent-timeout-ms: ${SEARCH_INTENT_TIMEOUT_MS:20000}
+    vector-timeout-ms: ${SEARCH_VECTOR_TIMEOUT_MS:3000}
   intent:
     # 意图缓存时长（小时）；缓存只存结构化意图与词表版本，不存查询原文。
     cache-ttl-hours: ${SEARCH_INTENT_CACHE_TTL_HOURS:24}
