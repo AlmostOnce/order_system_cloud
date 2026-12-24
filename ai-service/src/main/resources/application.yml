@@ -152,7 +152,7 @@ spring:
       # 密钥只从环境变量注入；未启用 dashscope 通路时为空不会触发该自动配置。
       api-key: ${AI_DASHSCOPE_API_KEY:}
       chat:
-        model: ${AI_DASHSCOPE_CHAT_MODEL:deepseek-v4.1-flash-1017}
+        model: ${AI_DASHSCOPE_CHAT_MODEL:glm-5.4}
         http:
           connect-timeout: ${AI_CONNECT_TIMEOUT:3s}
           # 当前为同步单轮调用；整体请求超时与全局 AI_CHAT_TIMEOUT 保持一致。
@@ -168,7 +168,7 @@ spring:
       max-retries: 0
       timeout: ${AI_CHAT_TIMEOUT:60s}
       chat:
-        model: ${AI_OPENAI_MODEL:deepseek-v4.1-flash-1017}
+        model: ${AI_OPENAI_MODEL:glm-5.4}
 
     # 会话记忆：Spring AI 2.1.0 Session 栈。ai-service 自持会话表（ai_db），
     # 承担模型上下文事实源；用户可见消息仍写 notification_db 的聊天通道。
@@ -315,6 +315,7 @@ ai:
     half-open-probe-ttl-seconds: ${AI_RESILIENCE_HALF_OPEN_PROBE_TTL_SECONDS:30}
   # 备用模型：仅在启用且提供端点、密钥、模型名时加入降级链，否则链长为 1。
   fallback:
+    # 未配置备用服务时保持关闭，避免本地单模型启动因缺少备用配置而失败。
     enabled: ${AI_FALLBACK_ENABLED:true}
     # 备用跳的提供方标识，必须与主提供方区分，避免熔断状态混用。
     provider-name: ${AI_FALLBACK_PROVIDER_NAME:openai-compatible}
@@ -322,7 +323,7 @@ ai:
     base-url: ${AI_FALLBACK_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
     # 密钥只从环境变量注入，不写入配置文件。
     api-key: ${AI_FALLBACK_API_KEY:}
-    model: ${AI_FALLBACK_MODEL:deepseek-v4.1-flash-1017}
+    model: ${AI_FALLBACK_MODEL:glm-5.4}
     # 备用模型单次调用超时（毫秒），独立于主模型超时。
     timeout-ms: ${AI_FALLBACK_TIMEOUT_MS:30000}
   # 只读业务工具：以当前用户身份查询菜单、窗口营业状态、购物车、优惠券与本人订单。
