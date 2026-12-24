@@ -7,13 +7,16 @@ import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.redis.RedisOperationsService;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.product.api.dto.ProductSearchDocument;
+import com.hbue.ordering.product.api.dto.SearchIntent;
 import com.hbue.ordering.product.api.searchclient.ProductSearchSourceClient;
+import com.hbue.ordering.search.config.SearchHybridProperties;
 import com.hbue.ordering.search.document.MenuProductDocument;
 import com.hbue.ordering.search.service.ProductSearchService;
 import com.hbue.ordering.search.support.SearchIndexLock;
 import com.hbue.ordering.search.support.SearchIndexManager;
 import com.hbue.ordering.search.vo.ProductSearchPageVO;
 import com.hbue.ordering.search.vo.ProductSearchResultVO;
+import com.hbue.ordering.search.vo.SearchMode;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
@@ -63,9 +66,29 @@ public class ProductSearchServiceImpl implements ProductSearchService {
      */
     private final RedisOperationsService redis;
 
+    /**
+     * 混合检索配置。
+     *
+     * <p>口味硬过滤开关从该 Bean 动态读取，保证 ES 查询与混合检索的实时回查始终使用同一开关值，
+     * 不在构造时固化成一份可能过期的布尔值。</p>
+     */
+    private final SearchHybridProperties properties;
+
+    /**
+     * 创建搜索服务实现。
+     *
+     * @param elasticsearch ES 操作组件
+     * @param productSource 商品快照客户端
+     * @param indexLock     索引读写锁
+     * @param indexManager  索引别名管理
+     * @param json          JSON 序列化组件
+     * @param redis         Redis 操作组件
+     * @param properties    混合检索配置
+     * @param internalToken 服务间调用令牌
+     */
     public ProductSearchServiceImpl(ElasticsearchOperations elasticsearch, ProductSearchSourceClient productSource,
                                     SearchIndexLock indexLock, SearchIndexManager indexManager, ObjectMapper json,
-                                    RedisOperationsService redis,
+                                    RedisOperationsService redis, SearchHybridProperties properties,
                                     @Value("${internal.scope.token:}") String internalToken) {
         this.elasticsearch = elasticsearch;
         this.productSource = productSource;
@@ -73,10 +96,88 @@ public class ProductSearchServiceImpl implements ProductSearchService {
         this.indexManager = indexManager;
         this.json = json;
         this.redis = redis;
+        this.properties = properties;
         this.internalToken = internalToken;
     }
 
     public ProductSearchPageVO search(String keyword, Long restaurantId, Long windowId, Long categoryId, int page, int size) {
+        StringQuery request = new StringQuery(buildQuery(keyword, null, restaurantId, windowId, categoryId));
+        request.setPageable(PageRequest.of(page - 1, size));
+        SearchHits<MenuProductDocument> hits = elasticsearch.search(request, MenuProductDocument.class);
+        List<ProductSearchResultVO> results = hits.getSearchHits().stream()
+                .map(SearchHit::getContent).map(this::toResult).toList();
+        return new ProductSearchPageVO(keyword.trim(), page, size, hits.getTotalHits(), results,
+                SearchMode.KEYWORD, false);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public List<ProductSearchResultVO> searchCandidates(String keyword, SearchIntent intent,
+                                                         Long restaurantId, Long windowId, Long categoryId,
+                                                         int poolSize) {
+        StringQuery request = new StringQuery(buildQuery(keyword, intent, restaurantId, windowId, categoryId));
+        // 候选池不分页：融合前先取回足够多的候选，融合后再按页切片。
+        request.setPageable(PageRequest.of(0, Math.max(1, poolSize)));
+        SearchHits<MenuProductDocument> hits = elasticsearch.search(request, MenuProductDocument.class);
+        return hits.getSearchHits().stream().map(SearchHit::getContent).map(this::toResult).toList();
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public boolean existsSearchableWindow(Long windowId) {
+        if (windowId == null || windowId <= 0) {
+            return false;
+        }
+        return existsWithFilter("{\"term\":{\"windowId\":" + windowId + "}}");
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public boolean existsSearchableCategory(Long categoryId) {
+        if (categoryId == null || categoryId <= 0) {
+            return false;
+        }
+        return existsWithFilter("{\"term\":{\"categoryId\":" + categoryId + "}}");
+    }
+
+    /**
+     * 按过滤条件判断索引中是否还有命中文档。
+     *
+     * <p>只取一条即可判断存在性，不做全量统计。</p>
+     *
+     * @param filter ES 过滤子句
+     * @return 存在命中文档时返回 true
+     */
+    private boolean existsWithFilter(String filter) {
+        StringQuery request = new StringQuery("{\"bool\":{\"filter\":[" + filter + "]}}");
+        request.setPageable(PageRequest.of(0, 1));
+        SearchHits<MenuProductDocument> hits = elasticsearch.search(request, MenuProductDocument.class);
+        return hits.getTotalHits() > 0;
+    }
+
+    /**
+     * 构造 ES 查询 DSL。
+     *
+     * <p>结构固定为 {@code bool}：{@code must} 放主查询词（关键词匹配），{@code should}
+     * 放意图关键词（只提升相关度，不改变命中判定），{@code filter} 放范围、价格与口味条件。
+     * 所有业务值都经 JSON 序列化后拼入，数值条件由服务端校验过的数值直接生成，不接受
+     * 客户端原文。</p>
+     *
+     * @param keyword      主查询词
+     * @param intent       检索意图，可为空
+     * @param restaurantId 餐厅范围，可为空
+     * @param windowId     窗口范围，可为空
+     * @param categoryId   分类范围，可为空
+     * @return ES 查询 JSON
+     */
+    private String buildQuery(String keyword, SearchIntent intent, Long restaurantId, Long windowId,
+                               Long categoryId) {
         String q;
         try {
             q = json.writeValueAsString(keyword.trim());
@@ -84,18 +185,76 @@ public class ProductSearchServiceImpl implements ProductSearchService {
             throw new IllegalArgumentException("搜索词无法编码", ex);
         }
         StringBuilder query = new StringBuilder("{\"bool\":{\"must\":[{\"multi_match\":{\"query\":")
-                .append(q).append(",\"type\":\"bool_prefix\",\"fields\":[\"productName\",\"productName._2gram\",\"productName._3gram\",\"description\",\"categoryName\",\"windowName\",\"restaurantName\"]}}],\"filter\":[");
+                .append(q).append(",\"type\":\"bool_prefix\",\"fields\":[\"productName\",\"productName._2gram\",\"productName._3gram\",\"description\",\"categoryName\",\"windowName\",\"restaurantName\"]}}]");
+        // 意图关键词作为可选子句：只影响打分，用户没输入的关键词不会把无关菜品拉进来。
+        List<String> should = new ArrayList<>();
+        if (intent != null) {
+            for (String item : intent.keywords()) {
+                try {
+                    should.add("{\"multi_match\":{\"query\":" + json.writeValueAsString(item)
+                            + ",\"type\":\"bool_prefix\",\"fields\":[\"productName\",\"description\"]}}");
+                } catch (JacksonException ex) {
+                    // 单个关键词编码失败不影响其余关键词，跳过即可。
+                    continue;
+                }
+            }
+        }
+        if (!should.isEmpty()) {
+            query.append(",\"should\":[").append(String.join(",", should)).append("]");
+        }
+        query.append(",\"filter\":[");
         List<String> filters = new ArrayList<>();
         if (restaurantId != null) filters.add("{\"term\":{\"restaurantId\":" + restaurantId + "}}");
         if (windowId != null) filters.add("{\"term\":{\"windowId\":" + windowId + "}}");
         if (categoryId != null) filters.add("{\"term\":{\"categoryId\":" + categoryId + "}}");
-        query.append(String.join(",", filters)).append("]}} ");
-        StringQuery request = new StringQuery(query.toString());
-        request.setPageable(PageRequest.of(page - 1, size));
-        SearchHits<MenuProductDocument> hits = elasticsearch.search(request, MenuProductDocument.class);
-        List<ProductSearchResultVO> results = hits.getSearchHits().stream()
-                .map(SearchHit::getContent).map(this::toResult).toList();
-        return new ProductSearchPageVO(keyword.trim(), page, size, hits.getTotalHits(), results);
+        if (intent != null) {
+            // 价格区间含边界；上下界都为空时不产生该过滤条件。
+            StringBuilder range = new StringBuilder("{\"range\":{\"price\":{");
+            boolean hasRange = false;
+            if (intent.minPrice() != null) {
+                range.append("\"gte\":").append(intent.minPrice());
+                hasRange = true;
+            }
+            if (intent.maxPrice() != null) {
+                if (hasRange) {
+                    range.append(",");
+                }
+                range.append("\"lte\":").append(intent.maxPrice());
+                hasRange = true;
+            }
+            if (hasRange) {
+                range.append("}}}");
+                filters.add(range.toString());
+            }
+            // 口味硬过滤依赖索引里的 tasteTags 字段；字段尚未重建时开关关闭，
+            // 不能用不存在的字段假装支持硬过滤。
+            if (properties.getHybrid().isTasteFilterEnabled() && intent != null) {
+                for (String tag : intent.tasteTags()) {
+                    filters.add("{\"terms\":{\"tasteTags\":[" + encode(tag) + "]}}");
+                }
+                if (!intent.excludeTasteTags().isEmpty()) {
+                    String encoded = intent.excludeTasteTags().stream().map(this::encode)
+                            .reduce((left, right) -> left + "," + right).orElse("");
+                    filters.add("{\"bool\":{\"must_not\":[{\"terms\":{\"tasteTags\":[" + encoded + "]}}]}}");
+                }
+            }
+        }
+        query.append(String.join(",", filters)).append("]}}");
+        return query.toString();
+    }
+
+    /**
+     * 编码单个过滤值。
+     *
+     * @param value 受控编码值
+     * @return JSON 编码后的字符串
+     */
+    private String encode(String value) {
+        try {
+            return json.writeValueAsString(value);
+        } catch (JacksonException ex) {
+            throw new IllegalArgumentException("过滤值无法编码", ex);
+        }
     }
 
     /**
@@ -316,6 +475,9 @@ public class ProductSearchServiceImpl implements ProductSearchService {
                 && Objects.equals(left.getDescription(), right.getDescription())
                 && Objects.equals(left.getImageUrl(), right.getImageUrl())
                 && Objects.equals(left.getSortOrder(), right.getSortOrder())
+                // 口味标签来自启用规格，规格变化需要触发对账修复；两侧均归一为 null 视为相同。
+                && Objects.equals(left.getTasteTags() == null ? List.of() : left.getTasteTags(),
+                right.getTasteTags() == null ? List.of() : right.getTasteTags())
                 && (left.getPrice() == null ? right.getPrice() == null
                 : right.getPrice() != null && left.getPrice().compareTo(right.getPrice()) == 0);
     }
@@ -336,6 +498,8 @@ public class ProductSearchServiceImpl implements ProductSearchService {
         d.setImageUrl(source.imageUrl());
         d.setPrice(source.price());
         d.setSortOrder(source.sortOrder());
+        // 商品快照已保证列表非空，仍做防御性拷贝，避免可变列表逃逸到索引文档。
+        d.setTasteTags(source.tasteTags());
         return d;
     }
 

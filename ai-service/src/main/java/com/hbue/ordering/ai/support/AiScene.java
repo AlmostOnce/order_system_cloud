@@ -42,7 +42,17 @@ public enum AiScene {
      * 不可用时同样降级为常识回答，不阻断对话。</p>
      */
     POETRY("poetry", "古诗赏析", KnowledgeMode.OPTIONAL,
-            List.of("tang-poetry", "tang-author"), false);
+            List.of("tang-poetry", "tang-author"), false),
+
+    /**
+     * 搜索查询理解。只把自然语言查询解析成结构化检索意图，不回答用户问题、不检索知识库、
+     * 不装配业务工具，也不写入会话记忆。
+     *
+     * <p>该场景由搜索服务在校验学生令牌后内部调用：模型输出被解析为 SearchIntent
+     * 并按受控词表过滤，调用方在解析失败时回退到「原句关键词检索」，因此这里的失败只影响
+     * 语义增强，不会中断搜索本身。</p>
+     */
+    SEARCH_INTENT("search_intent", "搜索查询理解", KnowledgeMode.NONE, List.of(), false);
 
     /**
      * 场景与知识库的关系。

@@ -34,5 +34,15 @@
             <artifactId>lombok</artifactId>
             <scope>provided</scope>
         </dependency>
+
+        <!--
+            测试依赖：检索意图归一化规则由本模块承载，其单元测试也放在本模块，
+            保证规则变更时测试与实现一起被编译与执行。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 </project>

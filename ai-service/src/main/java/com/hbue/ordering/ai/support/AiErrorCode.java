@@ -147,7 +147,15 @@ public enum AiErrorCode implements ErrorCode {
      * 复用 503_05；本码表示向量库可用但某篇文档的索引过程失败，失败摘要写入
      * {@code ai_knowledge_document.last_error}，可由自动重试或人工重建补偿。</p>
      */
-    KNOWLEDGE_INDEX_FAILED("AI_503_08", "知识文档解析或索引失败，请稍后重试", 503);
+    KNOWLEDGE_INDEX_FAILED("AI_503_08", "知识文档解析或索引失败，请稍后重试", 503),
+
+    /**
+     * 查询理解结果不可用：模型输出无法解析为 JSON，或返回内容为空。
+     *
+     * <p>与 {@link #MODEL_UNAVAILABLE} 分开的原因：模型调用本身成功，只是输出无法使用；
+     * 搜索服务据此回退到「原句关键词检索」并继续返回结果，而不是把整条搜索判为失败。</p>
+     */
+    INTENT_PARSE_FAILED("AI_503_09", "查询理解结果不可用，请稍后再试", 503);
 
     /**
      * 对外稳定错误码。

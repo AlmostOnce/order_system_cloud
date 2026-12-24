@@ -27,6 +27,16 @@ spring:
             connectTimeout: 500
             readTimeout: 1500
             loggerLevel: none
+          # 查询理解：读超时按理解失败处理并降级为关键词检索，因此必须明显短于网关超时。
+          searchAiSearchIntentClient:
+            connectTimeout: 1000
+            readTimeout: ${SEARCH_INTENT_TIMEOUT_MS:3000}
+            loggerLevel: none
+          # 向量召回：读超时按向量路失败处理，只返回关键词结果，预算比查询理解更短。
+          searchAiMenuVectorClient:
+            connectTimeout: 1000
+            readTimeout: ${SEARCH_VECTOR_TIMEOUT_MS:1500}
+            loggerLevel: none
     nacos:
       discovery:
         server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:9097}
@@ -48,6 +58,34 @@ security:
 internal:
   scope:
     token: ${INTERNAL_SCOPE_TOKEN}
+
+# 语义混合检索开关。默认全部关闭：语义链路是搜索增强，不应成为搜索可用性的前提。
+# 分阶段灰度：先只开 intent-enabled 验证查询理解质量，再开 enabled 接入向量召回与 RRF。
+search:
+  hybrid:
+    # 向量召回与 RRF 融合总开关；关闭时只做关键词检索，可按意图增强过滤。
+    enabled: ${SEARCH_HYBRID_ENABLED:false}
+    # 查询理解开关；可独立于向量召回灰度。
+    intent-enabled: ${SEARCH_HYBRID_INTENT_ENABLED:false}
+    # 口味标签硬过滤开关；依赖索引重建出 tasteTags 字段，重建完成前保持关闭。
+    taste-filter-enabled: ${SEARCH_HYBRID_TASTE_FILTER_ENABLED:false}
+    # 向量候选数量；实际取值会被夹取到 AI 服务允许的上限。
+    vector-top-k: ${SEARCH_HYBRID_VECTOR_TOP_K:20}
+    # RRF 平滑常数，越大越弱化名次差异。
+    rrf-k: ${SEARCH_HYBRID_RRF_K:60}
+    # 两路权重，默认相等；评测后再调，不写死。
+    keyword-weight: ${SEARCH_HYBRID_KEYWORD_WEIGHT:1.0}
+    vector-weight: ${SEARCH_HYBRID_VECTOR_WEIGHT:1.0}
+    # 关键词候选池大小；深分页按页码放大但不超过上限。
+    keyword-pool-size: ${SEARCH_HYBRID_KEYWORD_POOL_SIZE:50}
+    # 融合候选池硬上限，防止深分页放大下游调用量。
+    max-pool-size: ${SEARCH_HYBRID_MAX_POOL_SIZE:200}
+    # 查询理解与向量召回的调用超时，与上面的 Feign 读超时保持一致。
+    intent-timeout-ms: ${SEARCH_INTENT_TIMEOUT_MS:3000}
+    vector-timeout-ms: ${SEARCH_VECTOR_TIMEOUT_MS:1500}
+  intent:
+    # 意图缓存时长（小时）；缓存只存结构化意图与词表版本，不存查询原文。
+    cache-ttl-hours: ${SEARCH_INTENT_CACHE_TTL_HOURS:24}
 
 # 沿用JwtUserIdentity解析当前用户；网络调用仅在推荐意图后台任务内发生，失败丢弃该弱信号。
 identity:

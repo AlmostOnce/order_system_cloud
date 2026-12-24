@@ -1,17 +1,20 @@
 package com.hbue.ordering.search.controller;
 
 import com.hbue.ordering.common.response.ApiResponse;
+import com.hbue.ordering.search.service.ProductHybridSearchService;
 import com.hbue.ordering.search.service.ProductSearchService;
 import com.hbue.ordering.search.service.SearchIntentRecorder;
 import com.hbue.ordering.search.vo.ProductSearchPageVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.*;
+import org.springframework.http.HttpHeaders;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -33,11 +36,22 @@ public class ProductSearchController {
     private final SearchIntentRecorder intents;
 
     /**
-     * 注入查询及弱信号采集，身份仅取资源服务器校验过的JWT，不接受userId请求参数。
+     * 语义混合检索服务；内部按开关决定走纯关键词还是叠加查询理解与向量召回。
      */
-    public ProductSearchController(ProductSearchService search, SearchIntentRecorder intents) {
+    private final ProductHybridSearchService hybrid;
+
+    /**
+     * 注入查询及弱信号采集，身份仅取资源服务器校验过的JWT，不接受userId请求参数。
+     *
+     * @param search  关键词检索服务
+     * @param intents 搜索意图采集
+     * @param hybrid  语义混合检索服务
+     */
+    public ProductSearchController(ProductSearchService search, SearchIntentRecorder intents,
+                                   ProductHybridSearchService hybrid) {
         this.search = search;
         this.intents = intents;
+        this.hybrid = hybrid;
     }
 
     /**
@@ -50,17 +64,21 @@ public class ProductSearchController {
      */
     @GetMapping("/products")
     @PreAuthorize("hasRole('CUSTOMER')")
-    @Operation(summary = "搜索当前可售菜品", description = "按菜品名、描述、分类、窗口和餐厅名称检索；可选餐厅、窗口和分类过滤。")
+    @Operation(summary = "搜索当前可售菜品", description = "按菜品名、描述、分类、窗口和餐厅名称检索；可选餐厅、窗口和分类过滤，并支持自然语言查询。")
     public ApiResponse<ProductSearchPageVO> searchProducts(
-            @RequestParam("q") @NotBlank @Size(max = 80) String keyword,
+            @RequestParam(value = "q", required = false) @Size(max = 80) String keyword,
+            @RequestParam(value = "naturalQuery", required = false) @Size(max = 80) String naturalQuery,
             @RequestParam(value = "restaurantId", required = false) @Min(1) Long restaurantId,
             @RequestParam(value = "windowId", required = false) @Min(1) Long windowId,
             @RequestParam(value = "categoryId", required = false) @Min(1) Long categoryId,
             @RequestParam(value = "page", defaultValue = "1") @Min(1) int page,
             @RequestParam(value = "size", defaultValue = "20") @Min(1) @Max(100) int size,
             @RequestParam(value = "queryId", required = false) @Pattern(regexp = "[A-Za-z0-9_-]{16,64}") String queryId,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @AuthenticationPrincipal Jwt jwt) {
-        ProductSearchPageVO result = search.search(keyword, restaurantId, windowId, categoryId, page, size);
+        // 关键词与自然语言查询至少提供一个；语义链路由服务内部按开关决定是否启用。
+        ProductSearchPageVO result = hybrid.search(keyword, naturalQuery, restaurantId, windowId, categoryId,
+                page, size, authorization);
         // 不重新查询ES、不遍历结果全量；后台最多记录成功首屏的前20名，空结果也保留真实意图。
         if (page == 1 && queryId != null)
             intents.recordSuccessfulFirstPage(jwt, queryId, result, restaurantId, windowId, categoryId);

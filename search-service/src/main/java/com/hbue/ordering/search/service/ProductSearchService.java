@@ -1,6 +1,8 @@
 package com.hbue.ordering.search.service;
 
+import com.hbue.ordering.product.api.dto.SearchIntent;
 import com.hbue.ordering.search.vo.ProductSearchPageVO;
+import com.hbue.ordering.search.vo.ProductSearchResultVO;
 
 import java.util.List;
 
@@ -9,6 +11,48 @@ import java.util.List;
  */
 public interface ProductSearchService {
     ProductSearchPageVO search(String keyword, Long restaurantId, Long windowId, Long categoryId, int page, int size);
+
+    /**
+     * 按关键词与可选检索意图召回候选池。
+     *
+     * <p>与 {@link #search} 的区别是：这里不做分页，只按传入的池大小取回候选，
+     * 供混合检索与向量路做 RRF 融合后再分页。意图中的价格区间与口味标签会作为
+     * 过滤条件下推到 ES；意图为空时等价于普通关键词检索。</p>
+     *
+     * <p>返回的是索引中的快照数据，可能滞后于商品当前状态；需要实时价格与可售状态时
+     * 必须再回查商品服务。</p>
+     *
+     * @param keyword      主查询词
+     * @param intent       检索意图，可为空
+     * @param restaurantId 餐厅范围，可为空
+     * @param windowId     窗口范围，可为空
+     * @param categoryId   分类范围，可为空
+     * @param poolSize     候选池大小
+     * @return 按相关性排序的候选列表
+     */
+    List<ProductSearchResultVO> searchCandidates(String keyword, SearchIntent intent, Long restaurantId,
+                                                 Long windowId, Long categoryId, int poolSize);
+
+    /**
+     * 判断窗口在当前索引中是否仍有可售菜品。
+     *
+     * <p>用于校验模型抽取出的窗口编号：编号不存在时丢弃该过滤条件，而不是让整次搜索
+     * 命中为空。窗口当前没有可售菜品时同样视为不存在，因为按它过滤本来也不会有结果。</p>
+     *
+     * @param windowId 窗口编号
+     * @return 存在可售菜品时返回 true
+     */
+    boolean existsSearchableWindow(Long windowId);
+
+    /**
+     * 判断分类在当前索引中是否仍有可售菜品。
+     *
+     * <p>语义与 {@link #existsSearchableWindow(Long)} 一致，用于校验模型抽取出的分类编号。</p>
+     *
+     * @param categoryId 分类编号
+     * @return 存在可售菜品时返回 true
+     */
+    boolean existsSearchableCategory(Long categoryId);
 
     /**
      * 按输入前缀返回菜名联想候选。
