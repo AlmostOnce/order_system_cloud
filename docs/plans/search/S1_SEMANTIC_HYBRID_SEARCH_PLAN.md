@@ -533,9 +533,9 @@ score(item) = Σ_path ( weight_path / (k + rank_path(item)) )
 | S1-A（ES） | 意图关键词作为 `should` 子句、价格区间过滤、候选池召回、窗口与分类存在性校验 | `ProductSearchServiceImpl` |
 | S1-B | 向量候选召回、RRF 融合、融合后实时回查与过滤、越界空页 | `ProductHybridSearchServiceImpl`、`RrfFusion`、`RealtimeProductLookup` |
 | 接口 | `GET /search/products` 新增 `naturalQuery`；响应新增 `searchMode`、`degraded` | `ProductSearchController`、`ProductSearchPageVO` |
-| 配置 | `search.hybrid.*`、`search.intent.*` 与对应 Feign 超时，默认全部关闭 | `search-service/application.yml`、`.env.example` |
-| 迁移 | 场景与 Prompt 种子（V15）；Prompt v2 修正不辣方向与编号规则（V16，已在本机 Windows `ai_db` 执行并核验） | `docs/database/migrations/ai_db/V15__seed_search_intent_scene.sql`、`V16__update_search_intent_prompt_v2.sql` |
-| 测试 | 归一化 7 例、RRF 6 例、意图解析 7 例、混合编排 13 例、查询理解 6 例（上一轮 32 例曾通过 Maven；本轮新增/修改后**尚未运行 Maven**） | `product-api`、`search-service`、`ai-service` |
+| 配置 | `search.hybrid.*`、`search.intent.*` 与对应 Feign 超时；运行时默认 `enabled=true`、`intent-enabled=true`、`taste-filter-enabled=true`；意图超时默认 20s、向量超时默认 3s | `search-service/application.yml`、`.env.example` |
+| 迁移 | 场景与 Prompt 种子（V15）；Prompt v2 修正不辣方向与编号规则（V16）；Prompt v3 改正面少样本示例（V17，v3 ACTIVE、v1/v2 ARCHIVED，均已在本机 Windows `ai_db` 执行并核验） | `docs/database/migrations/ai_db/V15__seed_search_intent_scene.sql`、`V16__update_search_intent_prompt_v2.sql`、`V17__update_search_intent_prompt_v3.sql` |
+| 测试 | 归一化 10 例、RRF 6 例、意图解析 7 例、混合编排 12 例、查询理解 6 例（经 Maven 定向执行通过） | `product-api`、`search-service`、`ai-service` |
 | 学生端 | `searchProducts` 支持 `naturalQuery` 并解析 `searchMode`/`degraded`；搜索页传 `naturalQuery`、按 `hasMore` 控制加载更多，无新增解释文案 | `order_system_cloud_user/api/search.uts`、`pages/search/search.uvue`（未编译联调） |
 
 ### 与计划书的差异
@@ -549,22 +549,48 @@ score(item) = Σ_path ( weight_path / (k + rank_path(item)) )
 3. **回查范围与深分页**：融合后只对**当前页**候选做实时回查，而不是整池回查——整池回查会把商品服务
    调用量放大到候选池规模。代价是该页条数可能少于 `size`。翻页超出候选池时返回空列表并保持 `total`（候选键数）
    与 `searchMode` 不变，**不再**回退无过滤的普通 ES 分页（原计划 §7.6 回退方案已废弃，避免口径突变与丢过滤）。
-4. **口味硬过滤开关**：新增 `search.hybrid.taste-filter-enabled`，默认关闭。原因不仅是索引未重建导致 `tasteTags`
-   缺失；快照 `tasteTags` 当前是所有启用规格选项标签的**并集**（如同时可选不辣/特辣的菜两个标签都有），
-   排除 `SPICE:HOT` 会误杀可做成不辣的菜。开启开关后实时回查与 ES 执行同一套包含/排除规则，但在标签建模细化前不应开启。
+4. **口味硬过滤开关**：新增 `search.hybrid.taste-filter-enabled`，2026-12-24 建模细化后默认开启。快照新增
+   `mandatoryTasteTags`（固定口味）：某个启用规格组的全部选项都识别且归一化为同一标签时，该标签进入固定口味，始终是
+   `tasteTags` 的子集。包含过滤使用 `tasteTags`，排除过滤只使用 `mandatoryTasteTags`，因此同时可选不辣/特辣的菜不会再被
+   「排除 `SPICE:HOT`」误杀；开启开关后实时回查与 ES 执行同一套包含/排除规则，且索引已按新映射全量重建。
 5. **向量候选上限**：计划写的默认 30 与 AI 服务 `max-top-k=20` 冲突，实际默认 20，并在调用前夹取。
 6. **语义开关整体关闭时的行为**：`naturalQuery` 原句直接作为关键词走 ES，不调用模型与向量，
    与计划的行为矩阵一致。
 
 ### 尚未完成
 
-- 本轮审查修复的编译与单测验证：按约束未运行 Maven，需授权后执行 `ai-service`、`search-service` 相关测试；
-  学生端 `search.uts`/`search.uvue` 也未做 uni-app 编译验证。
-- 服务与缓存状态：本机运行中的 `search-service`（9106）仍是修改前编译的旧代码；`ai-service`（9116）未在监听。
-  Prompt 已升 v2，生效前需清理 Redis 旧 `search:intent:*` 缓存（或等 24h TTL），再编译并启动/重启相关服务。
-- 运行期验收（计划 §11.2）：ES 索引重建与 `tasteTags` 字段核验、真实模型查询理解调用与缓存命中、
-  向量召回与 RRF 的真实召回效果、AI 停服时的降级演练，全部未执行。所有混合开关仍默认关闭。
+- 学生端 `search.uts`/`search.uvue` 已静态接入，但未做 HBuilderX/uni-app 编译与真机验证；联调前需在 HBuilderX 重新运行学生端，
+  确保请求实际携带 `naturalQuery`（只传 `q` 时服务端按纯关键词检索）。
+- 运行期验收（计划 §11.2）已覆盖网关链路、缓存命中与向量召回；2026-12-24 已用新映射全量重建 ES 索引并切换别名，
+  核验 `tasteTags` / `mandatoryTasteTags` 均为 keyword 字段且文档已写入（75 条），口味硬过滤已开启；AI 停服时的降级演练尚未执行。
+  `search.hybrid.enabled`、`search.hybrid.intent-enabled` 与 `taste-filter-enabled` 运行时均已默认开启。
 - 评测集与对比结论（计划 §10）：50–200 条标注数据未建立，Recall@K 与延迟对比没有数据支撑，
   权重与候选池仍是初始值。
 - `/search/products/semantic` 旧语义入口的去留未决：当前仍保留，与混合检索共用实时回查组件。
-- 改动尚未提交或推送（与用户工作区其他未提交改动交织，需按功能 hunk 拆分提交）。
+- 开关开启、超时调整与 Prompt v3 等后续改动尚未提交。
+
+### 本地联调补充记录（2026-12-24 开启开关实测轮）
+
+1. **开关与超时默认值**：`search-service/application.yml` 与 `.env.example` 中 `SEARCH_HYBRID_ENABLED`、`SEARCH_HYBRID_INTENT_ENABLED`
+   默认改为 `true`；意图超时（Feign `searchAiSearchIntentClient.readTimeout` 与 `intent-timeout-ms`）默认 20000ms，
+   向量超时（`searchAiMenuVectorClient.readTimeout` 与 `vector-timeout-ms`）默认 3000ms。`taste-filter-enabled` 当时保持 `false`，
+   随后在同日口味建模细化后改为默认 `true`（见第 5 条）。
+   超时放宽原因：本机 CPU 运行 `qwen2.5:1.5b` 冷调用实测接近 12 秒（曾以 12s 超时仅差 0.02 秒失败），向量热调用约 0.05–0.11 秒。
+2. **Prompt v3（V17）与原句确定性校正**：`qwen2.5:1.5b` 对负面禁令存在反向诱导，Prompt v3 改用正面规则加 5 组「查询/JSON」示例，
+   口味方向抽取明显改善；但模型仍偶发把「15块以内」填进 `minPrice` 或误猜窗口号。因此 `SearchIntentNormalizer` 新增
+   `normalize(SearchIntent raw, String queryText)`，由 `AiSearchIntentServiceImpl` 在解析后按原句正则确定性修正：
+   明确区间（`X到Y`/`X-Y` 带单位）优先，其次后置上限（`X块/元以内|以下`）或前置上限（`不超过|最多...X`），「X元左右」清空硬价格边界；
+   `windowId`/`categoryId` 仅在原句窗口/分类编号语境（如 `3号窗口`）出现对应数字时保留，否则置空。中文数字金额不强行覆盖模型结果。
+3. **缓存处理**：意图缓存 24 小时 TTL 且 `promptVersion` 不参与命中判断，Prompt 升版后必须清理 Redis `search:intent:*`，
+   否则会复用旧版抽错价格方向的缓存结果。
+4. **运行形态**：本机 Windows 上以 Maven 打出的 fat jar 独立进程运行 `ai-service`（9116）与 `search-service`（9106）
+   （原 IDEA 启动的旧类进程已替换），其余网关、商品、用户、认证服务仍由 IDEA 运行。Maven CLI 需指定 IDEA 使用的本地仓库
+   `-Dmaven.repo.local="F:/UserData/.m2/repository"`，`-pl` 需带 `-am`；重打包前须先停止占用旧 jar 的进程，否则 Windows 下
+   `spring-boot:repackage` 重命名 jar 失败。
+5. **口味硬过滤建模细化与重建（2026-12-24）**：`ProductSearchDocument` 新增 `mandatoryTasteTags`，`product-service` 按规格组计算固定口味
+   （某启用规格组全部选项识别且归一化为同一标签才算固定口味，无规格或含未识别选项不产生固定口味）；`MenuProductDocument` 与 ES 映射同步新增
+   `mandatoryTasteTags`（keyword）；ES 与实时回查的排除过滤改用 `mandatoryTasteTags`，包含过滤仍用 `tasteTags`。`taste-filter-enabled` 默认改为
+   `true`。重启 `product-service`（IDEA）与 `search-service`（新 fat jar）后调用 `POST /internal/search/rebuild` 返回 9 个窗口，索引重建 75 条并切换别名；
+   ES 核验：`tasteTags` / `mandatoryTasteTags` 均为 keyword，28 条文档有可选口味、当前种子数据无固定口味（`mandatoryTasteTags` 全空）；
+   包含 `SPICE:NONE` 命中 27 条，排除 `mandatoryTasteTags: SPICE:HOT` 命中 75 条（若按旧规则排除 `tasteTags: SPICE:HOT` 会误杀 27 条）。
+   网关实测 `windowId=1`「15块以内不辣的鸡肉」`HYBRID`、`degraded=false`、0.37s，返回宫保鸡丁/鱼香肉丝（14 元、本窗口）；首个请求曾因向量路瞬态失败降级关键词，重试恢复。

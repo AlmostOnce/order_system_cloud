@@ -26,7 +26,7 @@ analyzer；菜名采用 `search_as_you_type` 支持词前缀/联想匹配，不�
 
 搜索服务在既有关键词检索之上叠加一条可选的语义链路：**查询理解（ai-service）→ ES 关键词候选 +
 Milvus 向量候选（ai-service）→ RRF 融合（search-service）→ 商品实时回查 → 返回既有分页结构**。
-整条链路默认关闭，关掉开关即回到改造前的纯关键词路径。
+当前 `search.hybrid.enabled`、`search.hybrid.intent-enabled` 与口味标签硬过滤 `taste-filter-enabled` 均默认开启（本地联调）；改环境变量为 `false` 即可退回对应能力。口味过滤规则：包含过滤使用全部可选口味 `tasteTags`，排除过滤只使用固定口味 `mandatoryTasteTags`（某个启用规格组全部选项命中同一标签时才算固定口味），索引已按新映射全量重建。
 
 ### 接口变化
 
@@ -44,14 +44,14 @@ Milvus 向量候选（ai-service）→ RRF 融合（search-service）→ 商品�
 
 | 配置 | 默认 | 说明 |
 |------|------|------|
-| `search.hybrid.enabled` | `false` | 向量召回与 RRF 融合总开关 |
-| `search.hybrid.intent-enabled` | `false` | 查询理解开关，可独立灰度 |
-| `search.hybrid.taste-filter-enabled` | `false` | 口味标签硬过滤，依赖索引重建出 `tasteTags` 字段 |
+| `search.hybrid.enabled` | `true` | 向量召回与 RRF 融合总开关（设 `false` 可回滚） |
+| `search.hybrid.intent-enabled` | `true` | 查询理解开关，可独立灰度（设 `false` 则不调用模型解析意图） |
+| `search.hybrid.taste-filter-enabled` | `true` | 口味标签硬过滤：包含用 `tasteTags`，排除用 `mandatoryTasteTags`；开启前须已按新映射全量重建索引（含 `mandatoryTasteTags` 字段）并切换别名 |
 | `search.hybrid.vector-top-k` | `20` | 向量候选数量，实际取值会被夹取到 AI 服务上限 |
 | `search.hybrid.rrf-k` | `60` | RRF 平滑常数 |
 | `search.hybrid.keyword-weight` / `vector-weight` | `1.0` / `1.0` | 两路权重，评测后再调 |
 | `search.hybrid.keyword-pool-size` / `max-pool-size` | `50` / `200` | 关键词候选池与融合候选池硬上限 |
-| `search.hybrid.intent-timeout-ms` / `vector-timeout-ms` | `3000` / `1500` | 两条远程调用的超时，与 Feign 读超时一致 |
+| `search.hybrid.intent-timeout-ms` / `vector-timeout-ms` | `20000` / `3000` | 两条远程调用的超时，与 Feign 读超时一致；本地 CPU 小模型首次未缓存推理实测可达 12–15 秒，热调用约 3–6 秒，缓存命中后整体搜索约 0.2–0.5 秒 |
 | `search.intent.cache-ttl-hours` | `24` | 意图缓存时长；缓存存结构化意图、词表版本与追溯用 `promptVersion` |
 
 对应环境变量见 `.env.example` 的 `SEARCH_*` 配置块。
@@ -96,11 +96,14 @@ Milvus 向量候选（ai-service）→ RRF 融合（search-service）→ 商品�
 
 学生端 `order_system_cloud_user`（仅 CUSTOMER 端）已完成静态代码接入：
 
-- `api/search.uts` 的 `searchProducts` 新增可选 `naturalQuery` 参数，并解析 `searchMode`、`degraded`。
+- `api/search.uts` 的 `searchProducts` 新增可选 `naturalQuery` 与 `windowId` 参数，并解析 `searchMode`、`degraded`。
 - `pages/search/search.uvue` 提交搜索时把当前提交关键词同时作为 `q` 与 `naturalQuery` 传入；
   分页 `hasMore` 按「本页返回非空且累计条数 < total」判断，兼容混合检索单页少于 `size` 或越界空页的情况，未新增解释性 UI 文案。
+- `pages/menu/menu.uvue` 的「本店搜索」由本地菜单过滤改为调用同一搜索接口并传当前 `windowId`，支持自然语言、价格/口味与分页加载；
+  输入防抖 300ms、不传 `queryId`（不写入搜索意图采集），点击结果仍定位到菜单对应菜品；后端接口契约未变，仅复用既有 `windowId` 过滤参数。
 
-该接入尚未经过 HBuilderX/uni-app 编译与真机联调验证；服务端 `search.hybrid.*` 开关仍默认全关，学生端传 `naturalQuery` 不会改变线上行为。
+该接入尚未经过 HBuilderX/uni-app 编译与真机联调验证；服务端 `search.hybrid.enabled` 与 `search.hybrid.intent-enabled`
+运行时默认已开启（`taste-filter-enabled` 仍默认关闭），学生端一旦传入 `naturalQuery` 即会进入查询理解与混合检索链路。
 
 ### 关联接口
 
@@ -117,8 +120,18 @@ Milvus 向量候选（ai-service）→ RRF 融合（search-service）→ 商品�
 3. 金额只填数字（区间字符串不作为约定格式）；`windowId`/`categoryId` 仅在用户明确给出数字编号时填写，
    档口名与分类名只放进 `keywords`，禁止猜测编号。
 
-V16 已于 2026-12-24 在本机 Windows 开发库（`127.0.0.1:9095/ai_db`）执行并核验：v1 为 `ARCHIVED`、v2 为 `ACTIVE`，
-中文注释/正文 HEX 前缀为正常 UTF-8（无双重编码乱码）。查询理解系统提示在运行时还会追加 `AiInputGuard.systemPrompt` 安全后缀与受控口味词表。
+V16 已在 `ai_db` 将 Prompt 升到 v2；随后本机真实模型测试发现 `qwen2.5:1.5b` 对负面禁令（如「严禁把不辣写成排除 SPICE:NONE」）
+存在反向诱导（仍把 `SPICE:NONE` 填进 `excludeTasteTags`），故新增并已执行 `V17__update_search_intent_prompt_v3.sql`：
+
+1. V17 将 Prompt 升到 **v3（当前 ACTIVE，v1/v2 均 ARCHIVED）**：删除负面排雷句式，改为 5 组正面输入/JSON 少样本示例，
+   明确 `SPICE:NONE` 归 `tasteTags`、`excludeTasteTags` 只放「不要蒜香」类具体风味排斥。实测口味编码抽取准确率显著提升。
+2. 针对 1.5B 小模型仍偶发把「X块以内」数字填到 `minPrice`、或在「2号窗口」语境输出其他编号的问题，
+   在 `SearchIntentNormalizer.normalize(SearchIntent, String queryText)` 中新增**按用户原句的确定性校正**
+   （区间端点匹配 > 上限表达匹配 > 「X元左右」清空硬边界；窗口/分类编号必须出现在原句对应编号语境中，否则丢弃），
+   由 `AiSearchIntentServiceImpl.parseIntent` 调用。校正不增加模型调用耗时。
+3. 中文注释/正文 HEX 前缀均已用 `HEX(LEFT(content,3))` 核验为正常 UTF-8（`E4BD...` 开头，无双重编码乱码）。
+4. 注意：Prompt 升版不会自动击穿 Redis `search:intent:*` 意图缓存；本机切换 Prompt 后已手动清理该前缀缓存。
+5. 查询理解系统提示在运行时还会追加 `AiInputGuard.systemPrompt` 安全后缀与受控口味词表。
 
 ## 初始化和运行配置
 

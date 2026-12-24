@@ -1,9 +1,9 @@
 # AI 场景能力清单与规划
 
 > 文档性质：**候选场景目录（讨论稿）**。记录已设计场景与 2026-12-17 讨论补充的候选场景，供后续排期、评审与拆分任务使用，**不代表全部承诺实施**。
-> 当前落地：`ai-service` 已完成 P0-1 骨架，只有「智能点餐助手」的无工具、单轮、非流式基础对话（`POST /ai/chat`）；下表除该部分外均**未实现**。实现现状与验证边界见 [`ai-service/README.md`](../../../ai-service/README.md)。
+> 当前落地（2026-12-24）：`ai-service` 已落地助手多轮对话（只读工具 / 会话压缩 / SSE 流式 / 反馈）、帮助中心与古诗知识库 RAG、搜索查询理解（单轮）；S1 语义搜索与混合检索已在 `search-service` 落地。其余场景仍**未实现**。实现现状与验证边界见 [`ai-service/README.md`](../../../ai-service/README.md) 与 [`AI_GAP_STATUS_2026-12-23.md`](AI_GAP_STATUS_2026-12-23.md)（含 12-24 复核更新）。
 > 相关文档：[Spring AI 接入设计](SPRING_AI_INTEGRATION.md)、[能力缺口清单与补齐方案](AI_CAPABILITY_GAPS.md)、[Spring Boot 4.2 升级记录](../../operations/upgrade/SPRING_BOOT_4_UPGRADE.md)、[架构总览](../../architecture/system/ARCHITECTURE.md)。
-> **向量库已选型 Milvus（2026-12-17，用户决定）**，实施方式与约束见 [`ADR-0001`](../../architecture/decisions/ADR-0001-milvus-vector-store.md)；菜单商品的 embedding 入库与纯向量语义检索已落地（`ai-service`，本地 Ollama 官方 `qwen3-embedding:0.6b` + Milvus 集合 `ai_menu_vectors_v2`），BM25 融合、RAG 与相似工单检索等场景尚未实现。**记忆方案尚未决定**。本文中需要向量的场景是需求标注，具体落点以 Milvus 为准。
+> **向量库已选型 Milvus（2026-12-17，用户决定）**，实施方式与约束见 [`ADR-0001`](../../architecture/decisions/ADR-0001-milvus-vector-store.md)；菜单商品的 embedding 入库、事件驱动增量同步与语义检索已落地（`ai-service`，本地 Ollama 官方 `qwen3-embedding:0.6b` + Milvus 集合 `ai_menu_vectors_v2`），RRF 混合检索与实时回查已在 `search-service` 落地；知识库 RAG（`ai_knowledge_vectors_v1`、`help_center` / `poetry`）已落地；相似工单检索等场景尚未实现。**记忆方案尚未决定**。本文中需要向量的场景是需求标注，具体落点以 Milvus 为准。
 
 ## 1. 读法
 
@@ -13,7 +13,7 @@
 | S10–S18 | 2026-12-17 讨论补充的候选场景 |
 | 原设计优先级 | S1–S9 在接入设计文档中的 P0 / P1 / P2；新增候选标为「新增」 |
 | 建议批次 | 本次讨论给出的推进建议：T1 / T2 / T3；S18 为内部研发工具，不进产品排期 |
-| 状态 | 已落地（仅 S2 的单轮无工具基础对话）/ 未实现 |
+| 状态 | 已落地 / 部分实现 / 未实现（以各场景「现状」与缺口台账为准） |
 
 **建议批次含义**
 
@@ -37,8 +37,8 @@
 
 | 编号 | 场景 | 主要落点 | 面向用户 | 触发 | 原优先级 | 建议批次 | 现状 |
 |---|---|---|---|---|---|---|---|
-| [S1](#s1-语义搜索与查询理解) | 语义搜索与查询理解 | `search-service`（检索）+ `ai-service`（理解） | CUSTOMER | 实时 | P0 | T2 | 未实现 |
-| [S2](#s2-智能点餐助手) | 智能点餐助手 | `notification-service`（聊天通道）+ `ai-service` | CUSTOMER | 实时 | P0 | T2（基础对话已落地） | 仅单轮无工具基础对话 |
+| [S1](#s1-语义搜索与查询理解) | 语义搜索与查询理解 | `search-service`（检索）+ `ai-service`（理解） | CUSTOMER | 实时 | P0 | T2 | 已落地（单轮查询理解 + RRF 混合检索；多轮追问改写与评测集待补） |
+| [S2](#s2-智能点餐助手) | 智能点餐助手 | `notification-service`（聊天通道）+ `ai-service` | CUSTOMER | 实时 | P0 | T2（基础对话已落地） | 已落地（多轮记忆 + 只读工具 + SSE 流式 + 反馈；推荐卡片未做） |
 | [S3](#s3-推荐理由生成) | 推荐理由生成 | `recommendation-service` | CUSTOMER（展示） | 离线批量 | P1 | T1 | 未实现 |
 | [S4](#s4-评论摘要) | 评论摘要 | `comment-service` | CUSTOMER / 管理端 | 离线 + 缓存 | P1 | T1 | 未实现 |
 | [S5](#s5-商品文案与标签运营) | 商品文案与标签运营 | 管理端 + `product-service` | 店主 / 餐厅经理 | 管理端按需 | P1 | T1 | 未实现 |
@@ -49,7 +49,7 @@
 | [S10](#s10-商家评价回复草稿) | 商家评价回复草稿 | `comment-service` + 管理端 | 店主 / 餐厅经理 | 管理端按需 | 新增 | T2 | 未实现，依赖回复入口 |
 | [S11](#s11-菜单图片表格-ocr-结构化录入) | 菜单图片/表格 OCR 结构化录入 | `file-service` + `product-service` + `ai-service` | 店主 / 餐厅经理 / 运营 | 管理端按需（可异步） | 新增 | T3 | 未实现 |
 | [S12](#s12-面向留学生的多语言菜单与点餐) | 面向留学生的多语言菜单与点餐 | `product-service` + 菜单展示端 | CUSTOMER（留学生） | 离线批量 + 缓存 | 新增 | T3 | 未实现 |
-| [S13](#s13-帮助中心-规则问答rag) | 帮助中心 / 规则问答（RAG） | `ai-service` + 帮助中心/帮助入口 | CUSTOMER / 商家（按知识范围） | 实时 + 离线索引 | 新增 | T2 | 未实现，依赖 Milvus 检索接入 |
+| [S13](#s13-帮助中心-规则问答rag) | 帮助中心 / 规则问答（RAG） | `ai-service` + 帮助中心/帮助入口 | CUSTOMER / 商家（按知识范围） | 实时 + 离线索引 | 新增 | T2 | 已落地框架与 `help_center` 场景（语料治理与运行验证待补） |
 | [S14](#s14-购物车凑单-搭配建议) | 购物车凑单 / 搭配建议 | `cart-service` + `coupon-service` + `product-service` + `ai-service` | CUSTOMER | 实时按需 | 新增 | T2 | 未实现 |
 | [S15](#s15-售后-退款申请摘要与处理建议) | 售后 / 退款申请摘要与处理建议 | `order-service` + 管理端 + `ai-service` | 店主 / 餐厅经理 / 总经理 | 管理端按需 | 新增 | T2 | 未实现 |
 | [S16](#s16-语音点餐输入asr) | 语音点餐输入（ASR） | 学生端 + `ai-service` | CUSTOMER | 实时 | 新增 | T3 | 未实现 |
@@ -62,7 +62,7 @@
 
 ### S1 语义搜索与查询理解
 
-- **原设计优先级 / 现状**：P0；未实现。`search-service` 当前只有关键词检索与已索引字段，`ai-service` 没有搜索查询理解接口。
+- **原设计优先级 / 现状**：P0；**已落地（2026-12-24）**：`ai-service` 提供 `POST /ai/search/understand`（Prompt v3 / V17，单轮查询理解）；`search-service` 的 `GET /api/search/products` 支持可选 `naturalQuery`，ES 关键词与向量双路 RRF 融合并做当前页实时回查，响应返回 `searchMode` / `degraded`；意图缓存 24h。多轮追问改写与评测集待补。
 - **落点**：查询理解在 `ai-service`，检索仍在 `search-service`；`POST /api/search/products` 按设计增加可选 `naturalQuery`，原 `keyword` 保留且优先。
 - **AI 职责**：S1-A 把自然语言抽取为 `SearchIntent { keywords, maxPrice, minPrice, tasteTags, excludeTasteTags, windowId, categoryId }`；S1-B 在商品内容变更事件触发下重算 embedding，并做 BM25 + kNN 的混合检索/融合。
 - **确定性来源**：价格区间由服务端夹取到合法范围；口味标签必须来自 `recommendation-service` 既有词表，词表外丢弃；`windowId`/`categoryId` 做存在性校验；检索结果与业务过滤由 `search-service` 执行。
