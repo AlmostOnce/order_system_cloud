@@ -8,9 +8,13 @@ import com.hbue.ordering.product.model.DiningWindowDO;
 import com.hbue.ordering.product.model.ProductCategoryDO;
 import com.hbue.ordering.product.model.ProductDO;
 import com.hbue.ordering.product.model.RestaurantDO;
+import com.hbue.ordering.product.service.ProductSpecificationService;
+import com.hbue.ordering.product.vo.ProductSpecificationGroupVO;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -24,8 +28,9 @@ class ProductSearchSourceServiceImplTest {
     private final ProductMapper products = mock(ProductMapper.class);
     private final ProductCategoryMapper categories = mock(ProductCategoryMapper.class);
     private final RestaurantMapper restaurants = mock(RestaurantMapper.class);
+    private final ProductSpecificationService specifications = mock(ProductSpecificationService.class);
     private final ProductSearchSourceServiceImpl service =
-            new ProductSearchSourceServiceImpl(windows, products, categories, restaurants);
+            new ProductSearchSourceServiceImpl(windows, products, categories, restaurants, specifications);
 
     @Test
     void returnsSingleCurrentProductWhenAllParentsAreEnabled() {
@@ -54,11 +59,19 @@ class ProductSearchSourceServiceImplTest {
         when(windows.selectById(2L)).thenReturn(window);
         when(restaurants.selectById(3L)).thenReturn(restaurant);
         when(categories.selectById(4L)).thenReturn(category);
+        when(specifications.loadActive(List.of(7L))).thenReturn(Map.of(7L, List.of(
+                new ProductSpecificationGroupVO(1L, "辣度", true, 1, List.of(
+                        new ProductSpecificationGroupVO.Option(11L, "不辣", BigDecimal.ZERO, 1))),
+                new ProductSpecificationGroupVO(2L, "口味", false, 2, List.of(
+                        new ProductSpecificationGroupVO.Option(21L, "清淡", BigDecimal.ZERO, 1),
+                        new ProductSpecificationGroupVO.Option(22L, "老板自创神秘味", BigDecimal.ZERO, 2))))));
 
         var result = service.document(2L, 7L);
         assertEquals(1, result.size());
         assertEquals("鸡肉饭", result.getFirst().productName());
         assertEquals("盖饭", result.getFirst().categoryName());
+        // 已知口味别名归一化为受控编码，未收录自由文本被忽略，列表保持规格原顺序。
+        assertEquals(List.of("SPICE:NONE", "FLAVOR:LIGHT"), result.getFirst().tasteTags());
     }
 
     @Test
@@ -70,6 +83,6 @@ class ProductSearchSourceServiceImplTest {
         when(products.selectById(7L)).thenReturn(product);
 
         assertTrue(service.document(2L, 7L).isEmpty());
-        verifyNoInteractions(windows, restaurants, categories);
+        verifyNoInteractions(windows, restaurants, categories, specifications);
     }
 }

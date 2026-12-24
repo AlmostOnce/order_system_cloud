@@ -28,9 +28,9 @@ class AiMenuCardResolverImplTest {
     @Test
     void usesCurrentProductAndSkipsUnavailableOrMismatchedResults() {
         var current = new ProductSearchDocument(1L, 2L, 10L, 3L, "餐厅", "", "档口", "",
-                "新名称", "", "image", new BigDecimal("8.50"), 0);
+                "新名称", "", "image", new BigDecimal("8.50"), 0, java.util.List.of());
         var mismatch = new ProductSearchDocument(99L, 2L, 10L, 3L, "餐厅", "", "档口", "",
-                "错位", "", "", BigDecimal.ONE, 0);
+                "错位", "", "", BigDecimal.ONE, 0, java.util.List.of());
         when(source.loadProductDocument("test-token", 10L, 1L)).thenReturn(ApiResponse.success(List.of(current)));
         when(source.loadProductDocument("test-token", 10L, 2L)).thenReturn(ApiResponse.success(List.of()));
         when(source.loadProductDocument("test-token", 10L, 3L)).thenReturn(ApiResponse.success(List.of(mismatch)));

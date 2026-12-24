@@ -191,6 +191,6 @@ class AiVectorMenuServiceSyncTest {
         return new ProductSearchDocument(
                 id, 2L, 10L, 1L, "一食堂", "东区", "面食窗口", "面食",
                 name, "鲜香可口", "https://example.com/" + id + ".png",
-                new BigDecimal("12.50"), 1);
+                new BigDecimal("12.50"), 1, java.util.List.of());
     }
 }

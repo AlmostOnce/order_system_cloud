@@ -7,9 +7,14 @@ import org.springframework.data.elasticsearch.annotations.FieldType;
 import org.springframework.data.elasticsearch.annotations.Setting;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 /**
  * Elasticsearch 中的一份可售菜品快照；ID 由窗口和菜品 ID 组成。
+ *
+ * <p>{@code tasteTags} 保存由商品规格按共享口味词表归一化后的受控编码，使用 Keyword
+ * 类型支持精确的包含与排除过滤；旧索引文档没有该字段时按空数组处理，需要通过现有
+ * 全量重建与别名切换流程补齐映射后再启用口味硬过滤。</p>
  */
 @Document(indexName = "menu-products-current", createIndex = false)
 @Setting(shards = 1, replicas = 0)
@@ -42,6 +47,13 @@ public class MenuProductDocument {
     private BigDecimal price;
     @Field(type = FieldType.Integer)
     private Integer sortOrder;
+    /**
+     * 受控口味编码列表，例如 {@code SPICE:NONE}、{@code FLAVOR:LIGHT}。
+     *
+     * <p>只存词表内编码，不做分词；空列表表示该菜品没有可识别的口味规格。</p>
+     */
+    @Field(type = FieldType.Keyword)
+    private List<String> tasteTags;
 
     public MenuProductDocument() {
     }
@@ -156,5 +168,13 @@ public class MenuProductDocument {
 
     public void setSortOrder(Integer v) {
         sortOrder = v;
+    }
+
+    public List<String> getTasteTags() {
+        return tasteTags;
+    }
+
+    public void setTasteTags(List<String> v) {
+        tasteTags = v;
     }
 }
