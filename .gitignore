@@ -93,6 +93,7 @@ jmeter/__pycache__/
 .local/*.txt
 .local/*.log
 .local/*.py
+.local/*.java
 .local/*.ps1
 .local/*.yaml
 
