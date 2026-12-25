@@ -86,6 +86,20 @@ public interface SupportManagementService extends IService<SupportTicketDO> {
     SupportManagementTicketVO reply(SupportActor actor, String ticketId, SupportReplyRequest request);
 
     /**
+     * 人工确认修改工单分类（包括采纳 AI 建议分类）。
+     *
+     * <p>服务端按工单当前类型校验分类白名单与数据范围；已关闭工单拒绝修改；
+     * 成功后触发向量索引刷新事件，不修改工单状态、不向学生发送通知。</p>
+     *
+     * @param actor    管理端操作者身份快照
+     * @param ticketId 公开工单标识
+     * @param request  目标分类编码
+     * @return 修改后的工单详情
+     */
+    SupportManagementTicketVO updateCategory(SupportActor actor, String ticketId,
+                                             com.hbue.ordering.support.dto.SupportCategoryUpdateRequest request);
+
+    /**
      * 添加内部备注。
      *
      * <p>内部备注只出现在管理端时间线，不置学生未读、不更新最近回复时间、

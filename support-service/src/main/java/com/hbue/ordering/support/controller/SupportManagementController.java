@@ -1,6 +1,7 @@
 package com.hbue.ordering.support.controller;
 
 import com.hbue.ordering.common.response.ApiResponse;
+import com.hbue.ordering.common.web.audit.AuditCoverageExempt;
 import com.hbue.ordering.common.web.audit.Audited;
 import com.hbue.ordering.support.dto.SupportCloseRequest;
 import com.hbue.ordering.support.dto.SupportInternalNoteRequest;
@@ -50,13 +51,19 @@ public class SupportManagementController {
      */
     private final SupportManagementService managementService;
 
+    /** 工单 AI 辅助服务（相似检索、草稿生成与补索引；全部在内部复核操作者数据范围）。 */
+    private final com.hbue.ordering.support.service.SupportTicketAiService ticketAiService;
+
     /**
      * 创建管理端反馈接口控制器。
      *
      * @param managementService 管理端反馈业务服务
+     * @param ticketAiService   工单 AI 辅助服务
      */
-    public SupportManagementController(SupportManagementService managementService) {
+    public SupportManagementController(SupportManagementService managementService,
+                                       com.hbue.ordering.support.service.SupportTicketAiService ticketAiService) {
         this.managementService = managementService;
+        this.ticketAiService = ticketAiService;
     }
 
     /**
@@ -152,6 +159,82 @@ public class SupportManagementController {
             @PathVariable("ticketId") String ticketId,
             @RequestBody @Valid SupportReplyRequest request) {
         return ApiResponse.success(managementService.reply(actor(jwt, auth), ticketId, request));
+    }
+
+    /**
+     * 人工确认修改工单分类（包括采纳 AI 建议分类）。
+     *
+     * @param jwt      已认证员工身份
+     * @param auth     当前认证信息
+     * @param ticketId 公开工单标识
+     * @param request  目标分类编码
+     * @return 修改后的工单详情
+     */
+    @PostMapping("/{ticketId}/category")
+    @Audited(action = "TICKET_CATEGORY_UPDATE", targetType = "TICKET", targetId = "#ticketId")
+    public ApiResponse<SupportManagementTicketVO> updateCategory(
+            @AuthenticationPrincipal Jwt jwt,
+            Authentication auth,
+            @PathVariable("ticketId") String ticketId,
+            @RequestBody @Valid com.hbue.ordering.support.dto.SupportCategoryUpdateRequest request) {
+        return ApiResponse.success(managementService.updateCategory(actor(jwt, auth), ticketId, request));
+    }
+
+    /**
+     * 检索当前操作者数据范围内、与目标工单相似的历史工单。
+     *
+     * <p>纯只读向量参考，不修改工单状态或分类。</p>
+     */
+    @GetMapping("/{ticketId}/similar")
+    @AuditCoverageExempt("只读相似工单检索，不修改业务数据")
+    public ApiResponse<java.util.List<com.hbue.ordering.support.vo.SimilarTicketVO>> similarTickets(
+            @AuthenticationPrincipal Jwt jwt,
+            Authentication auth,
+            @PathVariable("ticketId") String ticketId,
+            @RequestParam(name = "topK", required = false) Integer topK) {
+        return ApiResponse.success(ticketAiService.similarTickets(actor(jwt, auth), ticketId, topK));
+    }
+
+    /**
+     * 读取当前工单已保存的 AI 回复草稿（未生成过返回 data=null）。
+     */
+    @GetMapping("/{ticketId}/ai-draft")
+    @AuditCoverageExempt("只读草稿查询，不修改业务数据")
+    public ApiResponse<com.hbue.ordering.support.vo.TicketAiDraftVO> getAiDraft(
+            @AuthenticationPrincipal Jwt jwt,
+            Authentication auth,
+            @PathVariable("ticketId") String ticketId) {
+        return ApiResponse.success(ticketAiService.getDraft(actor(jwt, auth), ticketId));
+    }
+
+    /**
+     * 生成或强制重新生成 AI 回复草稿与建议分类。
+     *
+     * <p>只写入草稿表并返回草稿正文，绝不向学生发送回复；发送必须经处理人确认后调用
+     * 既有的 {@code POST /{ticketId}/reply}。</p>
+     */
+    @PostMapping("/{ticketId}/ai-draft")
+    @Audited(action = "TICKET_AI_DRAFT", targetType = "TICKET", targetId = "#ticketId")
+    public ApiResponse<com.hbue.ordering.support.vo.TicketAiDraftVO> generateAiDraft(
+            @AuthenticationPrincipal Jwt jwt,
+            Authentication auth,
+            @PathVariable("ticketId") String ticketId,
+            @RequestParam(name = "force", defaultValue = "false") boolean force) {
+        return ApiResponse.success(ticketAiService.generateDraft(actor(jwt, auth), ticketId, force));
+    }
+
+    /**
+     * 分批补齐存量工单向量索引（仅系统管理员或总经理）。
+     */
+    @PostMapping("/ai-index/backfill")
+    @PreAuthorize("hasAnyRole('SYSTEM_ADMIN','GENERAL_MANAGER')")
+    @Audited(action = "TICKET_AI_INDEX_BACKFILL", targetType = "TICKET", targetId = "backfill")
+    public ApiResponse<com.hbue.ordering.support.vo.TicketIndexBackfillVO> backfillIndex(
+            @AuthenticationPrincipal Jwt jwt,
+            Authentication auth,
+            @RequestParam(name = "beforeId", required = false) Long beforeId,
+            @RequestParam(name = "limit", required = false) Integer limit) {
+        return ApiResponse.success(ticketAiService.backfillIndex(actor(jwt, auth), beforeId, limit));
     }
 
     /**

@@ -138,6 +138,12 @@ public class SupportTicketServiceImpl
     private final String internalToken;
 
     /**
+     * Spring 应用事件发布器：用于在工单事务提交后触发异步向量索引更新。
+     * 事件监听器只订阅 AFTER_COMMIT，事务回滚时不会向向量库写入未生效数据。
+     */
+    private final org.springframework.context.ApplicationEventPublisher eventPublisher;
+
+    /**
      * 创建学生反馈服务。
      *
      * @param ticketMapper  工单数据访问
@@ -147,6 +153,7 @@ public class SupportTicketServiceImpl
      * @param orderClient   订单服务客户端
      * @param windowClient  窗口服务客户端
      * @param internalToken 服务间共享内部令牌
+     * @param eventPublisher 应用事件发布器（仅发布事务事件，不直接耦合 AI 服务）
      */
     public SupportTicketServiceImpl(SupportTicketMapper ticketMapper,
                                     SupportTicketMessageMapper messageMapper,
@@ -154,7 +161,8 @@ public class SupportTicketServiceImpl
                                     SupportTicketViewAssembler viewAssembler,
                                     SupportOrderClient orderClient,
                                     SupportWindowClient windowClient,
-                                    @Value("${internal.scope.token:}") String internalToken) {
+                                    @Value("${internal.scope.token:}") String internalToken,
+                                    org.springframework.context.ApplicationEventPublisher eventPublisher) {
         this.ticketMapper = ticketMapper;
         this.messageMapper = messageMapper;
         this.imageService = imageService;
@@ -162,6 +170,7 @@ public class SupportTicketServiceImpl
         this.orderClient = orderClient;
         this.windowClient = windowClient;
         this.internalToken = internalToken;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -221,6 +230,8 @@ public class SupportTicketServiceImpl
             }
             return existingDetail(concurrent, requestHash);
         }
+        // 幂等命中的重放在上方已提前返回；走到这里表示首次创建成功，提交后刷新向量索引。
+        eventPublisher.publishEvent(new com.hbue.ordering.support.event.SupportTicketIndexEvent(ticket.getTicketId()));
         log.info("学生提交反馈成功，ticketId={}, type={}, customerId={}",
                 ticket.getTicketId(), type.getCode(), customerId);
         return loadCustomerDetail(ticket.getTicketId(), customerId);
@@ -322,6 +333,8 @@ public class SupportTicketServiceImpl
             return replayExistingMessage(winner, request, ticketId, customerId);
         }
         ticketMapper.touchUpdatedAt(ticket.getId());
+        // 学生补充改变了问题上下文，提交后异步重算向量（内容哈希去重保证幂等）。
+        eventPublisher.publishEvent(new com.hbue.ordering.support.event.SupportTicketIndexEvent(ticket.getTicketId()));
         return loadCustomerDetail(ticketId, customerId);
     }
 

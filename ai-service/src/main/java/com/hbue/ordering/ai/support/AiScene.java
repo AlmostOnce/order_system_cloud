@@ -52,7 +52,16 @@ public enum AiScene {
      * 并按受控词表过滤，调用方在解析失败时回退到「原句关键词检索」，因此这里的失败只影响
      * 语义增强，不会中断搜索本身。</p>
      */
-    SEARCH_INTENT("search_intent", "搜索查询理解", KnowledgeMode.NONE, List.of(), false);
+    SEARCH_INTENT("search_intent", "搜索查询理解", KnowledgeMode.NONE, List.of(), false),
+
+    /**
+     * 工单辅助处理：为管理端处理人生成建议分类编码与公开回复草稿。
+     *
+     * <p>不检索知识库、不装配业务工具、不写会话上下文与展示投递；只允许经 support-service
+     * 校验了工单数据范围的内部接口调用，产物落草稿表，绝不直接回复学生或修改工单分类。
+     * 不对 {@code /ai/chat} 学生对话入口开放（该入口有独立的场景白名单）。</p>
+     */
+    TICKET_ASSIST("ticket_assist", "工单辅助处理", KnowledgeMode.NONE, List.of(), false);
 
     /**
      * 场景与知识库的关系。

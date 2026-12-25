@@ -114,6 +114,12 @@ public class SupportManagementServiceImpl
      */
     private final String internalToken;
 
+    /** 工单 AI 草稿表数据访问：人工公开回复成功后同事务把草稿标记为 SENT。 */
+    private final com.hbue.ordering.support.mapper.SupportTicketAiDraftMapper aiDraftMapper;
+
+    /** 应用事件发布器：分类人工修改后触发事务提交后的向量索引刷新。 */
+    private final org.springframework.context.ApplicationEventPublisher eventPublisher;
+
     /**
      * 创建管理端工单服务。
      *
@@ -124,6 +130,8 @@ public class SupportManagementServiceImpl
      * @param scopeService       数据范围与类型权限服务
      * @param notificationClient 通知服务客户端
      * @param internalToken      服务间共享内部令牌
+     * @param aiDraftMapper      工单 AI 草稿数据访问
+     * @param eventPublisher     应用事件发布器
      */
     public SupportManagementServiceImpl(SupportTicketMapper ticketMapper,
                                         SupportTicketMessageMapper messageMapper,
@@ -131,7 +139,9 @@ public class SupportManagementServiceImpl
                                         SupportTicketViewAssembler viewAssembler,
                                         SupportScopeService scopeService,
                                         SupportNotificationClient notificationClient,
-                                        @Value("${internal.scope.token:}") String internalToken) {
+                                        @Value("${internal.scope.token:}") String internalToken,
+                                        com.hbue.ordering.support.mapper.SupportTicketAiDraftMapper aiDraftMapper,
+                                        org.springframework.context.ApplicationEventPublisher eventPublisher) {
         this.ticketMapper = ticketMapper;
         this.messageMapper = messageMapper;
         this.imageService = imageService;
@@ -139,6 +149,8 @@ public class SupportManagementServiceImpl
         this.scopeService = scopeService;
         this.notificationClient = notificationClient;
         this.internalToken = internalToken;
+        this.aiDraftMapper = aiDraftMapper;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -335,8 +347,47 @@ public class SupportManagementServiceImpl
             // 工单在写消息后被并发关闭，整个事务回滚，回复不会以孤儿消息留下。
             throw new BusinessException(CommonErrorCode.CONFLICT, "反馈状态已变化，请刷新后重试");
         }
+        // 人工公开回复成功才把待处理草稿标记为 SENT；草稿本身永远不会自动进入这里。
+        aiDraftMapper.markSentByTicketRowId(ticket.getId());
         registerAfterCommitNotification(ticket, message);
         log.info("管理端回复反馈，ticketId={}, operatorId={}", ticketId, actor.userId());
+        return loadManagementDetail(ticket.getId());
+    }
+
+    /**
+     * 人工确认修改工单分类。
+     *
+     * <p>分类编码与工单类型的归属关系按 SupportCategory 白名单强校验：例如不能把用餐工单
+     * 改成「闪退/卡顿」。修改成功后只发索引刷新事件，不改变状态、不通知学生。</p>
+     */
+    @Override
+    @Transactional
+    public SupportManagementTicketVO updateCategory(
+            SupportActor actor, String ticketId,
+            com.hbue.ordering.support.dto.SupportCategoryUpdateRequest request) {
+        SupportTicketDO ticket = requireAccessibleTicket(actor, ticketId);
+        if (SupportStatus.CLOSED.getCode().equals(ticket.getStatus())) {
+            throw new BusinessException(CommonErrorCode.CONFLICT, "反馈已关闭，不能修改分类");
+        }
+        SupportType type = SupportType.findByCode(ticket.getType());
+        String categoryCode = request == null || request.getCategory() == null
+                ? "" : request.getCategory().trim();
+        com.hbue.ordering.support.support.SupportCategory category =
+                com.hbue.ordering.support.support.SupportCategory.findByTypeAndCode(type, categoryCode);
+        if (category == null) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "分类与工单类型不匹配");
+        }
+        if (category.getCode().equals(ticket.getCategory())) {
+            return loadManagementDetail(ticket.getId());
+        }
+        int updated = ticketMapper.updateCategory(ticket.getId(), category.getCode());
+        if (updated == 0) {
+            throw new BusinessException(CommonErrorCode.CONFLICT, "反馈状态已变化，请刷新后重试");
+        }
+        eventPublisher.publishEvent(
+                new com.hbue.ordering.support.event.SupportTicketIndexEvent(ticket.getTicketId()));
+        log.info("管理端修改工单分类，ticketId={}，category={}，operatorId={}",
+                ticketId, category.getCode(), actor.userId());
         return loadManagementDetail(ticket.getId());
     }
 

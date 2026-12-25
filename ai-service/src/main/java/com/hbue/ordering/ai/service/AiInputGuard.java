@@ -29,6 +29,18 @@ public interface AiInputGuard {
     String prepare(String rawInput);
 
     /**
+     * 按调用方给定的业务上限校验并清洗文本。
+     *
+     * <p>用于工单描述、相似参考拼装等多段业务文本入模前的清洗：这类文本天然比单条聊天
+     * 消息长，上限由服务端场景参数指定，仍执行非空校验、码点计数与手机号掩码。</p>
+     *
+     * @param rawInput 原始文本
+     * @param maxChars 本场景允许的最大 Unicode 码点数（必须为正数）
+     * @return 清洗后的文本
+     */
+    String prepare(String rawInput, int maxChars);
+
+    /**
      * 把用户输入包装成系统提示词约定的数据边界。
      *
      * @param preparedInput 已经由 {@link #prepare(String)} 处理过的输入

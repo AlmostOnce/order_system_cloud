@@ -219,7 +219,8 @@ class SupportTicketServiceImplAddMessageTest {
                 viewAssembler,
                 mock(SupportOrderClient.class),
                 mock(SupportWindowClient.class),
-                "internal-token"
+                "internal-token",
+                mock(org.springframework.context.ApplicationEventPublisher.class)
         );
 
         private Fixture() {

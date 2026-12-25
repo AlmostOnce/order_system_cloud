@@ -61,6 +61,11 @@ spring:
           default:
             connectTimeout: 3000
             readTimeout: 5000
+          # 工单 AI 客户端：草稿生成在本地 CPU 模型冷启动时可能需十几到数十秒，
+          # 读取超时单独放宽到 45s，不与普通业务 Feign 5s 超时混用；失败仍不阻塞工单主流程。
+          supportAiTicketClient:
+            connectTimeout: ${SUPPORT_AI_FEIGN_CONNECT_TIMEOUT_MS:3000}
+            readTimeout: ${SUPPORT_AI_FEIGN_READ_TIMEOUT_MS:45000}
 
 security:
   jwt:
@@ -80,6 +85,18 @@ file:
 # JwtUserIdentity 在验签后回查用户服务确认公开身份版本与内部用户编号。
 identity:
   user-service-base-url: ${USER_SERVICE_BASE_URL:http://localhost:9092}
+
+# 工单 AI 辅助（S6）：相似工单参考、建议分类与回复草稿人工闸门。
+# 关闭后管理端入口接口返回不可用，但人工受理、回复、分类与关闭完全不受影响。
+support:
+  ai:
+    enabled: ${SUPPORT_AI_TICKET_ENABLED:true}
+    auto-index-on-change: ${SUPPORT_AI_TICKET_AUTO_INDEX:true}
+    similar-default-top-k: ${SUPPORT_AI_SIMILAR_DEFAULT_TOP_K:5}
+    similar-max-top-k: ${SUPPORT_AI_SIMILAR_MAX_TOP_K:10}
+    draft-similar-top-k: ${SUPPORT_AI_DRAFT_SIMILAR_TOP_K:3}
+    index-sync-batch-size: 50
+    index-text-max-chars: 1000
 
 management:
   endpoints:

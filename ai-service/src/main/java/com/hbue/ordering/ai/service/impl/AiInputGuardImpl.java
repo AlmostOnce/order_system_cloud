@@ -74,6 +74,21 @@ public class AiInputGuardImpl implements AiInputGuard {
      */
     @Override
     public String prepare(String rawInput) {
+        return prepare(rawInput, properties.getGuard().getMaxInputChars());
+    }
+
+    /**
+     * 按指定码点上限清洗文本：空值/全空白报输入为空，超上限报超长，手机号按配置掩码。
+     *
+     * @param rawInput 原始文本
+     * @param maxChars 本场景允许的最大码点数
+     * @return 清洗后的文本
+     */
+    @Override
+    public String prepare(String rawInput, int maxChars) {
+        if (maxChars <= 0) {
+            throw new IllegalArgumentException("输入长度上限必须为正数");
+        }
         if (rawInput == null) {
             throw new BusinessException(AiErrorCode.INVALID_INPUT);
         }
@@ -82,7 +97,7 @@ public class AiInputGuardImpl implements AiInputGuard {
             throw new BusinessException(AiErrorCode.INVALID_INPUT);
         }
         int chars = trimmed.codePointCount(0, trimmed.length());
-        if (chars > properties.getGuard().getMaxInputChars()) {
+        if (chars > maxChars) {
             // 超长单独用 AI_400_02：调用方据此提示删减字数，而不是当成「内容为空」。
             throw new BusinessException(AiErrorCode.INPUT_TOO_LONG);
         }

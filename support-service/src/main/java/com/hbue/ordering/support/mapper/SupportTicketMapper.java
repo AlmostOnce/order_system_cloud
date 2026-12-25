@@ -289,4 +289,55 @@ public interface SupportTicketMapper extends BaseMapper<SupportTicketDO> {
             </script>
             """)
     List<SupportStatusCountDO> countByStatusForRestaurants(@Param("restaurantIds") List<Long> restaurantIds);
+
+    /**
+     * 人工确认修改工单分类（仅未关闭工单生效）。
+     *
+     * <p>分类编码与类型归属必须在调用前由 Service 校验，本方法只按主键和未关闭条件落库。</p>
+     *
+     * @param id       工单内部主键
+     * @param category 已通过白名单校验的分类编码
+     * @return 受影响行数；0 表示工单不存在或已关闭
+     */
+    @Update("""
+            UPDATE support_ticket
+            SET category = #{category}, updated_at = NOW(3)
+            WHERE id = #{id} AND status <> 'CLOSED'
+            """)
+    int updateCategory(@Param("id") Long id, @Param("category") String category);
+
+    /**
+     * 按公开工单 UUID 列表批量查询工单（相似工单候选复核用）。
+     *
+     * <p>只负责按 ID 取行，不在 SQL 里代替操作者权限判定；调用方必须对每行再执行
+     * SupportScopeService.requireAccessible 后才能向管理端返回。</p>
+     *
+     * @param ticketIds 公开 UUID 列表，必须非空
+     * @return 存在的工单列表（顺序不保证）
+     */
+    @Select("""
+            <script>
+            SELECT * FROM support_ticket
+            WHERE ticket_id IN
+            <foreach collection="ticketIds" item="id" open="(" separator="," close=")">
+                #{id}
+            </foreach>
+            </script>
+            """)
+    List<SupportTicketDO> byTicketIds(@Param("ticketIds") List<String> ticketIds);
+
+    /**
+     * 按内部主键倒序分页扫描工单，供管理端手动触发存量向量补索引。
+     *
+     * @param beforeId 上一页最后一条工单内部主键；首页传 null
+     * @param size     单次读取条数（Service 限制上限）
+     * @return 工单列表
+     */
+    @Select("""
+            SELECT * FROM support_ticket
+            WHERE (#{beforeId} IS NULL OR id < #{beforeId})
+            ORDER BY id DESC
+            LIMIT #{size}
+            """)
+    List<SupportTicketDO> pageRecentForIndex(@Param("beforeId") Long beforeId, @Param("size") int size);
 }

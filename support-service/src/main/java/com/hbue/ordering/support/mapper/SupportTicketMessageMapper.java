@@ -59,4 +59,34 @@ public interface SupportTicketMessageMapper extends BaseMapper<SupportTicketMess
             """)
     SupportTicketMessageDO byRequest(@Param("ticketId") Long ticketId,
                                      @Param("requestKey") String requestKey);
+
+    /**
+     * 查询工单最近一条员工公开回复（排除内部备注与系统消息），供相似工单处理参考与草稿参考使用。
+     *
+     * @param ticketId 工单内部主键
+     * @return 最近一条公开回复；尚未回复时返回 null
+     */
+    @Select("""
+            SELECT * FROM support_ticket_message
+            WHERE ticket_id = #{ticketId} AND sender_type = 'STAFF' AND internal_note = 0
+            ORDER BY id DESC
+            LIMIT 1
+            """)
+    SupportTicketMessageDO selectLatestStaffPublicReply(@Param("ticketId") Long ticketId);
+
+    /**
+     * 查询学生最近几条补充说明（不含商家回复、系统消息与内部备注），用于组装向量化工单问题文本。
+     *
+     * @param ticketId 工单内部主键
+     * @param limit    最多返回条数
+     * @return 按时间倒序的学生补充列表
+     */
+    @Select("""
+            SELECT * FROM support_ticket_message
+            WHERE ticket_id = #{ticketId} AND sender_type = 'CUSTOMER' AND internal_note = 0
+            ORDER BY id DESC
+            LIMIT #{limit}
+            """)
+    List<SupportTicketMessageDO> selectRecentCustomerMessages(@Param("ticketId") Long ticketId,
+                                                              @Param("limit") int limit);
 }
