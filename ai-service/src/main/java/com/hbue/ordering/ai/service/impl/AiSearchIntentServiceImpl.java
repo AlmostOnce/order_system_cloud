@@ -16,7 +16,9 @@ import com.hbue.ordering.ai.support.AiErrorCode;
 import com.hbue.ordering.ai.support.AiMetrics;
 import com.hbue.ordering.ai.support.AiScene;
 import com.hbue.ordering.common.core.exception.BusinessException;
+import com.hbue.ordering.product.api.dto.SearchContextTurn;
 import com.hbue.ordering.product.api.dto.SearchIntent;
+import com.hbue.ordering.product.api.support.SearchContextSlotMerger;
 import com.hbue.ordering.product.api.support.SearchIntentNormalizer;
 import com.hbue.ordering.product.api.support.TasteTagVocabulary;
 import org.slf4j.Logger;
@@ -83,6 +85,23 @@ public class AiSearchIntentServiceImpl implements AiSearchIntentService {
      * 整数编号文本中的首个整数：同样保留负号，避免把 "-1" 清洗成正数 1。
      */
     private static final Pattern ID_NUMBER_PATTERN = Pattern.compile("-?\\d+");
+
+    /**
+     * 多轮追问场景追加到系统指令尾部的合并规则。
+     *
+     * <p>只在请求携带上下文时拼接，不修改数据库里的单轮 Prompt v3，避免影响单轮意图抽取的既有表现。
+     * 即便模型未完全遵守合并规则，后面还有 {@link SearchContextSlotMerger} 做确定性槽位合并兜底。</p>
+     */
+    private static final String MULTI_TURN_SUFFIX = """
+
+            【多轮追问合并规则】
+            用户消息里会先给出历史检索轮次（JSON 数组，intent 为之前已确认的检索条件），再给出本轮追问。
+            请把本轮追问合并到历史中并仍只输出同一个 JSON：
+            1. 本轮明确改口的槽位覆盖历史（如「换成微辣」替换原辣度、「20块以内」替换原价格）；
+            2. 本轮未提及的价格、窗口、分类、口味条件从最近一轮历史保留（如「再便宜点」「换成鱼」保留原价格上限）；
+            3. 本轮明确否定的对象（如「不要鸡肉了」「不要香菜了」）从 keywords / tasteTags / excludeTasteTags 对应项移除或改为排斥；
+            4. 本轮说「不限价格」「哪个窗口都行」时把对应字段清空；窗口与分类编号仍只在原句给出数字编号时填写。
+            """;
 
     /**
      * 模型调用网关：负责按提供方熔断、对瞬时失败重试并按降级链切换主备模型。
@@ -166,9 +185,12 @@ public class AiSearchIntentServiceImpl implements AiSearchIntentService {
      * {@inheritDoc}
      */
     @Override
-    public AiSearchIntentResponse understand(long userId, String query) {
+    public AiSearchIntentResponse understand(long userId, String query, List<SearchContextTurn> context) {
         // 1. 输入防护先行：空查询与超长查询在消耗任何配额前就被拒绝。
         String guarded = inputGuard.prepare(query);
+        // 历史上下文同样来自调用方请求（不可信）：先限最近 3 轮，再逐轮做与本轮一致的清洗和手机号掩码，
+        // 防止有人把超长文本、注入片段或他人手机号塞进 context 绕过校验。
+        List<SearchContextTurn> cleanContext = sanitizeAndPrepareContext(context);
         AiScene scene = AiScene.SEARCH_INTENT;
 
         // 2. 场景开关：运维关闭该场景后直接失败，搜索侧回退到纯关键词检索。
@@ -188,9 +210,12 @@ public class AiSearchIntentServiceImpl implements AiSearchIntentService {
         try {
             // 4. 取启用中的 Prompt；取不到就不发起模型调用，避免产生无法追溯版本的消费。
             AiPromptTemplateService.ActivePrompt prompt = promptTemplateService.requireActive(scene);
+            String baseSystem = buildSystemPrompt(prompt.content());
+            String systemPrompt = cleanContext.isEmpty() ? baseSystem : baseSystem + MULTI_TURN_SUFFIX;
+            String userPayload = cleanContext.isEmpty() ? guarded : buildContextUserPayload(cleanContext, guarded);
             List<Message> messages = List.of(
-                    new SystemMessage(buildSystemPrompt(prompt.content())),
-                    new UserMessage(inputGuard.wrapForModel(guarded)));
+                    new SystemMessage(systemPrompt),
+                    new UserMessage(inputGuard.wrapForModel(userPayload)));
 
             String provider = modelCatalog.provider();
             String model = modelCatalog.model();
@@ -225,7 +250,7 @@ public class AiSearchIntentServiceImpl implements AiSearchIntentService {
             settled = true;
 
             // 7. 解析与归一化模型输出；解析失败按不可用结束，由调用方回退关键词检索。
-            SearchIntent intent = parseIntent(response.getResult().getOutput().getText(), guarded);
+            SearchIntent intent = parseIntent(response.getResult().getOutput().getText(), guarded, cleanContext);
             if (intent == null) {
                 invocationLogService.recordFailure(userId, scene.getCode(), provider, model,
                         prompt.version(), AiErrorCode.INTENT_PARSE_FAILED.code(), durationMs);
@@ -240,7 +265,10 @@ public class AiSearchIntentServiceImpl implements AiSearchIntentService {
             invocationLogService.recordSuccess(userId, scene.getCode(), provider, model,
                     prompt.version(), usage, durationMs);
             metrics.chatSuccess(scene.getCode(), provider, model, usage, durationMs);
-            return new AiSearchIntentResponse(intent, false, prompt.version());
+            // 向量召回改写句只在有上下文时返回：把上一轮完整语义与本轮追问拼接，避免拿「再便宜点」去召回菜品向量。
+            String rewrittenQuery = cleanContext.isEmpty()
+                    ? null : SearchContextSlotMerger.rewriteQuery(cleanContext, guarded);
+            return new AiSearchIntentResponse(intent, false, prompt.version(), rewrittenQuery);
         } catch (RuntimeException exception) {
             // 尚未结算就退出的路径（Prompt 缺失、模型异常、空响应等）释放预留：
             // 这些请求没有可信的实际用量，不能让用户额度被白占。
@@ -273,11 +301,12 @@ public class AiSearchIntentServiceImpl implements AiSearchIntentService {
     /**
      * 解析模型输出为检索意图。
      *
-     * @param text      模型返回的原始文本，可为空
-     * @param queryText 用户原始查询文本（经输入防护处理），用于确定性复核价格上下限方向与编号来源
-     * @return 归一化后的意图；无法解析时返回 {@code null}
+     * @param text         模型返回的原始文本，可为空
+     * @param queryText    用户本轮原始查询文本（经输入防护处理），用于确定性复核价格上下限方向与编号来源
+     * @param cleanContext 已清洗的多轮历史上下文；非空时在单句归一化后再做跨轮槽位合并
+     * @return 归一化并合并后的意图；无法解析时返回 {@code null}
      */
-    private SearchIntent parseIntent(String text, String queryText) {
+    private SearchIntent parseIntent(String text, String queryText, List<SearchContextTurn> cleanContext) {
         if (text == null || text.isBlank()) {
             return null;
         }
@@ -303,8 +332,65 @@ public class AiSearchIntentServiceImpl implements AiSearchIntentService {
                 readStringList(raw.get("excludeTasteTags")),
                 readId(raw.get("windowId")),
                 readId(raw.get("categoryId")));
-        // 原句复核：小模型容易把「X块以内」抽到 minPrice 或编造窗口号，这里按原句确定性纠正。
-        return SearchIntentNormalizer.normalize(parsed, queryText);
+        // 原句复核：小模型容易把「X块以内」抽到 minPrice 或编造窗口号，这里按本轮原句确定性纠正。
+        SearchIntent singleTurn = SearchIntentNormalizer.normalize(parsed, queryText);
+        if (cleanContext.isEmpty()) {
+            return singleTurn;
+        }
+        // 多轮合并：模型合并结果 + 确定性槽位继承/覆盖规则双保险，防止小模型漏保留历史价格上限或编造编号。
+        return SearchContextSlotMerger.merge(cleanContext, singleTurn, queryText);
+    }
+
+    /**
+     * 清洗多轮上下文中的历史查询文本。
+     *
+     * <p>历史查询在 record 构造时已被截断到 80 字符以内，这里直接复用单参数 {@link AiInputGuard#prepare(String)}
+     * 做去控制符与手机号掩码；若某条历史文本经清洗后变成全空白，则跳过该条空历史而不影响本轮解析。</p>
+     *
+     * @param context 原始上下文列表，可为空
+     * @return 清洗后的上下文列表
+     */
+    private List<SearchContextTurn> sanitizeAndPrepareContext(List<SearchContextTurn> context) {
+        List<SearchContextTurn> sanitized = SearchContextSlotMerger.sanitizeContext(context);
+        if (sanitized.isEmpty()) {
+            return List.of();
+        }
+        List<SearchContextTurn> result = new ArrayList<>();
+        for (SearchContextTurn turn : sanitized) {
+            try {
+                String cleanedQuery = inputGuard.prepare(turn.query());
+                if (cleanedQuery != null && !cleanedQuery.isBlank()) {
+                    result.add(new SearchContextTurn(cleanedQuery, turn.intent()));
+                }
+            } catch (RuntimeException exception) {
+                // 历史某轮文本异常时只丢弃该轮历史上下文，不让一条旧历史导致本轮追问整体失败。
+                log.debug("历史搜索上下文单轮清洗失败已跳过，exceptionType={}", exception.getClass().getSimpleName());
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    /**
+     * 组装多轮追问的用户消息正文（外层仍由 wrapForModel 加 &lt;user_input&gt; 边界）。
+     *
+     * <p>历史轮次的意图用 JSON 序列化保证字段边界清晰，且转义后的字符串不会意外闭合 XML 边界标签
+     * （wrapForModel 会再把 user_input 字面标签转义）。只传结构化字段和截断后的历史查询，
+     * 不拼接任何系统指令或模型身份文本。</p>
+     */
+    private String buildContextUserPayload(List<SearchContextTurn> cleanContext, String guardedQuery) {
+        List<Map<String, Object>> turns = new ArrayList<>();
+        for (SearchContextTurn turn : cleanContext) {
+            turns.add(Map.of("query", turn.query(), "intent", turn.intent()));
+        }
+        String contextJson;
+        try {
+            contextJson = JSON.writeValueAsString(turns);
+        } catch (RuntimeException exception) {
+            // Jackson 序列化纯 String/BigDecimal/List 结构理论上不会失败；兜底用固定空数组保证主链路可继续。
+            contextJson = "[]";
+        }
+        return "历史检索轮次（JSON 数组，按时间从旧到新排列）：\n" + contextJson
+                + "\n\n本轮追问原话：\n" + guardedQuery;
     }
 
     /**

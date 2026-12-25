@@ -66,7 +66,7 @@ public class AiSearchIntentController {
     @Operation(summary = "解析搜索查询意图", description = "把自然语言查询解析为关键词、价格区间、口味标签与范围条件。")
     public ApiResponse<AiSearchIntentResponse> understand(@Valid @RequestBody AiSearchIntentRequest request,
                                                           @AuthenticationPrincipal Jwt jwt) {
-        return ApiResponse.success(intentService.understand(userId(jwt), request.query()));
+        return ApiResponse.success(intentService.understand(userId(jwt), request.query(), request.context()));
     }
 
     /**

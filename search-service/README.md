@@ -89,7 +89,7 @@
 
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
-| GET | `/search/products` | CUSTOMER | 关键词（≤80 字符）+ 餐厅/窗口/分类过滤 + 分页（size ≤100）；可带查询标识用于意图采集 |
+| GET | `/search/products` | CUSTOMER | 关键词 `q` 或自然语言 `naturalQuery`（≤80 字符）+ 餐厅/窗口/分类过滤 + 分页（size ≤100）；可选 `context`（最近 ≤3 轮 `[{query, intent}]` JSON 数组，≤2000 字符）做多轮追问合并改写；可带 `queryId` 用于意图采集 |
 | GET | `/search/suggest` | CUSTOMER | 菜名前缀联想：`keyword`（≤80 字符）+ `limit`（默认 8，≤20）；返回去重菜名数组，限频或缓存异常时为空 |
 | POST | `/internal/search/rebuild` | X-Internal-Token | 全量重建，返回窗口数 |
 | GET | `/actuator/health`、swagger | 匿名 | 健康与文档 |

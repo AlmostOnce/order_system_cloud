@@ -1,0 +1,4247 @@
+{
+  "version": "search-eval-v1",
+  "generatedAt": "2026-12-25",
+  "corpus": {
+    "esAlias": "menu-products-current",
+    "esDocCount": 75,
+    "milvusCollection": "ai_menu_vectors_v2",
+    "embeddingModel": "qwen3-embedding:0.6b",
+    "embeddingDimension": 1024,
+    "tasteTagCoverageInIndex": {
+      "TEMP:HOT": 1,
+      "TEMP:ROOM": 1,
+      "SUGAR:NONE": 1,
+      "SUGAR:LOW": 1,
+      "SUGAR:REGULAR": 1,
+      "SPICE:NONE": 27,
+      "SPICE:LIGHT": 27,
+      "SPICE:MEDIUM": 27,
+      "SPICE:HOT": 27
+    },
+    "mandatoryTasteTagsNonEmptyCount": 0
+  },
+  "products": {
+    "1:3": {
+      "key": "1:3",
+      "productId": 3,
+      "windowId": 1,
+      "windowName": "家常小炒",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": null,
+      "categoryName": "",
+      "productName": "瓶装水",
+      "price": 2.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "1:1": {
+      "key": "1:1",
+      "productId": 1,
+      "windowId": 1,
+      "windowName": "家常小炒",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 1,
+      "categoryName": "主食",
+      "productName": "鸡肉饭",
+      "price": 18.5,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "1:2": {
+      "key": "1:2",
+      "productId": 2,
+      "windowId": 1,
+      "windowName": "家常小炒",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 2,
+      "categoryName": "饮品",
+      "productName": "豆浆",
+      "price": 3.0,
+      "tasteTags": [
+        "TEMP:HOT",
+        "TEMP:ROOM",
+        "SUGAR:NONE",
+        "SUGAR:LOW",
+        "SUGAR:REGULAR"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "1:70": {
+      "key": "1:70",
+      "productId": 70,
+      "windowId": 1,
+      "windowName": "家常小炒",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 20,
+      "categoryName": "招牌菜品",
+      "productName": "番茄炒蛋",
+      "price": 10.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "1:71": {
+      "key": "1:71",
+      "productId": 71,
+      "windowId": 1,
+      "windowName": "家常小炒",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 20,
+      "categoryName": "招牌菜品",
+      "productName": "鱼香肉丝",
+      "price": 14.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "1:72": {
+      "key": "1:72",
+      "productId": 72,
+      "windowId": 1,
+      "windowName": "家常小炒",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 20,
+      "categoryName": "招牌菜品",
+      "productName": "宫保鸡丁",
+      "price": 14.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "1:73": {
+      "key": "1:73",
+      "productId": 73,
+      "windowId": 1,
+      "windowName": "家常小炒",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 20,
+      "categoryName": "招牌菜品",
+      "productName": "土豆烧牛肉",
+      "price": 18.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "1:74": {
+      "key": "1:74",
+      "productId": 74,
+      "windowId": 1,
+      "windowName": "家常小炒",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 21,
+      "categoryName": "人气推荐",
+      "productName": "香菇滑鸡",
+      "price": 15.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "1:75": {
+      "key": "1:75",
+      "productId": 75,
+      "windowId": 1,
+      "windowName": "家常小炒",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 21,
+      "categoryName": "人气推荐",
+      "productName": "农家小炒肉",
+      "price": 16.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "1:76": {
+      "key": "1:76",
+      "productId": 76,
+      "windowId": 1,
+      "windowName": "家常小炒",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 21,
+      "categoryName": "人气推荐",
+      "productName": "红烧茄子",
+      "price": 10.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "1:77": {
+      "key": "1:77",
+      "productId": 77,
+      "windowId": 1,
+      "windowName": "家常小炒",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 21,
+      "categoryName": "人气推荐",
+      "productName": "手撕包菜",
+      "price": 8.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "2:6": {
+      "key": "2:6",
+      "productId": 6,
+      "windowId": 2,
+      "windowName": "麻辣香锅",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 4,
+      "categoryName": "招牌菜品",
+      "productName": "招牌麻辣香锅",
+      "price": 18.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "2:7": {
+      "key": "2:7",
+      "productId": 7,
+      "windowId": 2,
+      "windowName": "麻辣香锅",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 4,
+      "categoryName": "招牌菜品",
+      "productName": "鲜蔬香锅",
+      "price": 14.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "2:8": {
+      "key": "2:8",
+      "productId": 8,
+      "windowId": 2,
+      "windowName": "麻辣香锅",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 4,
+      "categoryName": "招牌菜品",
+      "productName": "鸡肉香锅",
+      "price": 17.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "2:9": {
+      "key": "2:9",
+      "productId": 9,
+      "windowId": 2,
+      "windowName": "麻辣香锅",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 4,
+      "categoryName": "招牌菜品",
+      "productName": "牛肉香锅",
+      "price": 22.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "2:10": {
+      "key": "2:10",
+      "productId": 10,
+      "windowId": 2,
+      "windowName": "麻辣香锅",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 5,
+      "categoryName": "人气推荐",
+      "productName": "丸子香锅",
+      "price": 16.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "2:11": {
+      "key": "2:11",
+      "productId": 11,
+      "windowId": 2,
+      "windowName": "麻辣香锅",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 5,
+      "categoryName": "人气推荐",
+      "productName": "肥牛香锅",
+      "price": 21.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "2:12": {
+      "key": "2:12",
+      "productId": 12,
+      "windowId": 2,
+      "windowName": "麻辣香锅",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 5,
+      "categoryName": "人气推荐",
+      "productName": "鸡肉牛肉双拼香锅",
+      "price": 23.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "2:13": {
+      "key": "2:13",
+      "productId": 13,
+      "windowId": 2,
+      "windowName": "麻辣香锅",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 5,
+      "categoryName": "人气推荐",
+      "productName": "酱香菌菇香锅",
+      "price": 16.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "3:14": {
+      "key": "3:14",
+      "productId": 14,
+      "windowId": 3,
+      "windowName": "手工面馆",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 6,
+      "categoryName": "招牌菜品",
+      "productName": "红烧牛肉面",
+      "price": 16.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "3:15": {
+      "key": "3:15",
+      "productId": 15,
+      "windowId": 3,
+      "windowName": "手工面馆",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 6,
+      "categoryName": "招牌菜品",
+      "productName": "番茄鸡蛋面",
+      "price": 11.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "3:16": {
+      "key": "3:16",
+      "productId": 16,
+      "windowId": 3,
+      "windowName": "手工面馆",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 6,
+      "categoryName": "招牌菜品",
+      "productName": "香菇鸡汤面",
+      "price": 14.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "3:17": {
+      "key": "3:17",
+      "productId": 17,
+      "windowId": 3,
+      "windowName": "手工面馆",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 6,
+      "categoryName": "招牌菜品",
+      "productName": "老北京炸酱面",
+      "price": 13.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "3:18": {
+      "key": "3:18",
+      "productId": 18,
+      "windowId": 3,
+      "windowName": "手工面馆",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 7,
+      "categoryName": "人气推荐",
+      "productName": "重庆小面",
+      "price": 10.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "3:19": {
+      "key": "3:19",
+      "productId": 19,
+      "windowId": 3,
+      "windowName": "手工面馆",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 7,
+      "categoryName": "人气推荐",
+      "productName": "酸菜肉丝面",
+      "price": 13.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "3:20": {
+      "key": "3:20",
+      "productId": 20,
+      "windowId": 3,
+      "windowName": "手工面馆",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 7,
+      "categoryName": "人气推荐",
+      "productName": "葱油拌面",
+      "price": 10.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "3:21": {
+      "key": "3:21",
+      "productId": 21,
+      "windowId": 3,
+      "windowName": "手工面馆",
+      "restaurantId": 1,
+      "restaurantName": "桂园食堂",
+      "categoryId": 7,
+      "categoryName": "人气推荐",
+      "productName": "雪菜肉丝面",
+      "price": 12.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "4:22": {
+      "key": "4:22",
+      "productId": 22,
+      "windowId": 4,
+      "windowName": "营养蒸菜",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 8,
+      "categoryName": "招牌菜品",
+      "productName": "粉蒸排骨饭",
+      "price": 18.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "4:23": {
+      "key": "4:23",
+      "productId": 23,
+      "windowId": 4,
+      "windowName": "营养蒸菜",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 8,
+      "categoryName": "招牌菜品",
+      "productName": "香菇蒸鸡饭",
+      "price": 16.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "4:24": {
+      "key": "4:24",
+      "productId": 24,
+      "windowId": 4,
+      "windowName": "营养蒸菜",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 8,
+      "categoryName": "招牌菜品",
+      "productName": "梅菜扣肉饭",
+      "price": 17.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "4:25": {
+      "key": "4:25",
+      "productId": 25,
+      "windowId": 4,
+      "windowName": "营养蒸菜",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 8,
+      "categoryName": "招牌菜品",
+      "productName": "剁椒鱼块饭",
+      "price": 18.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "4:26": {
+      "key": "4:26",
+      "productId": 26,
+      "windowId": 4,
+      "windowName": "营养蒸菜",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 9,
+      "categoryName": "人气推荐",
+      "productName": "清蒸肉丸饭",
+      "price": 15.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "4:27": {
+      "key": "4:27",
+      "productId": 27,
+      "windowId": 4,
+      "windowName": "营养蒸菜",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 9,
+      "categoryName": "人气推荐",
+      "productName": "豆豉蒸肉饭",
+      "price": 16.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "4:28": {
+      "key": "4:28",
+      "productId": 28,
+      "windowId": 4,
+      "windowName": "营养蒸菜",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 9,
+      "categoryName": "人气推荐",
+      "productName": "南瓜蒸肉饭",
+      "price": 15.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "4:29": {
+      "key": "4:29",
+      "productId": 29,
+      "windowId": 4,
+      "windowName": "营养蒸菜",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 9,
+      "categoryName": "人气推荐",
+      "productName": "蒸蛋鸡肉饭",
+      "price": 14.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "5:30": {
+      "key": "5:30",
+      "productId": 30,
+      "windowId": 5,
+      "windowName": "铁板烧饭",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 10,
+      "categoryName": "招牌菜品",
+      "productName": "黑椒牛肉铁板饭",
+      "price": 20.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "5:31": {
+      "key": "5:31",
+      "productId": 31,
+      "windowId": 5,
+      "windowName": "铁板烧饭",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 10,
+      "categoryName": "招牌菜品",
+      "productName": "照烧鸡腿铁板饭",
+      "price": 17.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "5:32": {
+      "key": "5:32",
+      "productId": 32,
+      "windowId": 5,
+      "windowName": "铁板烧饭",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 10,
+      "categoryName": "招牌菜品",
+      "productName": "孜然鸡肉铁板饭",
+      "price": 16.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "5:33": {
+      "key": "5:33",
+      "productId": 33,
+      "windowId": 5,
+      "windowName": "铁板烧饭",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 10,
+      "categoryName": "招牌菜品",
+      "productName": "香煎猪排铁板饭",
+      "price": 18.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "5:34": {
+      "key": "5:34",
+      "productId": 34,
+      "windowId": 5,
+      "windowName": "铁板烧饭",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 11,
+      "categoryName": "人气推荐",
+      "productName": "金针菇肥牛铁板饭",
+      "price": 21.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "5:35": {
+      "key": "5:35",
+      "productId": 35,
+      "windowId": 5,
+      "windowName": "铁板烧饭",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 11,
+      "categoryName": "人气推荐",
+      "productName": "双拼铁板饭",
+      "price": 22.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "5:36": {
+      "key": "5:36",
+      "productId": 36,
+      "windowId": 5,
+      "windowName": "铁板烧饭",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 11,
+      "categoryName": "人气推荐",
+      "productName": "黑椒肉片铁板饭",
+      "price": 17.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "5:37": {
+      "key": "5:37",
+      "productId": 37,
+      "windowId": 5,
+      "windowName": "铁板烧饭",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 11,
+      "categoryName": "人气推荐",
+      "productName": "菌菇豆腐铁板饭",
+      "price": 14.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "6:38": {
+      "key": "6:38",
+      "productId": 38,
+      "windowId": 6,
+      "windowName": "特色米粉",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 12,
+      "categoryName": "招牌菜品",
+      "productName": "招牌牛肉粉",
+      "price": 15.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "6:39": {
+      "key": "6:39",
+      "productId": 39,
+      "windowId": 6,
+      "windowName": "特色米粉",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 12,
+      "categoryName": "招牌菜品",
+      "productName": "酸辣鸡杂粉",
+      "price": 14.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "6:40": {
+      "key": "6:40",
+      "productId": 40,
+      "windowId": 6,
+      "windowName": "特色米粉",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 12,
+      "categoryName": "招牌菜品",
+      "productName": "香菇肉丝粉",
+      "price": 12.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "6:41": {
+      "key": "6:41",
+      "productId": 41,
+      "windowId": 6,
+      "windowName": "特色米粉",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 12,
+      "categoryName": "招牌菜品",
+      "productName": "番茄肥牛粉",
+      "price": 17.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "6:42": {
+      "key": "6:42",
+      "productId": 42,
+      "windowId": 6,
+      "windowName": "特色米粉",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 13,
+      "categoryName": "人气推荐",
+      "productName": "卤肉米粉",
+      "price": 14.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "6:43": {
+      "key": "6:43",
+      "productId": 43,
+      "windowId": 6,
+      "windowName": "特色米粉",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 13,
+      "categoryName": "人气推荐",
+      "productName": "酸豆角肉末粉",
+      "price": 12.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "6:44": {
+      "key": "6:44",
+      "productId": 44,
+      "windowId": 6,
+      "windowName": "特色米粉",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 13,
+      "categoryName": "人气推荐",
+      "productName": "三鲜汤粉",
+      "price": 15.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "6:45": {
+      "key": "6:45",
+      "productId": 45,
+      "windowId": 6,
+      "windowName": "特色米粉",
+      "restaurantId": 3,
+      "restaurantName": "桃园食堂",
+      "categoryId": 13,
+      "categoryName": "人气推荐",
+      "productName": "麻辣牛杂粉",
+      "price": 17.0,
+      "tasteTags": [
+        "SPICE:NONE",
+        "SPICE:LIGHT",
+        "SPICE:MEDIUM",
+        "SPICE:HOT"
+      ],
+      "mandatoryTasteTags": []
+    },
+    "7:46": {
+      "key": "7:46",
+      "productId": 46,
+      "windowId": 7,
+      "windowName": "招牌盖饭",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 14,
+      "categoryName": "招牌菜品",
+      "productName": "黄焖鸡米饭",
+      "price": 17.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "7:47": {
+      "key": "7:47",
+      "productId": 47,
+      "windowId": 7,
+      "windowName": "招牌盖饭",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 14,
+      "categoryName": "招牌菜品",
+      "productName": "红烧肉盖饭",
+      "price": 18.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "7:48": {
+      "key": "7:48",
+      "productId": 48,
+      "windowId": 7,
+      "windowName": "招牌盖饭",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 14,
+      "categoryName": "招牌菜品",
+      "productName": "咖喱鸡肉盖饭",
+      "price": 16.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "7:49": {
+      "key": "7:49",
+      "productId": 49,
+      "windowId": 7,
+      "windowName": "招牌盖饭",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 14,
+      "categoryName": "招牌菜品",
+      "productName": "土豆牛腩盖饭",
+      "price": 20.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "7:50": {
+      "key": "7:50",
+      "productId": 50,
+      "windowId": 7,
+      "windowName": "招牌盖饭",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 15,
+      "categoryName": "人气推荐",
+      "productName": "青椒肉丝盖饭",
+      "price": 14.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "7:51": {
+      "key": "7:51",
+      "productId": 51,
+      "windowId": 7,
+      "windowName": "招牌盖饭",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 15,
+      "categoryName": "人气推荐",
+      "productName": "香干回锅肉盖饭",
+      "price": 16.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "7:52": {
+      "key": "7:52",
+      "productId": 52,
+      "windowId": 7,
+      "windowName": "招牌盖饭",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 15,
+      "categoryName": "人气推荐",
+      "productName": "麻婆豆腐盖饭",
+      "price": 11.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "7:53": {
+      "key": "7:53",
+      "productId": 53,
+      "windowId": 7,
+      "windowName": "招牌盖饭",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 15,
+      "categoryName": "人气推荐",
+      "productName": "豉汁鸡丁盖饭",
+      "price": 15.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "8:54": {
+      "key": "8:54",
+      "productId": 54,
+      "windowId": 8,
+      "windowName": "饺子馄饨",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 16,
+      "categoryName": "招牌菜品",
+      "productName": "猪肉白菜水饺",
+      "price": 13.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "8:55": {
+      "key": "8:55",
+      "productId": 55,
+      "windowId": 8,
+      "windowName": "饺子馄饨",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 16,
+      "categoryName": "招牌菜品",
+      "productName": "韭菜鸡蛋水饺",
+      "price": 12.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "8:56": {
+      "key": "8:56",
+      "productId": 56,
+      "windowId": 8,
+      "windowName": "饺子馄饨",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 16,
+      "categoryName": "招牌菜品",
+      "productName": "香菇猪肉水饺",
+      "price": 14.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "8:57": {
+      "key": "8:57",
+      "productId": 57,
+      "windowId": 8,
+      "windowName": "饺子馄饨",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 16,
+      "categoryName": "招牌菜品",
+      "productName": "芹菜牛肉水饺",
+      "price": 17.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "8:58": {
+      "key": "8:58",
+      "productId": 58,
+      "windowId": 8,
+      "windowName": "饺子馄饨",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 17,
+      "categoryName": "人气推荐",
+      "productName": "鲜肉小馄饨",
+      "price": 11.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "8:59": {
+      "key": "8:59",
+      "productId": 59,
+      "windowId": 8,
+      "windowName": "饺子馄饨",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 17,
+      "categoryName": "人气推荐",
+      "productName": "鲜虾大馄饨",
+      "price": 18.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "8:60": {
+      "key": "8:60",
+      "productId": 60,
+      "windowId": 8,
+      "windowName": "饺子馄饨",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 17,
+      "categoryName": "人气推荐",
+      "productName": "红油抄手",
+      "price": 14.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "8:61": {
+      "key": "8:61",
+      "productId": 61,
+      "windowId": 8,
+      "windowName": "饺子馄饨",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 17,
+      "categoryName": "人气推荐",
+      "productName": "酸汤水饺",
+      "price": 15.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "9:62": {
+      "key": "9:62",
+      "productId": 62,
+      "windowId": 9,
+      "windowName": "轻食简餐",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 18,
+      "categoryName": "招牌菜品",
+      "productName": "香煎鸡胸杂粮饭",
+      "price": 18.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "9:63": {
+      "key": "9:63",
+      "productId": 63,
+      "windowId": 9,
+      "windowName": "轻食简餐",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 18,
+      "categoryName": "招牌菜品",
+      "productName": "黑椒牛肉杂粮饭",
+      "price": 22.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "9:64": {
+      "key": "9:64",
+      "productId": 64,
+      "windowId": 9,
+      "windowName": "轻食简餐",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 18,
+      "categoryName": "招牌菜品",
+      "productName": "照烧鸡腿蔬菜饭",
+      "price": 19.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "9:65": {
+      "key": "9:65",
+      "productId": 65,
+      "windowId": 9,
+      "windowName": "轻食简餐",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 18,
+      "categoryName": "招牌菜品",
+      "productName": "香煎豆腐藜麦饭",
+      "price": 16.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "9:66": {
+      "key": "9:66",
+      "productId": 66,
+      "windowId": 9,
+      "windowName": "轻食简餐",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 19,
+      "categoryName": "人气推荐",
+      "productName": "虾仁玉米轻食碗",
+      "price": 23.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "9:67": {
+      "key": "9:67",
+      "productId": 67,
+      "windowId": 9,
+      "windowName": "轻食简餐",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 19,
+      "categoryName": "人气推荐",
+      "productName": "鸡蛋金枪鱼饭团餐",
+      "price": 20.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "9:68": {
+      "key": "9:68",
+      "productId": 68,
+      "windowId": 9,
+      "windowName": "轻食简餐",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 19,
+      "categoryName": "人气推荐",
+      "productName": "菌菇鸡肉荞麦面",
+      "price": 18.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    },
+    "9:69": {
+      "key": "9:69",
+      "productId": 69,
+      "windowId": 9,
+      "windowName": "轻食简餐",
+      "restaurantId": 4,
+      "restaurantName": "梅园食堂",
+      "categoryId": 19,
+      "categoryName": "人气推荐",
+      "productName": "时蔬鸡肉沙拉餐",
+      "price": 17.0,
+      "tasteTags": [],
+      "mandatoryTasteTags": []
+    }
+  },
+  "cases": [
+    {
+      "id": "Q001",
+      "category": "dish_name",
+      "query": "黄焖鸡米饭",
+      "rel": {
+        "7:48": 1,
+        "7:53": 1,
+        "7:46": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "黄焖鸡"
+        ]
+      }
+    },
+    {
+      "id": "Q002",
+      "category": "dish_name",
+      "query": "宫保鸡丁",
+      "rel": {
+        "2:8": 1,
+        "1:74": 1,
+        "1:72": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "宫保鸡丁",
+          "鸡"
+        ]
+      }
+    },
+    {
+      "id": "Q003",
+      "category": "dish_name",
+      "query": "想吃番茄鸡蛋面",
+      "rel": {
+        "3:14": 1,
+        "3:16": 1,
+        "3:15": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "番茄鸡蛋面",
+          "面"
+        ]
+      }
+    },
+    {
+      "id": "Q004",
+      "category": "dish_name",
+      "query": "韭菜鸡蛋水饺",
+      "rel": {
+        "8:54": 1,
+        "8:56": 1,
+        "8:55": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "水饺",
+          "韭菜"
+        ]
+      }
+    },
+    {
+      "id": "Q005",
+      "category": "dish_name",
+      "query": "来碗馄饨",
+      "rel": {
+        "8:60": 1,
+        "8:58": 2,
+        "8:59": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "馄饨"
+        ]
+      }
+    },
+    {
+      "id": "Q006",
+      "category": "dish_name",
+      "query": "黑椒牛肉铁板饭",
+      "rel": {
+        "5:36": 1,
+        "9:63": 1,
+        "5:30": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "黑椒牛肉铁板饭",
+          "铁板"
+        ]
+      }
+    },
+    {
+      "id": "Q007",
+      "category": "dish_name",
+      "query": "照烧鸡腿饭",
+      "rel": {
+        "5:31": 2,
+        "9:64": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "照烧鸡腿"
+        ]
+      }
+    },
+    {
+      "id": "Q008",
+      "category": "dish_name",
+      "query": "重庆小面",
+      "rel": {
+        "3:14": 1,
+        "3:15": 1,
+        "3:18": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "重庆小面",
+          "小面",
+          "面"
+        ]
+      }
+    },
+    {
+      "id": "Q009",
+      "category": "dish_name",
+      "query": "有没有红烧肉盖饭",
+      "rel": {
+        "4:24": 1,
+        "1:70": 1,
+        "7:47": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "红烧肉"
+        ]
+      }
+    },
+    {
+      "id": "Q010",
+      "category": "dish_name",
+      "query": "红烧牛肉面多少钱的有哪些",
+      "rel": {
+        "3:14": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "牛肉面",
+          "面"
+        ]
+      }
+    },
+    {
+      "id": "Q011",
+      "category": "dish_name",
+      "query": "鲜肉小馄饨",
+      "rel": {
+        "8:59": 1,
+        "8:58": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "馄饨"
+        ]
+      }
+    },
+    {
+      "id": "Q012",
+      "category": "dish_name",
+      "query": "香菇滑鸡",
+      "rel": {
+        "4:23": 1,
+        "4:29": 1,
+        "1:74": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "香菇",
+          "鸡"
+        ]
+      }
+    },
+    {
+      "id": "Q013",
+      "category": "dish_name",
+      "query": "想吃粉蒸排骨",
+      "rel": {
+        "4:22": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "排骨",
+          "粉蒸排骨"
+        ]
+      }
+    },
+    {
+      "id": "Q014",
+      "category": "dish_name",
+      "query": "梅菜扣肉饭",
+      "rel": {
+        "4:24": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "扣肉",
+          "梅菜扣肉饭"
+        ]
+      }
+    },
+    {
+      "id": "Q015",
+      "category": "dish_name",
+      "query": "剁椒鱼块饭",
+      "rel": {
+        "4:25": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "剁椒鱼块",
+          "鱼"
+        ]
+      }
+    },
+    {
+      "id": "Q016",
+      "category": "dish_name",
+      "query": "孜然鸡肉铁板饭",
+      "rel": {
+        "5:31": 1,
+        "5:32": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "孜然鸡肉",
+          "铁板"
+        ]
+      }
+    },
+    {
+      "id": "Q017",
+      "category": "dish_name",
+      "query": "香煎猪排饭",
+      "rel": {
+        "5:33": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "猪排",
+          "铁板"
+        ]
+      }
+    },
+    {
+      "id": "Q018",
+      "category": "dish_name",
+      "query": "酸辣鸡杂粉",
+      "rel": {
+        "6:38": 1,
+        "6:45": 1,
+        "6:39": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "鸡杂粉",
+          "粉"
+        ]
+      }
+    },
+    {
+      "id": "Q019",
+      "category": "dish_name",
+      "query": "卤肉米粉",
+      "rel": {
+        "6:43": 1,
+        "6:42": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "米粉",
+          "卤肉"
+        ]
+      }
+    },
+    {
+      "id": "Q020",
+      "category": "dish_name",
+      "query": "麻婆豆腐盖饭",
+      "rel": {
+        "7:52": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "麻婆豆腐"
+        ]
+      }
+    },
+    {
+      "id": "Q021",
+      "category": "dish_name",
+      "query": "香干回锅肉盖饭",
+      "rel": {
+        "7:47": 1,
+        "7:51": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "回锅肉",
+          "香干"
+        ]
+      }
+    },
+    {
+      "id": "Q022",
+      "category": "dish_name",
+      "query": "芹菜牛肉水饺",
+      "rel": {
+        "8:54": 1,
+        "8:57": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "芹菜牛肉",
+          "水饺"
+        ]
+      }
+    },
+    {
+      "id": "Q023",
+      "category": "dish_name",
+      "query": "红油抄手",
+      "rel": {
+        "8:58": 1,
+        "8:60": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "抄手",
+          "馄饨"
+        ]
+      }
+    },
+    {
+      "id": "Q024",
+      "category": "dish_name",
+      "query": "金枪鱼饭团",
+      "rel": {
+        "9:67": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "金枪鱼",
+          "饭团"
+        ]
+      }
+    },
+    {
+      "id": "Q025",
+      "category": "dish_name",
+      "query": "虾仁轻食碗",
+      "rel": {
+        "9:69": 1,
+        "9:66": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "虾仁",
+          "轻食"
+        ]
+      }
+    },
+    {
+      "id": "Q026",
+      "category": "dish_name",
+      "query": "菌菇鸡肉荞麦面",
+      "rel": {
+        "9:68": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "荞麦面",
+          "菌菇"
+        ]
+      }
+    },
+    {
+      "id": "Q027",
+      "category": "dish_name",
+      "query": "咖喱鸡肉饭",
+      "rel": {
+        "7:48": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "咖喱鸡肉",
+          "咖喱"
+        ]
+      }
+    },
+    {
+      "id": "Q028",
+      "category": "dish_name",
+      "query": "肥牛香锅",
+      "rel": {
+        "2:12": 1,
+        "2:9": 1,
+        "2:11": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "肥牛香锅",
+          "香锅"
+        ]
+      }
+    },
+    {
+      "id": "Q029",
+      "category": "window_scope",
+      "query": "手工面馆有什么",
+      "rel": {
+        "3:14": 2,
+        "3:15": 2,
+        "3:16": 2,
+        "3:17": 1,
+        "3:18": 1,
+        "3:19": 1,
+        "3:20": 1,
+        "3:21": 1
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "手工面馆",
+          "面",
+          "面馆"
+        ]
+      }
+    },
+    {
+      "id": "Q030",
+      "category": "window_scope",
+      "query": "麻辣香锅窗口的菜",
+      "rel": {
+        "2:6": 2,
+        "2:7": 1,
+        "2:8": 2,
+        "2:9": 1,
+        "2:10": 1,
+        "2:11": 1,
+        "2:12": 1,
+        "2:13": 1
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "香锅",
+          "麻辣香锅"
+        ]
+      }
+    },
+    {
+      "id": "Q031",
+      "category": "window_scope",
+      "query": "饺子馄饨窗口有哪些吃的",
+      "rel": {
+        "8:54": 1,
+        "8:55": 1,
+        "8:56": 1,
+        "8:57": 1,
+        "8:58": 1,
+        "8:59": 1,
+        "8:60": 1,
+        "8:61": 1
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "饺子",
+          "馄饨",
+          "饺子馄饨"
+        ]
+      }
+    },
+    {
+      "id": "Q032",
+      "category": "window_scope",
+      "query": "轻食简餐有哪些",
+      "rel": {
+        "9:62": 1,
+        "9:63": 1,
+        "9:64": 1,
+        "9:65": 1,
+        "9:66": 1,
+        "9:67": 1,
+        "9:68": 1,
+        "9:69": 1
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "轻食",
+          "轻食简餐"
+        ]
+      }
+    },
+    {
+      "id": "Q033",
+      "category": "window_scope",
+      "query": "营养蒸菜窗口的菜",
+      "rel": {
+        "4:22": 1,
+        "4:23": 1,
+        "4:24": 1,
+        "4:25": 1,
+        "4:26": 1,
+        "4:27": 1,
+        "4:28": 1,
+        "4:29": 1
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "蒸菜",
+          "营养蒸菜"
+        ]
+      }
+    },
+    {
+      "id": "Q034",
+      "category": "window_scope",
+      "query": "桃园食堂铁板烧饭",
+      "rel": {
+        "5:30": 1,
+        "5:31": 1,
+        "5:32": 1,
+        "5:33": 1,
+        "5:34": 1,
+        "5:35": 1,
+        "5:36": 1,
+        "5:37": 1
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "铁板烧饭",
+          "铁板",
+          "烧饭"
+        ]
+      }
+    },
+    {
+      "id": "Q035",
+      "category": "window_scope",
+      "query": "梅园食堂招牌盖饭",
+      "rel": {
+        "7:46": 1,
+        "7:47": 1,
+        "7:48": 1,
+        "7:49": 1,
+        "7:50": 1,
+        "7:51": 1,
+        "7:52": 1,
+        "7:53": 1
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "招牌盖饭",
+          "盖饭"
+        ]
+      }
+    },
+    {
+      "id": "Q036",
+      "category": "window_scope",
+      "query": "家常小炒窗口推荐",
+      "rel": {
+        "1:1": 1,
+        "1:2": 1,
+        "1:3": 1,
+        "1:70": 2,
+        "1:71": 1,
+        "1:72": 2,
+        "1:73": 1,
+        "1:74": 2,
+        "1:75": 1,
+        "1:76": 1,
+        "1:77": 1
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "家常小炒",
+          "小炒"
+        ]
+      }
+    },
+    {
+      "id": "Q037",
+      "category": "window_scope",
+      "query": "特色米粉有什么",
+      "rel": {
+        "6:38": 1,
+        "6:39": 1,
+        "6:40": 1,
+        "6:41": 1,
+        "6:42": 1,
+        "6:43": 1,
+        "6:44": 1,
+        "6:45": 1
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "米粉",
+          "特色米粉",
+          "粉"
+        ]
+      }
+    },
+    {
+      "id": "Q038",
+      "category": "window_scope",
+      "query": "桂园食堂的面条",
+      "rel": {
+        "3:14": 1,
+        "3:15": 1,
+        "3:16": 1,
+        "3:17": 1,
+        "3:18": 1,
+        "3:19": 1,
+        "3:20": 1,
+        "3:21": 1
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "面",
+          "面条"
+        ]
+      }
+    },
+    {
+      "id": "Q039",
+      "category": "window_scope",
+      "query": "梅园食堂有什么饺子",
+      "rel": {
+        "8:54": 1,
+        "8:55": 1,
+        "8:56": 1,
+        "8:57": 1,
+        "8:61": 1,
+        "8:58": 2,
+        "8:59": 2,
+        "8:60": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "水饺",
+          "饺子"
+        ]
+      }
+    },
+    {
+      "id": "Q040",
+      "category": "window_scope",
+      "query": "想吃盖饭",
+      "rel": {
+        "7:46": 1,
+        "7:47": 1,
+        "7:48": 1,
+        "7:49": 1,
+        "7:50": 1,
+        "7:51": 1,
+        "7:52": 1,
+        "7:53": 1
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "盖饭"
+        ]
+      }
+    },
+    {
+      "id": "Q041",
+      "category": "window_scope",
+      "query": "面食类有哪些",
+      "rel": {
+        "3:14": 1,
+        "3:15": 1,
+        "3:16": 1,
+        "3:17": 1,
+        "3:18": 1,
+        "3:19": 1,
+        "3:20": 1,
+        "3:21": 1,
+        "9:68": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "面"
+        ]
+      }
+    },
+    {
+      "id": "Q042",
+      "category": "window_scope",
+      "query": "桃园食堂特色米粉窗口",
+      "rel": {
+        "6:38": 1,
+        "6:39": 1,
+        "6:40": 1,
+        "6:41": 1,
+        "6:42": 1,
+        "6:43": 1,
+        "6:44": 1,
+        "6:45": 1
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "米粉",
+          "特色米粉"
+        ]
+      }
+    },
+    {
+      "id": "Q043",
+      "category": "price_only",
+      "query": "10块以内的菜",
+      "rel": {
+        "1:2": 1,
+        "1:3": 1,
+        "1:70": 1,
+        "1:76": 1,
+        "1:77": 1,
+        "3:18": 1,
+        "3:20": 1
+      },
+      "expectIntent": {
+        "maxPrice": 10,
+        "minPrice": null
+      }
+    },
+    {
+      "id": "Q044",
+      "category": "price_only",
+      "query": "15元以下的饭菜",
+      "rel": {
+        "1:2": 1,
+        "1:3": 1,
+        "1:70": 1,
+        "1:71": 1,
+        "1:72": 1,
+        "1:74": 1,
+        "1:76": 1,
+        "1:77": 1,
+        "2:7": 1,
+        "3:15": 1,
+        "3:16": 1,
+        "3:17": 1,
+        "3:18": 1,
+        "3:19": 1,
+        "3:20": 1,
+        "3:21": 1,
+        "4:26": 1,
+        "4:28": 1,
+        "4:29": 1,
+        "5:37": 1,
+        "6:38": 1,
+        "6:39": 1,
+        "6:40": 1,
+        "6:42": 1,
+        "6:43": 1,
+        "6:44": 1,
+        "7:50": 1,
+        "7:52": 1,
+        "7:53": 1,
+        "8:54": 1,
+        "8:55": 1,
+        "8:56": 1,
+        "8:58": 1,
+        "8:60": 1,
+        "8:61": 1
+      },
+      "expectIntent": {
+        "maxPrice": 15
+      }
+    },
+    {
+      "id": "Q045",
+      "category": "price_only",
+      "query": "不超过12块的吃的",
+      "rel": {
+        "1:2": 1,
+        "1:3": 1,
+        "1:70": 1,
+        "1:76": 1,
+        "1:77": 1,
+        "3:15": 1,
+        "3:18": 1,
+        "3:20": 1,
+        "3:21": 1,
+        "6:40": 1,
+        "6:43": 1,
+        "7:52": 1,
+        "8:55": 1,
+        "8:58": 1
+      },
+      "expectIntent": {
+        "maxPrice": 12
+      }
+    },
+    {
+      "id": "Q046",
+      "category": "price_only",
+      "query": "最多8块钱",
+      "rel": {
+        "1:2": 1,
+        "1:3": 1,
+        "1:77": 1
+      },
+      "expectIntent": {
+        "maxPrice": 8
+      }
+    },
+    {
+      "id": "Q047",
+      "category": "price_only",
+      "query": "10到15块钱之间的",
+      "rel": {
+        "1:70": 1,
+        "1:71": 1,
+        "1:72": 1,
+        "1:74": 1,
+        "1:76": 1,
+        "2:7": 1,
+        "3:15": 1,
+        "3:16": 1,
+        "3:17": 1,
+        "3:18": 1,
+        "3:19": 1,
+        "3:20": 1,
+        "3:21": 1,
+        "4:26": 1,
+        "4:28": 1,
+        "4:29": 1,
+        "5:37": 1,
+        "6:38": 1,
+        "6:39": 1,
+        "6:40": 1,
+        "6:42": 1,
+        "6:43": 1,
+        "6:44": 1,
+        "7:50": 1,
+        "7:52": 1,
+        "7:53": 1,
+        "8:54": 1,
+        "8:55": 1,
+        "8:56": 1,
+        "8:58": 1,
+        "8:60": 1,
+        "8:61": 1
+      },
+      "expectIntent": {
+        "minPrice": 10,
+        "maxPrice": 15
+      }
+    },
+    {
+      "id": "Q048",
+      "category": "price_only",
+      "query": "15至20元有什么菜",
+      "rel": {
+        "1:1": 1,
+        "1:73": 1,
+        "1:74": 1,
+        "1:75": 1,
+        "2:6": 1,
+        "2:8": 1,
+        "2:10": 1,
+        "2:13": 1,
+        "3:14": 1,
+        "4:22": 1,
+        "4:23": 1,
+        "4:24": 1,
+        "4:25": 1,
+        "4:26": 1,
+        "4:27": 1,
+        "4:28": 1,
+        "5:30": 1,
+        "5:31": 1,
+        "5:32": 1,
+        "5:33": 1,
+        "5:36": 1,
+        "6:38": 1,
+        "6:41": 1,
+        "6:44": 1,
+        "6:45": 1,
+        "7:46": 1,
+        "7:47": 1,
+        "7:48": 1,
+        "7:49": 1,
+        "7:51": 1,
+        "7:53": 1,
+        "8:57": 1,
+        "8:59": 1,
+        "8:61": 1,
+        "9:62": 1,
+        "9:64": 1,
+        "9:65": 1,
+        "9:67": 1,
+        "9:68": 1,
+        "9:69": 1
+      },
+      "expectIntent": {
+        "minPrice": 15,
+        "maxPrice": 20
+      }
+    },
+    {
+      "id": "Q049",
+      "category": "price_only",
+      "query": "18块以上的菜",
+      "rel": {
+        "1:1": 1,
+        "1:73": 1,
+        "2:6": 1,
+        "2:9": 1,
+        "2:11": 1,
+        "2:12": 1,
+        "4:22": 1,
+        "4:25": 1,
+        "5:30": 1,
+        "5:33": 1,
+        "5:34": 1,
+        "5:35": 1,
+        "7:47": 1,
+        "7:49": 1,
+        "8:59": 1,
+        "9:62": 1,
+        "9:63": 1,
+        "9:64": 1,
+        "9:66": 1,
+        "9:67": 1,
+        "9:68": 1
+      },
+      "expectIntent": {
+        "minPrice": 18,
+        "maxPrice": null
+      }
+    },
+    {
+      "id": "Q050",
+      "category": "price_only",
+      "query": "超过20元的大餐",
+      "rel": {
+        "2:9": 1,
+        "2:11": 1,
+        "2:12": 1,
+        "5:30": 1,
+        "5:34": 1,
+        "5:35": 1,
+        "7:49": 1,
+        "9:63": 1,
+        "9:66": 1,
+        "9:67": 1
+      },
+      "expectIntent": {
+        "minPrice": 20
+      }
+    },
+    {
+      "id": "Q051",
+      "category": "price_only",
+      "query": "十五块以内的午餐",
+      "rel": {
+        "1:2": 1,
+        "1:3": 1,
+        "1:70": 1,
+        "1:71": 1,
+        "1:72": 1,
+        "1:74": 1,
+        "1:76": 1,
+        "1:77": 1,
+        "2:7": 1,
+        "3:15": 1,
+        "3:16": 1,
+        "3:17": 1,
+        "3:18": 1,
+        "3:19": 1,
+        "3:20": 1,
+        "3:21": 1,
+        "4:26": 1,
+        "4:28": 1,
+        "4:29": 1,
+        "5:37": 1,
+        "6:38": 1,
+        "6:39": 1,
+        "6:40": 1,
+        "6:42": 1,
+        "6:43": 1,
+        "6:44": 1,
+        "7:50": 1,
+        "7:52": 1,
+        "7:53": 1,
+        "8:54": 1,
+        "8:55": 1,
+        "8:56": 1,
+        "8:58": 1,
+        "8:60": 1,
+        "8:61": 1
+      },
+      "expectIntent": {
+        "maxPrice": 15
+      }
+    },
+    {
+      "id": "Q052",
+      "category": "price_only",
+      "query": "20元左右的饭菜",
+      "rel": {
+        "1:1": 1,
+        "1:2": 1,
+        "1:3": 1,
+        "1:70": 1,
+        "1:71": 1,
+        "1:72": 1,
+        "1:73": 1,
+        "1:74": 1,
+        "1:75": 1,
+        "1:76": 1,
+        "1:77": 1,
+        "2:6": 1,
+        "2:7": 1,
+        "2:8": 1,
+        "2:9": 1,
+        "2:10": 1,
+        "2:11": 1,
+        "2:12": 1,
+        "2:13": 1,
+        "3:14": 1,
+        "3:15": 1,
+        "3:16": 1,
+        "3:17": 1,
+        "3:18": 1,
+        "3:19": 1,
+        "3:20": 1,
+        "3:21": 1,
+        "4:22": 1,
+        "4:23": 1,
+        "4:24": 1,
+        "4:25": 1,
+        "4:26": 1,
+        "4:27": 1,
+        "4:28": 1,
+        "4:29": 1,
+        "5:30": 1,
+        "5:31": 1,
+        "5:32": 1,
+        "5:33": 1,
+        "5:34": 1,
+        "5:35": 1,
+        "5:36": 1,
+        "5:37": 1,
+        "6:38": 1,
+        "6:39": 1,
+        "6:40": 1,
+        "6:41": 1,
+        "6:42": 1,
+        "6:43": 1,
+        "6:44": 1,
+        "6:45": 1,
+        "7:46": 1,
+        "7:47": 1,
+        "7:48": 1,
+        "7:49": 1,
+        "7:50": 1,
+        "7:51": 1,
+        "7:52": 1,
+        "7:53": 1,
+        "8:54": 1,
+        "8:55": 1,
+        "8:56": 1,
+        "8:57": 1,
+        "8:58": 1,
+        "8:59": 1,
+        "8:60": 1,
+        "8:61": 1,
+        "9:62": 1,
+        "9:63": 1,
+        "9:64": 1,
+        "9:65": 1,
+        "9:66": 1,
+        "9:67": 1,
+        "9:68": 1,
+        "9:69": 1
+      },
+      "expectIntent": {
+        "minPrice": null,
+        "maxPrice": null
+      }
+    },
+    {
+      "id": "Q053",
+      "category": "price_only",
+      "query": "5块钱以内的饮料或水",
+      "rel": {
+        "1:2": 1,
+        "1:3": 1
+      },
+      "expectIntent": {
+        "maxPrice": 5,
+        "keywordAny": [
+          "水",
+          "饮料",
+          "饮品",
+          "豆浆"
+        ]
+      }
+    },
+    {
+      "id": "Q054",
+      "category": "price_only",
+      "query": "13块以下的面",
+      "rel": {
+        "3:15": 2,
+        "3:17": 2,
+        "3:18": 2,
+        "3:19": 2,
+        "3:20": 2,
+        "3:21": 2
+      },
+      "expectIntent": {
+        "maxPrice": 13,
+        "keywordAny": [
+          "面"
+        ]
+      }
+    },
+    {
+      "id": "Q055",
+      "category": "price_only",
+      "query": "20元以内任意的香锅",
+      "rel": {
+        "2:6": 2,
+        "2:7": 2,
+        "2:8": 2,
+        "2:10": 2,
+        "2:13": 2
+      },
+      "expectIntent": {
+        "maxPrice": 20,
+        "keywordAny": [
+          "香锅"
+        ]
+      }
+    },
+    {
+      "id": "Q056",
+      "category": "price_only",
+      "query": "不超过25块的粉",
+      "rel": {
+        "6:38": 2,
+        "6:39": 2,
+        "6:40": 2,
+        "6:41": 2,
+        "6:42": 2,
+        "6:43": 2,
+        "6:44": 2,
+        "6:45": 2
+      },
+      "expectIntent": {
+        "maxPrice": 25
+      }
+    },
+    {
+      "id": "Q057",
+      "category": "price_only",
+      "query": "价格在12到18元的菜",
+      "rel": {
+        "1:71": 1,
+        "1:72": 1,
+        "1:73": 1,
+        "1:74": 1,
+        "1:75": 1,
+        "2:6": 1,
+        "2:7": 1,
+        "2:8": 1,
+        "2:10": 1,
+        "2:13": 1,
+        "3:14": 1,
+        "3:16": 1,
+        "3:17": 1,
+        "3:19": 1,
+        "3:21": 1,
+        "4:22": 1,
+        "4:23": 1,
+        "4:24": 1,
+        "4:25": 1,
+        "4:26": 1,
+        "4:27": 1,
+        "4:28": 1,
+        "4:29": 1,
+        "5:31": 1,
+        "5:32": 1,
+        "5:33": 1,
+        "5:36": 1,
+        "5:37": 1,
+        "6:38": 1,
+        "6:39": 1,
+        "6:40": 1,
+        "6:41": 1,
+        "6:42": 1,
+        "6:43": 1,
+        "6:44": 1,
+        "6:45": 1,
+        "7:46": 1,
+        "7:47": 1,
+        "7:48": 1,
+        "7:50": 1,
+        "7:51": 1,
+        "7:53": 1,
+        "8:54": 1,
+        "8:55": 1,
+        "8:56": 1,
+        "8:57": 1,
+        "8:59": 1,
+        "8:60": 1,
+        "8:61": 1,
+        "9:62": 1,
+        "9:65": 1,
+        "9:68": 1,
+        "9:69": 1
+      },
+      "expectIntent": {
+        "minPrice": 12,
+        "maxPrice": 18
+      }
+    },
+    {
+      "id": "Q058",
+      "category": "price_only",
+      "query": "小于11块的菜",
+      "rel": {
+        "1:2": 1,
+        "1:3": 1,
+        "1:70": 1,
+        "1:76": 1,
+        "1:77": 1,
+        "3:15": 1,
+        "3:18": 1,
+        "3:20": 1,
+        "7:52": 1,
+        "8:58": 1
+      },
+      "expectIntent": {
+        "maxPrice": 11
+      }
+    },
+    {
+      "id": "Q059",
+      "category": "price_only",
+      "query": "10元起步的套餐类菜品",
+      "rel": {
+        "1:1": 1,
+        "1:70": 1,
+        "1:71": 1,
+        "1:72": 1,
+        "1:73": 1,
+        "1:74": 1,
+        "1:75": 1,
+        "1:76": 1,
+        "2:6": 1,
+        "2:7": 1,
+        "2:8": 1,
+        "2:9": 1,
+        "2:10": 1,
+        "2:11": 1,
+        "2:12": 1,
+        "2:13": 1,
+        "3:14": 1,
+        "3:15": 1,
+        "3:16": 1,
+        "3:17": 1,
+        "3:18": 1,
+        "3:19": 1,
+        "3:20": 1,
+        "3:21": 1,
+        "4:22": 1,
+        "4:23": 1,
+        "4:24": 1,
+        "4:25": 1,
+        "4:26": 1,
+        "4:27": 1,
+        "4:28": 1,
+        "4:29": 1,
+        "5:30": 1,
+        "5:31": 1,
+        "5:32": 1,
+        "5:33": 1,
+        "5:34": 1,
+        "5:35": 1,
+        "5:36": 1,
+        "5:37": 1,
+        "6:38": 1,
+        "6:39": 1,
+        "6:40": 1,
+        "6:41": 1,
+        "6:42": 1,
+        "6:43": 1,
+        "6:44": 1,
+        "6:45": 1,
+        "7:46": 1,
+        "7:47": 1,
+        "7:48": 1,
+        "7:49": 1,
+        "7:50": 1,
+        "7:51": 1,
+        "7:52": 1,
+        "7:53": 1,
+        "8:54": 1,
+        "8:55": 1,
+        "8:56": 1,
+        "8:57": 1,
+        "8:58": 1,
+        "8:59": 1,
+        "8:60": 1,
+        "8:61": 1,
+        "9:62": 1,
+        "9:63": 1,
+        "9:64": 1,
+        "9:65": 1,
+        "9:66": 1,
+        "9:67": 1,
+        "9:68": 1,
+        "9:69": 1
+      },
+      "expectIntent": {
+        "minPrice": 10
+      }
+    },
+    {
+      "id": "Q060",
+      "category": "price_only",
+      "query": "20元以内",
+      "rel": {
+        "1:1": 1,
+        "1:2": 1,
+        "1:3": 1,
+        "1:70": 1,
+        "1:71": 1,
+        "1:72": 1,
+        "1:73": 1,
+        "1:74": 1,
+        "1:75": 1,
+        "1:76": 1,
+        "1:77": 1,
+        "2:6": 1,
+        "2:7": 1,
+        "2:8": 1,
+        "2:10": 1,
+        "2:13": 1,
+        "3:14": 1,
+        "3:15": 1,
+        "3:16": 1,
+        "3:17": 1,
+        "3:18": 1,
+        "3:19": 1,
+        "3:20": 1,
+        "3:21": 1,
+        "4:22": 1,
+        "4:23": 1,
+        "4:24": 1,
+        "4:25": 1,
+        "4:26": 1,
+        "4:27": 1,
+        "4:28": 1,
+        "4:29": 1,
+        "5:30": 1,
+        "5:31": 1,
+        "5:32": 1,
+        "5:33": 1,
+        "5:36": 1,
+        "5:37": 1,
+        "6:38": 1,
+        "6:39": 1,
+        "6:40": 1,
+        "6:41": 1,
+        "6:42": 1,
+        "6:43": 1,
+        "6:44": 1,
+        "6:45": 1,
+        "7:46": 1,
+        "7:47": 1,
+        "7:48": 1,
+        "7:49": 1,
+        "7:50": 1,
+        "7:51": 1,
+        "7:52": 1,
+        "7:53": 1,
+        "8:54": 1,
+        "8:55": 1,
+        "8:56": 1,
+        "8:57": 1,
+        "8:58": 1,
+        "8:59": 1,
+        "8:60": 1,
+        "8:61": 1,
+        "9:62": 1,
+        "9:64": 1,
+        "9:65": 1,
+        "9:67": 1,
+        "9:68": 1,
+        "9:69": 1
+      },
+      "expectIntent": {
+        "maxPrice": 20,
+        "minPrice": null
+      }
+    },
+    {
+      "id": "Q061",
+      "category": "taste_single",
+      "query": "不辣的鸡肉",
+      "rel": {
+        "1:72": 2,
+        "2:8": 2,
+        "2:12": 2,
+        "3:15": 2,
+        "3:16": 2,
+        "6:39": 2
+      },
+      "expectIntent": {
+        "requireTaste": [
+          "SPICE:NONE"
+        ],
+        "forbidExcludeTaste": [
+          "SPICE:NONE"
+        ],
+        "keywordAny": [
+          "鸡",
+          "不辣"
+        ]
+      }
+    },
+    {
+      "id": "Q062",
+      "category": "taste_single",
+      "query": "有什么不辣的面",
+      "rel": {
+        "3:14": 2,
+        "3:15": 2,
+        "3:16": 2,
+        "3:17": 2,
+        "3:18": 2,
+        "3:19": 2,
+        "3:20": 2,
+        "3:21": 2
+      },
+      "expectIntent": {
+        "requireTaste": [
+          "SPICE:NONE"
+        ],
+        "forbidExcludeTaste": [
+          "SPICE:NONE"
+        ]
+      }
+    },
+    {
+      "id": "Q063",
+      "category": "taste_single",
+      "query": "不能吃辣，推荐点不辣的菜",
+      "rel": {
+        "1:70": 1,
+        "4:22": 1,
+        "8:54": 1,
+        "1:71": 2,
+        "1:72": 2,
+        "1:75": 2,
+        "2:6": 2,
+        "2:7": 2,
+        "2:8": 2,
+        "2:9": 2,
+        "2:10": 2,
+        "2:11": 2,
+        "2:12": 2,
+        "2:13": 2,
+        "3:14": 2,
+        "3:15": 2,
+        "3:16": 2,
+        "3:17": 2,
+        "3:18": 2,
+        "3:19": 2,
+        "3:20": 2,
+        "3:21": 2,
+        "6:38": 2,
+        "6:39": 2,
+        "6:40": 2,
+        "6:41": 2,
+        "6:42": 2,
+        "6:43": 2,
+        "6:44": 2,
+        "6:45": 2
+      },
+      "expectIntent": {
+        "requireTaste": [
+          "SPICE:NONE"
+        ],
+        "forbidExcludeTaste": [
+          "SPICE:NONE"
+        ]
+      }
+    },
+    {
+      "id": "Q064",
+      "category": "taste_single",
+      "query": "微辣的东西",
+      "rel": {
+        "1:71": 2,
+        "1:72": 2,
+        "1:75": 2,
+        "2:6": 2,
+        "2:7": 2,
+        "2:8": 2,
+        "2:9": 2,
+        "2:10": 2,
+        "2:11": 2,
+        "2:12": 2,
+        "2:13": 2,
+        "3:14": 2,
+        "3:15": 2,
+        "3:16": 2,
+        "3:17": 2,
+        "3:18": 2,
+        "3:19": 2,
+        "3:20": 2,
+        "3:21": 2,
+        "6:38": 2,
+        "6:39": 2,
+        "6:40": 2,
+        "6:41": 2,
+        "6:42": 2,
+        "6:43": 2,
+        "6:44": 2,
+        "6:45": 2
+      },
+      "expectIntent": {
+        "requireTaste": [
+          "SPICE:LIGHT"
+        ]
+      }
+    },
+    {
+      "id": "Q065",
+      "category": "taste_single",
+      "query": "想吃中辣的面",
+      "rel": {
+        "1:71": 2,
+        "1:72": 2,
+        "1:75": 2,
+        "2:6": 2,
+        "2:7": 2,
+        "2:8": 2,
+        "2:9": 2,
+        "2:10": 2,
+        "2:11": 2,
+        "2:12": 2,
+        "2:13": 2,
+        "3:14": 2,
+        "3:15": 2,
+        "3:16": 2,
+        "3:17": 2,
+        "3:18": 2,
+        "3:19": 2,
+        "3:20": 2,
+        "3:21": 2,
+        "6:38": 2,
+        "6:39": 2,
+        "6:40": 2,
+        "6:41": 2,
+        "6:42": 2,
+        "6:43": 2,
+        "6:44": 2,
+        "6:45": 2
+      },
+      "expectIntent": {
+        "requireTaste": [
+          "SPICE:MEDIUM"
+        ]
+      }
+    },
+    {
+      "id": "Q066",
+      "category": "taste_single",
+      "query": "特辣麻辣香锅",
+      "rel": {
+        "2:9": 1,
+        "2:10": 1,
+        "2:6": 2,
+        "2:8": 2,
+        "2:7": 2
+      },
+      "expectIntent": {
+        "requireTaste": [
+          "SPICE:HOT"
+        ]
+      }
+    },
+    {
+      "id": "Q067",
+      "category": "taste_single",
+      "query": "清淡一点的饭菜",
+      "rel": {
+        "4:22": 1,
+        "4:23": 1,
+        "4:24": 1,
+        "4:25": 1,
+        "4:26": 1,
+        "4:27": 1,
+        "4:28": 1,
+        "4:29": 1,
+        "3:14": 1,
+        "3:15": 1,
+        "3:16": 1,
+        "6:44": 1,
+        "9:62": 1,
+        "9:63": 1,
+        "9:64": 1,
+        "9:65": 1,
+        "9:66": 1,
+        "9:67": 1,
+        "9:68": 1,
+        "9:69": 1,
+        "1:70": 1,
+        "1:76": 1,
+        "1:77": 1,
+        "7:52": 1
+      },
+      "expectIntent": {
+        "requireTaste": [
+          "FLAVOR:LIGHT"
+        ]
+      }
+    },
+    {
+      "id": "Q068",
+      "category": "taste_single",
+      "query": "清淡的蒸菜",
+      "rel": {
+        "4:22": 2,
+        "4:23": 2,
+        "4:24": 2,
+        "4:25": 2,
+        "4:26": 2,
+        "4:27": 2,
+        "4:28": 2,
+        "4:29": 2
+      },
+      "expectIntent": {
+        "requireTaste": [
+          "FLAVOR:LIGHT"
+        ],
+        "keywordAny": [
+          "蒸",
+          "蒸菜"
+        ]
+      }
+    },
+    {
+      "id": "Q069",
+      "category": "taste_single",
+      "query": "酸辣的粉",
+      "rel": {
+        "6:45": 1,
+        "6:39": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "酸辣"
+        ]
+      }
+    },
+    {
+      "id": "Q070",
+      "category": "taste_single",
+      "query": "想吃蒜香口味的",
+      "rel": {
+        "2:13": 1,
+        "7:53": 1
+      },
+      "expectIntent": {
+        "requireTaste": [
+          "FLAVOR:GARLIC"
+        ],
+        "keywordAny": [
+          "蒜香"
+        ]
+      }
+    },
+    {
+      "id": "Q071",
+      "category": "taste_single",
+      "query": "不要蒜香的菜",
+      "rel": {
+        "1:70": 1,
+        "4:22": 1,
+        "4:24": 1,
+        "7:46": 1,
+        "8:54": 1,
+        "9:62": 1
+      },
+      "expectIntent": {
+        "forbidExcludeTaste": [
+          "SPICE:NONE"
+        ]
+      }
+    },
+    {
+      "id": "Q072",
+      "category": "taste_single",
+      "query": "不要麻辣的盖饭",
+      "rel": {
+        "7:48": 1,
+        "7:47": 2,
+        "7:49": 2,
+        "7:50": 2
+      },
+      "expectIntent": {
+        "forbidExcludeTaste": [
+          "SPICE:NONE"
+        ]
+      }
+    },
+    {
+      "id": "Q073",
+      "category": "taste_single",
+      "query": "无糖的热豆浆",
+      "rel": {
+        "1:2": 2
+      },
+      "expectIntent": {
+        "requireTaste": [
+          "SUGAR:NONE",
+          "TEMP:HOT"
+        ],
+        "keywordAny": [
+          "豆浆"
+        ]
+      }
+    },
+    {
+      "id": "Q074",
+      "category": "taste_single",
+      "query": "不辣的红烧肉",
+      "rel": {
+        "1:70": 1,
+        "7:47": 2
+      },
+      "expectIntent": {
+        "requireTaste": [
+          "SPICE:NONE"
+        ],
+        "forbidExcludeTaste": [
+          "SPICE:NONE"
+        ],
+        "keywordAny": [
+          "红烧肉"
+        ]
+      }
+    },
+    {
+      "id": "Q075",
+      "category": "taste_single",
+      "query": "免辣香锅有吗",
+      "rel": {
+        "2:6": 2,
+        "2:7": 2,
+        "2:8": 2,
+        "2:9": 2,
+        "2:10": 2,
+        "2:11": 2,
+        "2:12": 2,
+        "2:13": 2
+      },
+      "expectIntent": {
+        "requireTaste": [
+          "SPICE:NONE"
+        ],
+        "keywordAny": [
+          "香锅"
+        ]
+      }
+    },
+    {
+      "id": "Q076",
+      "category": "taste_single",
+      "query": "少辣米粉",
+      "rel": {
+        "1:71": 2,
+        "1:72": 2,
+        "1:75": 2,
+        "2:6": 2,
+        "2:7": 2,
+        "2:8": 2,
+        "2:9": 2,
+        "2:10": 2,
+        "2:11": 2,
+        "2:12": 2,
+        "2:13": 2,
+        "3:14": 2,
+        "3:15": 2,
+        "3:16": 2,
+        "3:17": 2,
+        "3:18": 2,
+        "3:19": 2,
+        "3:20": 2,
+        "3:21": 2,
+        "6:38": 2,
+        "6:39": 2,
+        "6:40": 2,
+        "6:41": 2,
+        "6:42": 2,
+        "6:43": 2,
+        "6:44": 2,
+        "6:45": 2
+      },
+      "expectIntent": {
+        "requireTaste": [
+          "SPICE:LIGHT"
+        ]
+      }
+    },
+    {
+      "id": "Q077",
+      "category": "taste_single",
+      "query": "咖喱味的饭",
+      "rel": {
+        "7:48": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "咖喱"
+        ]
+      }
+    },
+    {
+      "id": "Q078",
+      "category": "taste_single",
+      "query": "酸汤类的",
+      "rel": {
+        "6:39": 1,
+        "8:61": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "酸汤",
+          "酸"
+        ]
+      }
+    },
+    {
+      "id": "Q079",
+      "category": "taste_single",
+      "query": "不辣也不油的清淡晚餐",
+      "rel": {
+        "4:22": 1,
+        "4:23": 1,
+        "4:24": 1,
+        "4:25": 1,
+        "4:26": 1,
+        "4:27": 1,
+        "4:28": 1,
+        "4:29": 1,
+        "3:14": 1,
+        "3:15": 1,
+        "3:16": 1,
+        "6:44": 1,
+        "9:62": 1,
+        "9:63": 1,
+        "9:64": 1,
+        "9:65": 1,
+        "9:66": 1,
+        "9:67": 1,
+        "9:68": 1,
+        "9:69": 1,
+        "1:70": 1,
+        "1:76": 1,
+        "1:77": 1,
+        "7:52": 1
+      },
+      "expectIntent": {
+        "requireTaste": [
+          "SPICE:NONE"
+        ]
+      }
+    },
+    {
+      "id": "Q080",
+      "category": "taste_single",
+      "query": "黑椒口味的铁板饭",
+      "rel": {
+        "5:31": 1,
+        "5:30": 2,
+        "5:36": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "黑椒"
+        ]
+      }
+    },
+    {
+      "id": "Q081",
+      "category": "combined",
+      "query": "15块以内不辣的鸡肉",
+      "rel": {
+        "1:74": 1,
+        "4:29": 1,
+        "7:53": 1,
+        "8:55": 1,
+        "3:15": 2,
+        "1:72": 2,
+        "6:39": 2,
+        "3:16": 2
+      },
+      "expectIntent": {
+        "maxPrice": 15,
+        "requireTaste": [
+          "SPICE:NONE"
+        ],
+        "keywordAny": [
+          "鸡"
+        ]
+      }
+    },
+    {
+      "id": "Q082",
+      "category": "combined",
+      "query": "12元以下清淡的面条",
+      "rel": {
+        "6:44": 1,
+        "3:15": 2,
+        "3:18": 2,
+        "3:20": 2
+      },
+      "expectIntent": {
+        "maxPrice": 12,
+        "keywordAny": [
+          "面"
+        ]
+      }
+    },
+    {
+      "id": "Q083",
+      "category": "combined",
+      "query": "20块以内微辣的香锅",
+      "rel": {
+        "2:6": 2,
+        "2:7": 2,
+        "2:8": 2,
+        "2:10": 2,
+        "2:13": 2
+      },
+      "expectIntent": {
+        "maxPrice": 20,
+        "requireTaste": [
+          "SPICE:LIGHT"
+        ],
+        "keywordAny": [
+          "香锅"
+        ]
+      }
+    },
+    {
+      "id": "Q084",
+      "category": "combined",
+      "query": "20元以内不辣的粉",
+      "rel": {
+        "6:38": 2,
+        "6:39": 2,
+        "6:40": 2,
+        "6:41": 2,
+        "6:42": 2,
+        "6:43": 2,
+        "6:44": 2,
+        "6:45": 2
+      },
+      "expectIntent": {
+        "maxPrice": 20,
+        "requireTaste": [
+          "SPICE:NONE"
+        ],
+        "keywordAny": [
+          "粉"
+        ]
+      }
+    },
+    {
+      "id": "Q085",
+      "category": "combined",
+      "query": "15块以下想吃面",
+      "rel": {
+        "3:15": 2,
+        "3:16": 2,
+        "3:17": 2,
+        "3:18": 2,
+        "3:19": 2,
+        "3:20": 2,
+        "3:21": 2
+      },
+      "expectIntent": {
+        "maxPrice": 15,
+        "keywordAny": [
+          "面"
+        ]
+      }
+    },
+    {
+      "id": "Q086",
+      "category": "combined",
+      "query": "18元以内带牛肉的",
+      "rel": {
+        "1:73": 2,
+        "3:14": 2,
+        "6:38": 2,
+        "6:41": 2,
+        "6:45": 2,
+        "8:57": 2
+      },
+      "expectIntent": {
+        "maxPrice": 18,
+        "keywordAny": [
+          "牛",
+          "牛肉"
+        ]
+      }
+    },
+    {
+      "id": "Q087",
+      "category": "combined",
+      "query": "10到20块不辣的鸡肉饭",
+      "rel": {
+        "7:46": 1,
+        "7:48": 1,
+        "1:1": 2,
+        "4:23": 2,
+        "4:29": 2
+      },
+      "expectIntent": {
+        "minPrice": 10,
+        "maxPrice": 20,
+        "requireTaste": [
+          "SPICE:NONE"
+        ],
+        "keywordAny": [
+          "鸡"
+        ]
+      }
+    },
+    {
+      "id": "Q088",
+      "category": "combined",
+      "query": "20块以上想吃牛肉",
+      "rel": {
+        "2:9": 2,
+        "2:11": 2,
+        "2:12": 2,
+        "5:30": 2,
+        "5:34": 2,
+        "7:49": 2,
+        "9:63": 2
+      },
+      "expectIntent": {
+        "minPrice": 20,
+        "keywordAny": [
+          "牛",
+          "牛肉"
+        ]
+      }
+    },
+    {
+      "id": "Q089",
+      "category": "combined",
+      "query": "桃园食堂15块以内的蒸菜",
+      "rel": {
+        "4:26": 2,
+        "4:28": 2,
+        "4:29": 2
+      },
+      "expectIntent": {
+        "maxPrice": 15,
+        "keywordAny": [
+          "蒸菜",
+          "蒸"
+        ]
+      }
+    },
+    {
+      "id": "Q090",
+      "category": "combined",
+      "query": "梅园食堂13块以内的饺子",
+      "rel": {
+        "8:54": 2,
+        "8:55": 2
+      },
+      "expectIntent": {
+        "maxPrice": 13,
+        "keywordAny": [
+          "饺子",
+          "水饺"
+        ]
+      }
+    },
+    {
+      "id": "Q091",
+      "category": "combined",
+      "query": "不辣的轻食简餐推荐",
+      "rel": {
+        "4:26": 1,
+        "4:29": 1,
+        "9:62": 2,
+        "9:63": 2,
+        "9:64": 2,
+        "9:65": 2,
+        "9:66": 2,
+        "9:67": 2,
+        "9:68": 2,
+        "9:69": 2
+      },
+      "expectIntent": {
+        "requireTaste": [
+          "SPICE:NONE"
+        ],
+        "keywordAny": [
+          "轻食"
+        ]
+      }
+    },
+    {
+      "id": "Q092",
+      "category": "combined",
+      "query": "12块以下的馄饨或水饺",
+      "rel": {
+        "8:55": 2,
+        "8:58": 2
+      },
+      "expectIntent": {
+        "maxPrice": 12,
+        "keywordAny": [
+          "馄饨",
+          "水饺",
+          "饺子"
+        ]
+      }
+    },
+    {
+      "id": "Q093",
+      "category": "combined",
+      "query": "15到25块的黑椒牛肉",
+      "rel": {
+        "7:49": 1,
+        "5:30": 2,
+        "5:36": 2,
+        "9:63": 2
+      },
+      "expectIntent": {
+        "minPrice": 15,
+        "maxPrice": 25,
+        "keywordAny": [
+          "黑椒",
+          "牛肉"
+        ]
+      }
+    },
+    {
+      "id": "Q094",
+      "category": "combined",
+      "query": "不超16元的番茄鸡蛋类",
+      "rel": {
+        "1:70": 2,
+        "3:15": 2
+      },
+      "expectIntent": {
+        "maxPrice": 16,
+        "keywordAny": [
+          "番茄"
+        ]
+      }
+    },
+    {
+      "id": "Q095",
+      "category": "combined",
+      "query": "清淡不辣的面条",
+      "rel": {
+        "3:17": 1,
+        "3:21": 1,
+        "3:14": 2,
+        "3:15": 2,
+        "3:16": 2
+      },
+      "expectIntent": {
+        "requireTaste": [
+          "SPICE:NONE"
+        ],
+        "keywordAny": [
+          "面"
+        ]
+      }
+    },
+    {
+      "id": "Q096",
+      "category": "combined",
+      "query": "特辣的面条15元以内",
+      "rel": {
+        "3:14": 1,
+        "3:15": 1,
+        "3:17": 1,
+        "3:20": 1,
+        "3:18": 2
+      },
+      "expectIntent": {
+        "maxPrice": 15,
+        "requireTaste": [
+          "SPICE:HOT"
+        ],
+        "keywordAny": [
+          "面"
+        ]
+      }
+    },
+    {
+      "id": "Q097",
+      "category": "combined",
+      "query": "22块以内的铁板饭",
+      "rel": {
+        "5:30": 2,
+        "5:31": 2,
+        "5:32": 2,
+        "5:33": 2,
+        "5:34": 2,
+        "5:35": 2,
+        "5:36": 2,
+        "5:37": 2
+      },
+      "expectIntent": {
+        "maxPrice": 22,
+        "keywordAny": [
+          "铁板"
+        ]
+      }
+    },
+    {
+      "id": "Q098",
+      "category": "combined",
+      "query": "20块以内清淡简餐",
+      "rel": {
+        "9:64": 1,
+        "9:67": 1,
+        "9:65": 2,
+        "9:62": 2,
+        "9:68": 2,
+        "9:69": 2
+      },
+      "expectIntent": {
+        "maxPrice": 20,
+        "keywordAny": [
+          "简餐",
+          "轻食"
+        ]
+      }
+    },
+    {
+      "id": "Q099",
+      "category": "combined",
+      "query": "15元以内不加糖的饮品",
+      "rel": {
+        "1:3": 1,
+        "1:2": 2
+      },
+      "expectIntent": {
+        "maxPrice": 15,
+        "requireTaste": [
+          "SUGAR:NONE"
+        ]
+      }
+    },
+    {
+      "id": "Q100",
+      "category": "combined",
+      "query": "3号窗口15块以内不辣的",
+      "rel": {
+        "3:14": 1,
+        "3:16": 1,
+        "3:17": 1,
+        "3:19": 1,
+        "3:21": 1,
+        "3:15": 2,
+        "3:18": 2,
+        "3:20": 2
+      },
+      "expectIntent": {
+        "windowId": 3,
+        "maxPrice": 15,
+        "requireTaste": [
+          "SPICE:NONE"
+        ]
+      }
+    },
+    {
+      "id": "M001",
+      "category": "multi_turn",
+      "query": "换成微辣的呢",
+      "rel": {
+        "2:7": 1,
+        "3:15": 1,
+        "3:16": 1,
+        "3:17": 1,
+        "3:18": 1,
+        "3:19": 1,
+        "3:20": 1,
+        "3:21": 1,
+        "6:38": 1,
+        "6:39": 1,
+        "6:40": 1,
+        "6:42": 1,
+        "6:43": 1,
+        "6:44": 1
+      },
+      "expectIntent": {
+        "maxPrice": 15,
+        "requireTaste": [
+          "SPICE:LIGHT"
+        ]
+      },
+      "context": [
+        {
+          "query": "15块以内不辣的鸡肉",
+          "intent": {
+            "keywords": [
+              "鸡肉",
+              "不辣"
+            ],
+            "minPrice": null,
+            "maxPrice": 15,
+            "tasteTags": [
+              "SPICE:NONE"
+            ],
+            "excludeTasteTags": [],
+            "windowId": null,
+            "categoryId": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "M002",
+      "category": "multi_turn",
+      "query": "再便宜点的",
+      "rel": {
+        "1:2": 1,
+        "1:3": 1,
+        "1:70": 1,
+        "1:71": 1,
+        "1:72": 1,
+        "1:74": 1,
+        "1:76": 1,
+        "1:77": 1,
+        "2:7": 1,
+        "3:15": 1,
+        "3:16": 1,
+        "3:17": 1,
+        "3:18": 1,
+        "3:19": 1,
+        "3:20": 1,
+        "3:21": 1,
+        "4:26": 1,
+        "4:28": 1,
+        "4:29": 1,
+        "5:37": 1,
+        "6:38": 1,
+        "6:39": 1,
+        "6:40": 1,
+        "6:42": 1,
+        "6:43": 1,
+        "6:44": 1,
+        "7:50": 1,
+        "7:52": 1,
+        "7:53": 1,
+        "8:54": 1,
+        "8:55": 1,
+        "8:56": 1,
+        "8:58": 1,
+        "8:60": 1,
+        "8:61": 1
+      },
+      "expectIntent": {
+        "maxPrice": 15
+      },
+      "context": [
+        {
+          "query": "15块以内的鸡肉",
+          "intent": {
+            "keywords": [
+              "鸡肉"
+            ],
+            "minPrice": null,
+            "maxPrice": 15,
+            "tasteTags": [],
+            "excludeTasteTags": [],
+            "windowId": null,
+            "categoryId": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "M003",
+      "category": "multi_turn",
+      "query": "那想吃鱼呢",
+      "rel": {
+        "4:25": 2
+      },
+      "expectIntent": {
+        "maxPrice": 20,
+        "keywordAny": [
+          "鱼"
+        ]
+      },
+      "context": [
+        {
+          "query": "20块以内不辣的鸡肉",
+          "intent": {
+            "keywords": [
+              "鸡肉"
+            ],
+            "minPrice": null,
+            "maxPrice": 20,
+            "tasteTags": [
+              "SPICE:NONE"
+            ],
+            "excludeTasteTags": [],
+            "windowId": null,
+            "categoryId": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "M004",
+      "category": "multi_turn",
+      "query": "不限价格，贵点也行",
+      "rel": {
+        "8:54": 1,
+        "8:55": 1,
+        "8:56": 1,
+        "8:57": 1,
+        "8:61": 1
+      },
+      "expectIntent": {
+        "maxPrice": null
+      },
+      "context": [
+        {
+          "query": "10块以内的饺子",
+          "intent": {
+            "keywords": [
+              "饺子"
+            ],
+            "minPrice": null,
+            "maxPrice": 10,
+            "tasteTags": [],
+            "excludeTasteTags": [],
+            "windowId": null,
+            "categoryId": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "M005",
+      "category": "multi_turn",
+      "query": "15块以内的",
+      "rel": {
+        "3:15": 1,
+        "3:16": 1,
+        "3:14": 2
+      },
+      "expectIntent": {
+        "maxPrice": 15,
+        "keywordAny": [
+          "面",
+          "牛肉"
+        ]
+      },
+      "context": [
+        {
+          "query": "不辣的牛肉面",
+          "intent": {
+            "keywords": [
+              "牛肉面",
+              "不辣"
+            ],
+            "minPrice": null,
+            "maxPrice": null,
+            "tasteTags": [
+              "SPICE:NONE"
+            ],
+            "excludeTasteTags": [],
+            "windowId": null,
+            "categoryId": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "M006",
+      "category": "multi_turn",
+      "query": "20块以内再来份红烧肉",
+      "rel": {
+        "7:46": 1,
+        "4:24": 1,
+        "7:47": 2
+      },
+      "expectIntent": {
+        "maxPrice": 20,
+        "keywordAny": [
+          "红烧肉",
+          "黄焖鸡"
+        ]
+      },
+      "context": [
+        {
+          "query": "黄焖鸡米饭",
+          "intent": {
+            "keywords": [
+              "黄焖鸡米饭"
+            ],
+            "minPrice": null,
+            "maxPrice": null,
+            "tasteTags": [],
+            "excludeTasteTags": [],
+            "windowId": null,
+            "categoryId": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "M007",
+      "category": "multi_turn",
+      "query": "窗口换成手工面馆吧，3号窗口",
+      "rel": {
+        "3:14": 2,
+        "3:15": 2,
+        "3:16": 2,
+        "3:17": 2,
+        "3:18": 2,
+        "3:19": 2,
+        "3:20": 2,
+        "3:21": 2
+      },
+      "expectIntent": {
+        "windowId": 3
+      },
+      "context": [
+        {
+          "query": "麻辣香锅窗口的菜",
+          "intent": {
+            "keywords": [
+              "麻辣香锅"
+            ],
+            "minPrice": null,
+            "maxPrice": null,
+            "tasteTags": [],
+            "excludeTasteTags": [],
+            "windowId": 2,
+            "categoryId": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "M008",
+      "category": "multi_turn",
+      "query": "10到15块的呢",
+      "rel": {
+        "3:15": 1,
+        "3:16": 1,
+        "3:17": 1,
+        "3:18": 1,
+        "3:19": 1,
+        "3:20": 1,
+        "3:21": 1
+      },
+      "expectIntent": {
+        "minPrice": 10,
+        "maxPrice": 15
+      },
+      "context": [
+        {
+          "query": "20块以内的面",
+          "intent": {
+            "keywords": [
+              "面"
+            ],
+            "minPrice": null,
+            "maxPrice": 20,
+            "tasteTags": [],
+            "excludeTasteTags": [],
+            "windowId": null,
+            "categoryId": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "M009",
+      "category": "multi_turn",
+      "query": "改成不辣的",
+      "rel": {
+        "2:10": 1,
+        "2:13": 1,
+        "2:6": 2,
+        "2:7": 2
+      },
+      "expectIntent": {
+        "requireTaste": [
+          "SPICE:NONE"
+        ]
+      },
+      "context": [
+        {
+          "query": "微辣的香锅",
+          "intent": {
+            "keywords": [
+              "微辣",
+              "香锅"
+            ],
+            "minPrice": null,
+            "maxPrice": null,
+            "tasteTags": [
+              "SPICE:LIGHT"
+            ],
+            "excludeTasteTags": [],
+            "windowId": null,
+            "categoryId": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "M010",
+      "category": "multi_turn",
+      "query": "芹菜牛肉馅的呢",
+      "rel": {
+        "8:57": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "芹菜",
+          "水饺"
+        ]
+      },
+      "context": [
+        {
+          "query": "水饺有哪些",
+          "intent": {
+            "keywords": [
+              "水饺"
+            ],
+            "minPrice": null,
+            "maxPrice": null,
+            "tasteTags": [],
+            "excludeTasteTags": [],
+            "windowId": null,
+            "categoryId": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "M011",
+      "category": "multi_turn",
+      "query": "哪个窗口都行，10块以内",
+      "rel": {
+        "1:2": 1,
+        "1:3": 1,
+        "1:70": 1,
+        "1:76": 1,
+        "1:77": 1,
+        "3:18": 1,
+        "3:20": 1
+      },
+      "expectIntent": {
+        "maxPrice": 10,
+        "windowId": null
+      },
+      "context": [
+        {
+          "query": "3号窗口的面条",
+          "intent": {
+            "keywords": [
+              "面条"
+            ],
+            "minPrice": null,
+            "maxPrice": null,
+            "tasteTags": [],
+            "excludeTasteTags": [],
+            "windowId": 3,
+            "categoryId": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "M012",
+      "category": "multi_turn",
+      "query": "想要不辣的",
+      "rel": {
+        "7:52": 1,
+        "7:47": 1,
+        "7:48": 1
+      },
+      "expectIntent": {
+        "maxPrice": 15,
+        "requireTaste": [
+          "SPICE:NONE"
+        ],
+        "keywordAny": [
+          "盖饭"
+        ]
+      },
+      "context": [
+        {
+          "query": "15块以内的盖饭",
+          "intent": {
+            "keywords": [
+              "盖饭"
+            ],
+            "minPrice": null,
+            "maxPrice": 15,
+            "tasteTags": [],
+            "excludeTasteTags": [],
+            "windowId": null,
+            "categoryId": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "M013",
+      "category": "multi_turn",
+      "query": "不超过12块的",
+      "rel": {
+        "3:20": 1,
+        "3:14": 1,
+        "3:16": 2,
+        "3:15": 2
+      },
+      "expectIntent": {
+        "maxPrice": 12,
+        "keywordAny": [
+          "面"
+        ]
+      },
+      "context": [
+        {
+          "query": "清淡的汤面",
+          "intent": {
+            "keywords": [
+              "清汤面",
+              "面"
+            ],
+            "minPrice": null,
+            "maxPrice": null,
+            "tasteTags": [
+              "FLAVOR:LIGHT"
+            ],
+            "excludeTasteTags": [],
+            "windowId": null,
+            "categoryId": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "M014",
+      "category": "multi_turn",
+      "query": "15块以内不辣的",
+      "rel": {
+        "6:42": 1,
+        "6:43": 1,
+        "6:38": 2,
+        "6:40": 2
+      },
+      "expectIntent": {
+        "maxPrice": 15,
+        "requireTaste": [
+          "SPICE:NONE"
+        ],
+        "keywordAny": [
+          "粉",
+          "牛肉"
+        ]
+      },
+      "context": [
+        {
+          "query": "想吃牛肉粉",
+          "intent": {
+            "keywords": [
+              "牛肉粉"
+            ],
+            "minPrice": null,
+            "maxPrice": null,
+            "tasteTags": [],
+            "excludeTasteTags": [],
+            "windowId": null,
+            "categoryId": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "M015",
+      "category": "multi_turn",
+      "query": "换成22块以内的",
+      "rel": {
+        "5:30": 1,
+        "5:31": 1,
+        "5:32": 1,
+        "5:33": 1,
+        "5:34": 1,
+        "5:35": 1,
+        "5:36": 1,
+        "5:37": 1
+      },
+      "expectIntent": {
+        "maxPrice": 22
+      },
+      "context": [
+        {
+          "query": "20元以内铁板饭",
+          "intent": {
+            "keywords": [
+              "铁板饭"
+            ],
+            "minPrice": null,
+            "maxPrice": 20,
+            "tasteTags": [],
+            "excludeTasteTags": [],
+            "windowId": null,
+            "categoryId": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "M016",
+      "category": "multi_turn",
+      "query": "不要韭菜鸡蛋馅的",
+      "rel": {
+        "8:61": 1,
+        "8:54": 2,
+        "8:56": 2,
+        "8:57": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "水饺",
+          "饺子",
+          "牛肉",
+          "白菜",
+          "猪肉"
+        ]
+      },
+      "context": [
+        {
+          "query": "不辣的饺子",
+          "intent": {
+            "keywords": [
+              "不辣",
+              "饺子"
+            ],
+            "minPrice": null,
+            "maxPrice": null,
+            "tasteTags": [
+              "SPICE:NONE"
+            ],
+            "excludeTasteTags": [],
+            "windowId": null,
+            "categoryId": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "M017",
+      "category": "multi_turn",
+      "query": "只看18块以上的",
+      "rel": {
+        "1:1": 1,
+        "1:73": 1,
+        "2:6": 1,
+        "2:9": 1,
+        "2:11": 1,
+        "2:12": 1,
+        "4:22": 1,
+        "4:25": 1,
+        "5:30": 1,
+        "5:33": 1,
+        "5:34": 1,
+        "5:35": 1,
+        "7:47": 1,
+        "7:49": 1,
+        "8:59": 1,
+        "9:62": 1,
+        "9:63": 1,
+        "9:64": 1,
+        "9:66": 1,
+        "9:67": 1,
+        "9:68": 1
+      },
+      "expectIntent": {
+        "minPrice": 18
+      },
+      "context": [
+        {
+          "query": "10到20块之间的东西",
+          "intent": {
+            "keywords": [],
+            "minPrice": 10,
+            "maxPrice": 20,
+            "tasteTags": [],
+            "excludeTasteTags": [],
+            "windowId": null,
+            "categoryId": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "M018",
+      "category": "multi_turn",
+      "query": "那只要热豆浆",
+      "rel": {
+        "1:2": 2
+      },
+      "expectIntent": {
+        "keywordAny": [
+          "豆浆"
+        ]
+      },
+      "context": [
+        {
+          "query": "清淡的小米粥或豆浆",
+          "intent": {
+            "keywords": [
+              "粥",
+              "豆浆"
+            ],
+            "minPrice": null,
+            "maxPrice": null,
+            "tasteTags": [
+              "FLAVOR:LIGHT"
+            ],
+            "excludeTasteTags": [],
+            "windowId": null,
+            "categoryId": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "M019",
+      "category": "multi_turn",
+      "query": "预算加到16块",
+      "rel": {
+        "6:45": 1,
+        "6:39": 2
+      },
+      "expectIntent": {
+        "maxPrice": 16,
+        "keywordAny": [
+          "粉",
+          "酸辣"
+        ]
+      },
+      "context": [
+        {
+          "query": "12块以内的酸辣粉",
+          "intent": {
+            "keywords": [
+              "酸辣粉"
+            ],
+            "minPrice": null,
+            "maxPrice": 12,
+            "tasteTags": [],
+            "excludeTasteTags": [],
+            "windowId": null,
+            "categoryId": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "M020",
+      "category": "multi_turn",
+      "query": "来份15块以内的馄饨",
+      "rel": {
+        "8:54": 1,
+        "8:55": 1,
+        "8:58": 2
+      },
+      "expectIntent": {
+        "maxPrice": 15,
+        "keywordAny": [
+          "馄饨"
+        ]
+      },
+      "context": [
+        {
+          "query": "手工面馆的面",
+          "intent": {
+            "keywords": [
+              "面",
+              "手工面馆"
+            ],
+            "minPrice": null,
+            "maxPrice": null,
+            "tasteTags": [],
+            "excludeTasteTags": [],
+            "windowId": 3,
+            "categoryId": null
+          }
+        }
+      ]
+    }
+  ]
+}

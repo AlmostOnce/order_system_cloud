@@ -1,6 +1,7 @@
 package com.hbue.ordering.search.service.impl;
 
 import com.hbue.ordering.common.response.ApiResponse;
+import com.hbue.ordering.product.api.dto.SearchContextTurn;
 import com.hbue.ordering.product.api.dto.SearchIntent;
 import com.hbue.ordering.product.api.support.TasteTagVocabulary;
 import com.hbue.ordering.search.client.AiSearchIntentClient;
@@ -191,5 +192,50 @@ class SearchIntentResolverImplTest {
 
         assertFalse(resolved.degraded());
         assertEquals(List.of("清淡"), resolved.intent().keywords());
+    }
+
+    /**
+     * 多轮上下文纳入缓存键摘要：同一追问在不同上下文下使用不同缓存键；模型成功时返回上下文改写句。
+     */
+    @Test
+    void usesContextInCacheKeyAndReturnsRewrittenQuery() {
+        when(redis.getValue(anyString())).thenReturn(null);
+        when(client.understand(anyString(), any(AiSearchIntentClient.UnderstandRequest.class)))
+                .thenReturn(ApiResponse.success(new AiSearchIntentClient.IntentResponse(
+                        new SearchIntent(List.of("鸡肉"), null, new BigDecimal("15"),
+                                List.of(), List.of(), null, null), false, 3, "15块以内不辣的鸡肉 再来点")));
+        List<SearchContextTurn> context = List.of(new SearchContextTurn("15块以内不辣的鸡肉",
+                new SearchIntent(List.of("鸡肉", "不辣"), null, new BigDecimal("15"),
+                        List.of("SPICE:NONE"), List.of(), null, null)));
+
+        SearchIntentResolver.ResolvedIntent multi = resolver.resolve("Bearer token", "再来点", context);
+        resolver.resolve("Bearer token", "再来点");
+
+        ArgumentCaptor<String> keyCaptor = ArgumentCaptor.forClass(String.class);
+        verify(redis, org.mockito.Mockito.atLeast(2)).getValue(keyCaptor.capture());
+        List<String> keys = keyCaptor.getAllValues();
+        assertTrue(!keys.get(0).equals(keys.get(keys.size() - 1)), "有上下文与无上下文的缓存键必须隔离");
+        assertEquals(new BigDecimal("15.00"), multi.intent().maxPrice());
+        assertEquals("15块以内不辣的鸡肉 再来点", multi.rewrittenQuery());
+    }
+
+    /**
+     * 多轮追问在模型服务不可用时降级继承上一轮已确认的槽位与关键词，而不是退化成无意义空意图。
+     */
+    @Test
+    void mergesContextSlotsOnDegradedFallback() {
+        when(redis.getValue(anyString())).thenReturn(null);
+        when(client.understand(anyString(), any(AiSearchIntentClient.UnderstandRequest.class)))
+                .thenThrow(new IllegalStateException("连接失败"));
+        List<SearchContextTurn> context = List.of(new SearchContextTurn("15块以内不辣的鸡肉",
+                new SearchIntent(List.of("鸡肉", "不辣"), null, new BigDecimal("15"),
+                        List.of("SPICE:NONE"), List.of(), null, null)));
+
+        SearchIntentResolver.ResolvedIntent resolved = resolver.resolve("Bearer token", "再便宜点", context);
+
+        assertTrue(resolved.degraded());
+        assertEquals("INTENT_CALL_FAILED", resolved.degradedReason());
+        assertEquals(new BigDecimal("15.00"), resolved.intent().maxPrice());
+        assertTrue(resolved.intent().keywords().contains("鸡肉"));
     }
 }

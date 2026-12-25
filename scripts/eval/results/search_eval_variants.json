@@ -1,0 +1,1087 @@
+{
+  "keywordGranularityAttribution": {
+    "keywordAnyStrictExactItem": 0.6548,
+    "keywordAnyRelaxedSubstring": 0.9881,
+    "keywordAnyTotal": 84,
+    "hardSlotAllPassExcludingKeyword": 0.8592,
+    "hardSlotCases": 71,
+    "allAssertionsPassStrictKeyword": 0.6917,
+    "allAssertionsPassRelaxedKeyword": 0.9083
+  },
+  "variantRetrieval": {
+    "rrf_both_filtered": {
+      "all": {
+        "hit5": 0.9,
+        "hit10": 0.925,
+        "mrr10": 0.8903,
+        "ndcg10": 0.7979,
+        "p10": 0.4233,
+        "returned": 8.75
+      },
+      "single_turn": {
+        "hit5": 0.93,
+        "hit10": 0.95,
+        "mrr10": 0.9167,
+        "ndcg10": 0.834,
+        "p10": 0.448,
+        "returned": 9.08
+      },
+      "multi_turn": {
+        "hit5": 0.75,
+        "hit10": 0.8,
+        "mrr10": 0.7583,
+        "ndcg10": 0.6172,
+        "p10": 0.3,
+        "returned": 7.1
+      }
+    },
+    "vector_intent_filtered": {
+      "all": {
+        "hit5": 0.9167,
+        "hit10": 0.9333,
+        "mrr10": 0.8906,
+        "ndcg10": 0.7883,
+        "p10": 0.4183,
+        "returned": 8.5583
+      },
+      "single_turn": {
+        "hit5": 0.94,
+        "hit10": 0.96,
+        "mrr10": 0.9217,
+        "ndcg10": 0.8288,
+        "p10": 0.442,
+        "returned": 8.86
+      },
+      "multi_turn": {
+        "hit5": 0.8,
+        "hit10": 0.8,
+        "mrr10": 0.735,
+        "ndcg10": 0.5857,
+        "p10": 0.3,
+        "returned": 7.05
+      }
+    },
+    "rrf_filtered_vector_fallback": {
+      "all": {
+        "hit5": 0.9,
+        "hit10": 0.925,
+        "mrr10": 0.8903,
+        "ndcg10": 0.7979,
+        "p10": 0.4233,
+        "returned": 8.75
+      },
+      "single_turn": {
+        "hit5": 0.93,
+        "hit10": 0.95,
+        "mrr10": 0.9167,
+        "ndcg10": 0.834,
+        "p10": 0.448,
+        "returned": 9.08
+      },
+      "multi_turn": {
+        "hit5": 0.75,
+        "hit10": 0.8,
+        "mrr10": 0.7583,
+        "ndcg10": 0.6172,
+        "p10": 0.3,
+        "returned": 7.1
+      }
+    }
+  },
+  "baselineReference": {
+    "keyword_es_raw": {
+      "hit5": 0.6167,
+      "hit10": 0.6167,
+      "mrr10": 0.5864,
+      "ndcg10": 0.5373,
+      "p10": 0.2283,
+      "returned": 4.45
+    },
+    "vector_only": {
+      "hit5": 0.8667,
+      "hit10": 0.9417,
+      "mrr10": 0.791,
+      "ndcg10": 0.6975,
+      "p10": 0.3617,
+      "returned": 9.9667
+    },
+    "vector_only_context_query": {
+      "hit5": 0.925,
+      "hit10": 0.9917,
+      "mrr10": 0.8417,
+      "ndcg10": 0.7492,
+      "p10": 0.3842,
+      "returned": 10.0
+    },
+    "intent_es_llm": {
+      "hit5": 0.6167,
+      "hit10": 0.6167,
+      "mrr10": 0.6125,
+      "ndcg10": 0.5489,
+      "p10": 0.2333,
+      "returned": 4.2083
+    },
+    "intent_es_rule": {
+      "hit5": 0.625,
+      "hit10": 0.625,
+      "mrr10": 0.6139,
+      "ndcg10": 0.5534,
+      "p10": 0.2325,
+      "returned": 4.225
+    },
+    "rrf_prod_page": {
+      "hit5": 0.9,
+      "hit10": 0.925,
+      "mrr10": 0.8903,
+      "ndcg10": 0.7984,
+      "p10": 0.4233,
+      "returned": 8.75
+    },
+    "rrf_filtered_first": {
+      "hit5": 0.9,
+      "hit10": 0.925,
+      "mrr10": 0.8903,
+      "ndcg10": 0.7984,
+      "p10": 0.4233,
+      "returned": 8.75
+    }
+  },
+  "hardFilterDiagnostics": {
+    "intentEsLlmZeroResultCases": 37,
+    "intentEsRuleZeroResultCases": 37,
+    "llmFlavorTasteTagCases": 25,
+    "llmFlavorTasteTagEmptyResultCases": 4
+  },
+  "llmSlotFailures": {
+    "failedByField": {
+      "keywordAny": 29,
+      "minPrice": 2,
+      "maxPrice": 2,
+      "requireTaste": 5,
+      "windowId": 1
+    },
+    "totalByField": {
+      "keywordAny": 84,
+      "maxPrice": 47,
+      "minPrice": 14,
+      "requireTaste": 27,
+      "forbidExcludeTaste": 6,
+      "windowId": 3
+    },
+    "failedByCategory": {
+      "dish_name": {
+        "failed": 15,
+        "total": 28
+      },
+      "window_scope": {
+        "failed": 1,
+        "total": 14
+      },
+      "price_only": {
+        "failed": 2,
+        "total": 18
+      },
+      "taste_single": {
+        "failed": 4,
+        "total": 20
+      },
+      "combined": {
+        "failed": 12,
+        "total": 20
+      },
+      "multi_turn": {
+        "failed": 3,
+        "total": 20
+      }
+    },
+    "samples": [
+      {
+        "id": "Q001",
+        "category": "dish_name",
+        "query": "黄焖鸡米饭",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "黄焖鸡"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "黄焖鸡米饭"
+          ]
+        },
+        "keywordsActual": [
+          "黄焖鸡米饭"
+        ]
+      },
+      {
+        "id": "Q004",
+        "category": "dish_name",
+        "query": "韭菜鸡蛋水饺",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "水饺",
+            "韭菜"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "韭菜鸡蛋水饺"
+          ]
+        },
+        "keywordsActual": [
+          "韭菜鸡蛋水饺"
+        ]
+      },
+      {
+        "id": "Q007",
+        "category": "dish_name",
+        "query": "照烧鸡腿饭",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "照烧鸡腿"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "鸡腿饭",
+            "照烧"
+          ]
+        },
+        "keywordsActual": [
+          "鸡腿饭",
+          "照烧"
+        ]
+      },
+      {
+        "id": "Q009",
+        "category": "dish_name",
+        "query": "有没有红烧肉盖饭",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "红烧肉"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "红烧肉盖饭"
+          ]
+        },
+        "keywordsActual": [
+          "红烧肉盖饭"
+        ]
+      },
+      {
+        "id": "Q010",
+        "category": "dish_name",
+        "query": "红烧牛肉面多少钱的有哪些",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "牛肉面",
+            "面"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "红烧牛肉面"
+          ]
+        },
+        "keywordsActual": [
+          "红烧牛肉面"
+        ]
+      },
+      {
+        "id": "Q011",
+        "category": "dish_name",
+        "query": "鲜肉小馄饨",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "馄饨"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "鲜肉小馄饨"
+          ]
+        },
+        "keywordsActual": [
+          "鲜肉小馄饨"
+        ]
+      },
+      {
+        "id": "Q014",
+        "category": "dish_name",
+        "query": "梅菜扣肉饭",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "扣肉",
+            "梅菜扣肉饭"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "梅菜扣肉",
+            "饭"
+          ]
+        },
+        "keywordsActual": [
+          "梅菜扣肉",
+          "饭"
+        ]
+      },
+      {
+        "id": "Q015",
+        "category": "dish_name",
+        "query": "剁椒鱼块饭",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "剁椒鱼块",
+            "鱼"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "剁椒鱼块饭"
+          ]
+        },
+        "keywordsActual": [
+          "剁椒鱼块饭"
+        ]
+      },
+      {
+        "id": "Q016",
+        "category": "dish_name",
+        "query": "孜然鸡肉铁板饭",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "孜然鸡肉",
+            "铁板"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "鸡肉",
+            "铁板饭"
+          ]
+        },
+        "keywordsActual": [
+          "鸡肉",
+          "铁板饭"
+        ]
+      },
+      {
+        "id": "Q017",
+        "category": "dish_name",
+        "query": "香煎猪排饭",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "猪排",
+            "铁板"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "香煎猪排饭"
+          ]
+        },
+        "keywordsActual": [
+          "香煎猪排饭"
+        ]
+      },
+      {
+        "id": "Q019",
+        "category": "dish_name",
+        "query": "卤肉米粉",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "米粉",
+            "卤肉"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "卤肉米粉"
+          ]
+        },
+        "keywordsActual": [
+          "卤肉米粉"
+        ]
+      },
+      {
+        "id": "Q020",
+        "category": "dish_name",
+        "query": "麻婆豆腐盖饭",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "麻婆豆腐"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "麻婆豆腐盖饭"
+          ]
+        },
+        "keywordsActual": [
+          "麻婆豆腐盖饭"
+        ]
+      },
+      {
+        "id": "Q022",
+        "category": "dish_name",
+        "query": "芹菜牛肉水饺",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "芹菜牛肉",
+            "水饺"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "芹菜牛肉水饺"
+          ]
+        },
+        "keywordsActual": [
+          "芹菜牛肉水饺"
+        ]
+      },
+      {
+        "id": "Q024",
+        "category": "dish_name",
+        "query": "金枪鱼饭团",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "金枪鱼",
+            "饭团"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "金枪鱼饭团"
+          ]
+        },
+        "keywordsActual": [
+          "金枪鱼饭团"
+        ]
+      },
+      {
+        "id": "Q027",
+        "category": "dish_name",
+        "query": "咖喱鸡肉饭",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "咖喱鸡肉",
+            "咖喱"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "咖喱鸡肉饭"
+          ]
+        },
+        "keywordsActual": [
+          "咖喱鸡肉饭"
+        ]
+      },
+      {
+        "id": "Q041",
+        "category": "window_scope",
+        "query": "面食类有哪些",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "面"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "面食"
+          ]
+        },
+        "keywordsActual": [
+          "面食"
+        ]
+      },
+      {
+        "id": "Q050",
+        "category": "price_only",
+        "query": "超过20元的大餐",
+        "context": [],
+        "failedFields": [
+          "minPrice"
+        ],
+        "expected": {
+          "minPrice": 20
+        },
+        "actual": {
+          "minPrice": null
+        },
+        "keywordsActual": [
+          "大餐"
+        ]
+      },
+      {
+        "id": "Q051",
+        "category": "price_only",
+        "query": "十五块以内的午餐",
+        "context": [],
+        "failedFields": [
+          "maxPrice"
+        ],
+        "expected": {
+          "maxPrice": 15
+        },
+        "actual": {
+          "maxPrice": null
+        },
+        "keywordsActual": [
+          "午餐"
+        ]
+      },
+      {
+        "id": "Q073",
+        "category": "taste_single",
+        "query": "无糖的热豆浆",
+        "context": [],
+        "failedFields": [
+          "requireTaste"
+        ],
+        "expected": {
+          "requireTaste": [
+            "SUGAR:NONE",
+            "TEMP:HOT"
+          ]
+        },
+        "actual": {
+          "requireTaste": []
+        },
+        "keywordsActual": [
+          "豆浆"
+        ]
+      },
+      {
+        "id": "Q076",
+        "category": "taste_single",
+        "query": "少辣米粉",
+        "context": [],
+        "failedFields": [
+          "requireTaste"
+        ],
+        "expected": {
+          "requireTaste": [
+            "SPICE:LIGHT"
+          ]
+        },
+        "actual": {
+          "requireTaste": [
+            "SPICE:NONE"
+          ]
+        },
+        "keywordsActual": [
+          "米粉"
+        ]
+      },
+      {
+        "id": "Q077",
+        "category": "taste_single",
+        "query": "咖喱味的饭",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "咖喱"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "咖喱味"
+          ]
+        },
+        "keywordsActual": [
+          "咖喱味"
+        ]
+      },
+      {
+        "id": "Q079",
+        "category": "taste_single",
+        "query": "不辣也不油的清淡晚餐",
+        "context": [],
+        "failedFields": [
+          "requireTaste"
+        ],
+        "expected": {
+          "requireTaste": [
+            "SPICE:NONE"
+          ]
+        },
+        "actual": {
+          "requireTaste": [
+            "FLAVOR:LIGHT"
+          ]
+        },
+        "keywordsActual": [
+          "清淡"
+        ]
+      },
+      {
+        "id": "Q081",
+        "category": "combined",
+        "query": "15块以内不辣的鸡肉",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "鸡"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "鸡肉",
+            "不辣"
+          ]
+        },
+        "keywordsActual": [
+          "鸡肉",
+          "不辣"
+        ]
+      },
+      {
+        "id": "Q082",
+        "category": "combined",
+        "query": "12元以下清淡的面条",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "面"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "面条",
+            "清淡"
+          ]
+        },
+        "keywordsActual": [
+          "面条",
+          "清淡"
+        ]
+      },
+      {
+        "id": "Q087",
+        "category": "combined",
+        "query": "10到20块不辣的鸡肉饭",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "鸡"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "鸡肉饭",
+            "不辣"
+          ]
+        },
+        "keywordsActual": [
+          "鸡肉饭",
+          "不辣"
+        ]
+      },
+      {
+        "id": "Q088",
+        "category": "combined",
+        "query": "20块以上想吃牛肉",
+        "context": [],
+        "failedFields": [
+          "minPrice"
+        ],
+        "expected": {
+          "minPrice": 20
+        },
+        "actual": {
+          "minPrice": null
+        },
+        "keywordsActual": [
+          "牛肉"
+        ]
+      },
+      {
+        "id": "Q091",
+        "category": "combined",
+        "query": "不辣的轻食简餐推荐",
+        "context": [],
+        "failedFields": [
+          "requireTaste",
+          "keywordAny"
+        ],
+        "expected": {
+          "requireTaste": [
+            "SPICE:NONE"
+          ],
+          "keywordAny": [
+            "轻食"
+          ]
+        },
+        "actual": {
+          "requireTaste": [
+            "FLAVOR:LIGHT"
+          ],
+          "keywordAny": [
+            "轻食简餐"
+          ]
+        },
+        "keywordsActual": [
+          "轻食简餐"
+        ]
+      },
+      {
+        "id": "Q094",
+        "category": "combined",
+        "query": "不超16元的番茄鸡蛋类",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "番茄"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "番茄鸡蛋"
+          ]
+        },
+        "keywordsActual": [
+          "番茄鸡蛋"
+        ]
+      },
+      {
+        "id": "Q095",
+        "category": "combined",
+        "query": "清淡不辣的面条",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "面"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "面条",
+            "清淡",
+            "不辣"
+          ]
+        },
+        "keywordsActual": [
+          "面条",
+          "清淡",
+          "不辣"
+        ]
+      },
+      {
+        "id": "Q096",
+        "category": "combined",
+        "query": "特辣的面条15元以内",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "面"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "面条",
+            "特辣"
+          ]
+        },
+        "keywordsActual": [
+          "面条",
+          "特辣"
+        ]
+      },
+      {
+        "id": "Q097",
+        "category": "combined",
+        "query": "22块以内的铁板饭",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "铁板"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "铁板饭"
+          ]
+        },
+        "keywordsActual": [
+          "铁板饭"
+        ]
+      },
+      {
+        "id": "Q098",
+        "category": "combined",
+        "query": "20块以内清淡简餐",
+        "context": [],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "简餐",
+            "轻食"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "清淡简餐"
+          ]
+        },
+        "keywordsActual": [
+          "清淡简餐"
+        ]
+      },
+      {
+        "id": "Q099",
+        "category": "combined",
+        "query": "15元以内不加糖的饮品",
+        "context": [],
+        "failedFields": [
+          "requireTaste"
+        ],
+        "expected": {
+          "requireTaste": [
+            "SUGAR:NONE"
+          ]
+        },
+        "actual": {
+          "requireTaste": []
+        },
+        "keywordsActual": [
+          "饮品"
+        ]
+      },
+      {
+        "id": "Q100",
+        "category": "combined",
+        "query": "3号窗口15块以内不辣的",
+        "context": [],
+        "failedFields": [
+          "windowId"
+        ],
+        "expected": {
+          "windowId": 3
+        },
+        "actual": {
+          "windowId": null
+        },
+        "keywordsActual": [
+          "不辣"
+        ]
+      },
+      {
+        "id": "M005",
+        "category": "multi_turn",
+        "query": "15块以内的",
+        "context": [
+          {
+            "query": "不辣的牛肉面",
+            "intent": {
+              "keywords": [
+                "牛肉面",
+                "不辣"
+              ],
+              "minPrice": null,
+              "maxPrice": null,
+              "tasteTags": [
+                "SPICE:NONE"
+              ],
+              "excludeTasteTags": [],
+              "windowId": null,
+              "categoryId": null
+            }
+          }
+        ],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "面",
+            "牛肉"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "牛肉面",
+            "不辣"
+          ]
+        },
+        "keywordsActual": [
+          "牛肉面",
+          "不辣"
+        ]
+      },
+      {
+        "id": "M014",
+        "category": "multi_turn",
+        "query": "15块以内不辣的",
+        "context": [
+          {
+            "query": "想吃牛肉粉",
+            "intent": {
+              "keywords": [
+                "牛肉粉"
+              ],
+              "minPrice": null,
+              "maxPrice": null,
+              "tasteTags": [],
+              "excludeTasteTags": [],
+              "windowId": null,
+              "categoryId": null
+            }
+          }
+        ],
+        "failedFields": [
+          "keywordAny"
+        ],
+        "expected": {
+          "keywordAny": [
+            "粉",
+            "牛肉"
+          ]
+        },
+        "actual": {
+          "keywordAny": [
+            "牛肉粉"
+          ]
+        },
+        "keywordsActual": [
+          "牛肉粉"
+        ]
+      },
+      {
+        "id": "M019",
+        "category": "multi_turn",
+        "query": "预算加到16块",
+        "context": [
+          {
+            "query": "12块以内的酸辣粉",
+            "intent": {
+              "keywords": [
+                "酸辣粉"
+              ],
+              "minPrice": null,
+              "maxPrice": 12,
+              "tasteTags": [],
+              "excludeTasteTags": [],
+              "windowId": null,
+              "categoryId": null
+            }
+          }
+        ],
+        "failedFields": [
+          "maxPrice",
+          "keywordAny"
+        ],
+        "expected": {
+          "maxPrice": 16,
+          "keywordAny": [
+            "粉",
+            "酸辣"
+          ]
+        },
+        "actual": {
+          "maxPrice": null,
+          "keywordAny": [
+            "酸辣粉"
+          ]
+        },
+        "keywordsActual": [
+          "酸辣粉"
+        ]
+      }
+    ]
+  }
+}

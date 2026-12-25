@@ -74,6 +74,15 @@ public class SearchHybridProperties {
         private boolean tasteFilterEnabled = true;
 
         /**
+         * 口味标签索引覆盖探测缓存时长（秒），默认 60。
+         *
+         * <p>覆盖探测用于判断某个包含类口味标签在索引中是否真有文档；无覆盖标签会被降级为
+         * 软排序（{@code should} 加权）而不是硬过滤，避免候选池被清空。探测结果按标签缓存，
+         * 避免每次检索都访问 ES；索引重建切换别名后最多滞后该时长生效。设为 0 表示不缓存。</p>
+         */
+        private int tasteCoverageCacheSeconds = 60;
+
+        /**
          * 向量候选数量。实际取值会被夹取到 AI 服务允许的上限，避免请求被拒绝。
          */
         private int vectorTopK = 20;
@@ -165,6 +174,24 @@ public class SearchHybridProperties {
          */
         public void setTasteFilterEnabled(boolean tasteFilterEnabled) {
             this.tasteFilterEnabled = tasteFilterEnabled;
+        }
+
+        /**
+         * 获取口味标签索引覆盖探测缓存时长。
+         *
+         * @return 缓存时长（秒），0 表示不缓存
+         */
+        public int getTasteCoverageCacheSeconds() {
+            return tasteCoverageCacheSeconds;
+        }
+
+        /**
+         * 设置口味标签索引覆盖探测缓存时长。
+         *
+         * @param tasteCoverageCacheSeconds 缓存时长（秒），0 表示不缓存
+         */
+        public void setTasteCoverageCacheSeconds(int tasteCoverageCacheSeconds) {
+            this.tasteCoverageCacheSeconds = tasteCoverageCacheSeconds;
         }
 
         /**

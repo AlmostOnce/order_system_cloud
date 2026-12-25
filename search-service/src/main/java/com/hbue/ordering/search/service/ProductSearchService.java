@@ -4,7 +4,9 @@ import com.hbue.ordering.product.api.dto.SearchIntent;
 import com.hbue.ordering.search.vo.ProductSearchPageVO;
 import com.hbue.ordering.search.vo.ProductSearchResultVO;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 菜品搜索业务边界，供 HTTP 控制器和消息消费者共同调用。
@@ -32,6 +34,23 @@ public interface ProductSearchService {
      */
     List<ProductSearchResultVO> searchCandidates(String keyword, SearchIntent intent, Long restaurantId,
                                                  Long windowId, Long categoryId, int poolSize);
+
+    /**
+     * 检测给定口味标签在当前搜索索引中的覆盖情况。
+     *
+     * <p>背景：口味硬过滤依赖索引文档的 {@code tasteTags} 字段，而规格数据并不保证每个
+     * 口味维度都有映射来源（例如当前规格组无法推导出任何 {@code FLAVOR:*} 标签，索引中
+     * 这些标签覆盖为 0）。若仍按硬过滤下推，候选池会被直接清空。调用方据此把无覆盖标签
+     * 降级为软排序（仅影响打分），并在实时回查阶段同步跳过，避免误杀全部结果。</p>
+     *
+     * <p>实现约束：只检查标签是否存在任意索引文档中（全局覆盖，不按当前窗口/餐厅缩小范围），
+     * 以免把「该窗口确实没有符合菜品」误判为无覆盖；空集合不访问 ES；探测失败时返回空集合
+     * （全部按无覆盖降级），探测失败绝不能阻断检索主链路。</p>
+     *
+     * @param tasteTags 需要检测的包含类口味标签（如 {@code SPICE:NONE}），可为空
+     * @return 索引中确有文档覆盖的标签子集，永不为 null
+     */
+    Set<String> resolveCoveredTasteTags(Collection<String> tasteTags);
 
     /**
      * 判断窗口在当前索引中是否仍有可售菜品。

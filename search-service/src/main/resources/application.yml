@@ -69,7 +69,10 @@ search:
     intent-enabled: ${SEARCH_HYBRID_INTENT_ENABLED:true}
     # 口味标签硬过滤开关：默认开启。包含过滤用 tasteTags（全部可选口味），排除过滤只用 mandatoryTasteTags（固定口味，无法通过换规格避开）。
     # 开启前必须已按新映射全量重建索引（含 mandatoryTasteTags 字段）并切换别名；旧索引缺字段会把包含过滤结果清空。
+    # 索引中无文档覆盖的包含标签会自动降级为 should 加权软过滤（不清空候选池），实时回查同步跳过该标签。
     taste-filter-enabled: ${SEARCH_HYBRID_TASTE_FILTER_ENABLED:true}
+    # 口味标签索引覆盖探测结果缓存时长（秒）；设为 0 表示每次请求实时探测。
+    taste-coverage-cache-seconds: ${SEARCH_HYBRID_TASTE_COVERAGE_CACHE_SECONDS:60}
     # 向量候选数量；实际取值会被夹取到 AI 服务允许的上限。
     vector-top-k: ${SEARCH_HYBRID_VECTOR_TOP_K:20}
     # RRF 平滑常数，越大越弱化名次差异。

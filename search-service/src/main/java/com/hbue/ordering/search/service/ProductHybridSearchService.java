@@ -1,6 +1,9 @@
 package com.hbue.ordering.search.service;
 
+import com.hbue.ordering.product.api.dto.SearchContextTurn;
 import com.hbue.ordering.search.vo.ProductSearchPageVO;
+
+import java.util.List;
 
 /**
  * 语义混合检索业务边界。
@@ -31,4 +34,24 @@ public interface ProductHybridSearchService {
      */
     ProductSearchPageVO search(String keyword, String naturalQuery, Long restaurantId, Long windowId,
                                 Long categoryId, int page, int size, String authorization);
+
+    /**
+     * 带多轮上下文的混合搜索：本轮追问与最近历史查询合并意图后召回。
+     *
+     * @param keyword        显式关键词，可为空
+     * @param naturalQuery   本轮自然语言追问，可为空
+     * @param restaurantId   餐厅范围，可为空
+     * @param windowId       显式窗口范围，可为空
+     * @param categoryId     显式分类范围，可为空
+     * @param page           页码，从 1 开始
+     * @param size           每页条数
+     * @param authorization  当前请求的 Authorization 头原文
+     * @param context        最近多轮搜索上下文（最多 3 轮），可为空
+     * @return 搜索分页结果
+     */
+    default ProductSearchPageVO search(String keyword, String naturalQuery, Long restaurantId, Long windowId,
+                                       Long categoryId, int page, int size, String authorization,
+                                       List<SearchContextTurn> context) {
+        return search(keyword, naturalQuery, restaurantId, windowId, categoryId, page, size, authorization);
+    }
 }

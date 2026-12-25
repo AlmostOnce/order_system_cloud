@@ -4,6 +4,7 @@ import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.product.api.dto.ProductSearchDocument;
+import com.hbue.ordering.product.api.dto.SearchContextTurn;
 import com.hbue.ordering.product.api.dto.SearchIntent;
 import com.hbue.ordering.search.client.AiMenuVectorClient;
 import com.hbue.ordering.search.config.SearchHybridProperties;
@@ -14,14 +15,17 @@ import com.hbue.ordering.search.vo.ProductSearchResultVO;
 import com.hbue.ordering.search.vo.SearchMode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -278,6 +282,7 @@ class ProductHybridSearchServiceImplTest {
                 List.of("SPICE:NONE"), List.of("SPICE:HOT"), null, null);
         when(intentResolver.resolve("Bearer t", "不辣"))
                 .thenReturn(new SearchIntentResolver.ResolvedIntent(intent, false, "CACHE_MISS"));
+        when(searchService.resolveCoveredTasteTags(anyCollection())).thenReturn(Set.of("SPICE:NONE"));
         when(searchService.searchCandidates(anyString(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(List.of(candidate(1L, 10L, "可调辣度菜", "15.00"),
                         candidate(2L, 10L, "清蒸菜", "12.00"),
@@ -302,6 +307,70 @@ class ProductHybridSearchServiceImplTest {
     }
 
     /**
+     * 索引中无覆盖的包含口味标签降级为软过滤：实时回查同步跳过该标签，不再把向量候选清空。
+     */
+    @Test
+    void degradesUncoveredTasteTagToSoftFilterOnRecheck() {
+        properties.getHybrid().setEnabled(true);
+        properties.getHybrid().setIntentEnabled(true);
+        properties.getHybrid().setTasteFilterEnabled(true);
+        SearchIntent intent = new SearchIntent(List.of(), null, null,
+                List.of("FLAVOR:GARLIC"), List.of(), null, null);
+        when(intentResolver.resolve("Bearer t", "蒜香"))
+                .thenReturn(new SearchIntentResolver.ResolvedIntent(intent, false, "CACHE_MISS"));
+        // 索引中没有任何文档携带 FLAVOR:GARLIC，覆盖检测返回空集合，硬过滤降级为软过滤。
+        when(searchService.resolveCoveredTasteTags(anyCollection())).thenReturn(Set.of());
+        when(searchService.searchCandidates(anyString(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(List.of(candidate(1L, 10L, "白切鸡", "15.00")));
+        when(vectors.search(anyString(), any(AiMenuVectorClient.Query.class)))
+                .thenReturn(ApiResponse.success(new AiMenuVectorClient.HitPage(List.of())));
+        when(lookup.load(10L, 1L)).thenReturn(new ProductSearchDocument(
+                1L, 2L, 10L, 20L, "食堂", "一楼", "窗口", "主食", "白切鸡", "", "", new BigDecimal("15.00"), 1,
+                List.of(), List.of()));
+
+        ProductSearchPageVO result = service.search(null, "蒜香", null, null, null, 1, 20, "Bearer t");
+
+        assertEquals(1, result.items().size());
+        assertEquals(1L, result.items().getFirst().productId());
+    }
+
+    /**
+     * 先过滤再分页：被下架/超价过滤的候选不会让当前页缩水，后续候选前移补位。
+     */
+    @Test
+    void backfillsFilteredCandidatesBeforePaging() {
+        properties.getHybrid().setEnabled(true);
+        properties.getHybrid().setIntentEnabled(true);
+        SearchIntent intent = new SearchIntent(List.of(), null, new BigDecimal("15.00"),
+                List.of(), List.of(), null, null);
+        when(intentResolver.resolve("Bearer t", "十五块以内"))
+                .thenReturn(new SearchIntentResolver.ResolvedIntent(intent, false, "CACHE_MISS"));
+        when(searchService.searchCandidates(anyString(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(List.of(candidate(1L, 10L, "已下架", "10.00"),
+                        candidate(2L, 10L, "超价菜", "18.00"),
+                        candidate(3L, 10L, "米饭", "12.00"),
+                        candidate(4L, 10L, "面条", "11.00"),
+                        candidate(5L, 10L, "馒头", "9.00")));
+        when(vectors.search(anyString(), any(AiMenuVectorClient.Query.class)))
+                .thenReturn(ApiResponse.success(new AiMenuVectorClient.HitPage(List.of())));
+        when(lookup.load(10L, 1L)).thenReturn(null);
+        when(lookup.load(10L, 2L)).thenReturn(document(2L, 10L, 20L, "超价菜", "18.00"));
+        when(lookup.load(10L, 3L)).thenReturn(document(3L, 10L, 20L, "米饭", "12.00"));
+        when(lookup.load(10L, 4L)).thenReturn(document(4L, 10L, 20L, "面条", "11.00"));
+        when(lookup.load(10L, 5L)).thenReturn(document(5L, 10L, 20L, "馒头", "9.00"));
+
+        ProductSearchPageVO first = service.search(null, "十五块以内", null, null, null, 1, 2, "Bearer t");
+        ProductSearchPageVO second = service.search(null, "十五块以内", null, null, null, 2, 2, "Bearer t");
+
+        assertEquals(2, first.items().size());
+        assertEquals(3L, first.items().get(0).productId());
+        assertEquals(4L, first.items().get(1).productId());
+        // 第 2 页由第 5 条候选前移补位，不会因前两条被过滤而出现空页。
+        assertEquals(1, second.items().size());
+        assertEquals(5L, second.items().getFirst().productId());
+    }
+
+    /**
      * 翻页超出融合候选池时返回空页并保持候选总数与检索模式，不再切换成无过滤的 ES 普通分页。
      */
     @Test
@@ -321,6 +390,36 @@ class ProductHybridSearchServiceImplTest {
         assertEquals(SearchMode.HYBRID, beyond.searchMode());
         assertTrue(beyond.items().isEmpty());
         verify(searchService, never()).search(anyString(), any(), any(), any(), anyInt(), anyInt());
+    }
+
+    /**
+     * 多轮追问只输入「再便宜点」时，关键词路用合并后的历史菜名关键词检索，向量路用上下文改写句召回。
+     */
+    @Test
+    void usesMergedKeywordsAndRewrittenQueryForFollowUp() {
+        properties.getHybrid().setIntentEnabled(true);
+        properties.getHybrid().setEnabled(true);
+        List<SearchContextTurn> context = List.of(new SearchContextTurn("15块以内不辣的鸡肉",
+                new SearchIntent(List.of("鸡肉", "不辣"), null, new BigDecimal("15"),
+                        List.of("SPICE:NONE"), List.of(), null, null)));
+        SearchIntent mergedIntent = new SearchIntent(List.of("鸡肉", "不辣"), null, new BigDecimal("15.00"),
+                List.of("SPICE:NONE"), List.of(), null, null);
+        when(intentResolver.resolve(eq("Bearer t"), eq("再便宜点"), any()))
+                .thenReturn(new SearchIntentResolver.ResolvedIntent(mergedIntent, false, "CACHE_MISS",
+                        "15块以内不辣的鸡肉 再便宜点"));
+        when(searchService.searchCandidates(anyString(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(List.of(candidate(1L, 10L, "白切鸡", "12.00")));
+        when(vectors.search(anyString(), any(AiMenuVectorClient.Query.class)))
+                .thenReturn(ApiResponse.success(new AiMenuVectorClient.HitPage(List.of())));
+        when(lookup.load(10L, 1L)).thenReturn(document(1L, 10L, 20L, "白切鸡", "12.00"));
+
+        service.search(null, "再便宜点", null, null, null, 1, 20, "Bearer t", context);
+
+        verify(searchService).searchCandidates(eq("鸡肉 不辣"), eq(mergedIntent), isNull(), isNull(), isNull(), anyInt());
+        ArgumentCaptor<AiMenuVectorClient.Query> vectorCaptor =
+                ArgumentCaptor.forClass(AiMenuVectorClient.Query.class);
+        verify(vectors).search(eq("Bearer t"), vectorCaptor.capture());
+        assertEquals("15块以内不辣的鸡肉 再便宜点", vectorCaptor.getValue().query());
     }
 
     /**

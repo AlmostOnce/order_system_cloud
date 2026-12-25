@@ -61,28 +61,66 @@ class ProductSearchServiceImplTasteQueryTest {
     }
 
     /**
-     * 捕获搜索候选查询的 DSL 文本。
+     * 索引中无覆盖的包含标签降级为软过滤：不出现在 filter 的 terms 条件里，而是作为 should 加权项；
+     * 排除条件仍按 mandatoryTasteTags 硬过滤，不受覆盖情况影响。
+     */
+    @Test
+    void uncoveredTasteTagDegradesToSoftShouldInsteadOfHardFilter() {
+        String source = captureQueryWithCoverage(true,
+                new SearchIntent(List.of(), null, null,
+                        List.of("FLAVOR:GARLIC"), List.of("SPICE:HOT"), null, null), false);
+        assertFalse(source.contains("{\"terms\":{\"tasteTags\":[\"FLAVOR:GARLIC\"]}}"),
+                "无覆盖标签不应作为硬过滤下推：" + source);
+        assertTrue(source.contains("{\"term\":{\"tasteTags\":{\"value\":\"FLAVOR:GARLIC\",\"boost\":2.0}}}"),
+                "无覆盖标签应降级为 should 加权：" + source);
+        assertTrue(source.contains(
+                        "{\"bool\":{\"must_not\":[{\"terms\":{\"mandatoryTasteTags\":[\"SPICE:HOT\"]}}]}}"),
+                "排除条件仍应硬过滤：" + source);
+    }
+
+    /**
+     * 捕获搜索候选查询的 DSL 文本（索引覆盖探测返回命中，所有包含标签按有覆盖处理）。
      *
      * @param tasteFilterEnabled 口味硬过滤开关
      * @return 查询 DSL
      */
-    @SuppressWarnings("unchecked")
     private String captureQuery(boolean tasteFilterEnabled) {
+        SearchIntent intent = new SearchIntent(List.of("不辣"), null, null,
+                List.of("SPICE:NONE"), List.of("SPICE:HOT"), null, null);
+        return captureQueryWithCoverage(tasteFilterEnabled, intent, true);
+    }
+
+    /**
+     * 捕获搜索候选查询的 DSL 文本，可指定覆盖探测结果。
+     *
+     * @param tasteFilterEnabled 口味硬过滤开关
+     * @param intent            检索意图
+     * @param covered           索引覆盖探测是否命中
+     * @return 主查询（非探测查询）的 DSL
+     */
+    @SuppressWarnings("unchecked")
+    private String captureQueryWithCoverage(boolean tasteFilterEnabled, SearchIntent intent, boolean covered) {
         ElasticsearchOperations elasticsearch = mock(ElasticsearchOperations.class);
-        SearchHits<MenuProductDocument> hits = mock(SearchHits.class);
-        when(hits.getSearchHits()).thenReturn(List.of());
-        ArgumentCaptor<Query> captor = ArgumentCaptor.forClass(Query.class);
-        when(elasticsearch.search(captor.capture(), eq(MenuProductDocument.class))).thenReturn(hits);
+        SearchHits<MenuProductDocument> probeHits = mock(SearchHits.class);
+        when(probeHits.getTotalHits()).thenReturn(covered ? 1L : 0L);
+        SearchHits<MenuProductDocument> mainHits = mock(SearchHits.class);
+        when(mainHits.getSearchHits()).thenReturn(List.of());
+        // 第一次 search 是口味覆盖探测（size=1），第二次才是主查询。
+        when(elasticsearch.search(any(Query.class), eq(MenuProductDocument.class)))
+                .thenReturn(probeHits, mainHits);
         SearchHybridProperties properties = new SearchHybridProperties();
         properties.getHybrid().setTasteFilterEnabled(tasteFilterEnabled);
         ProductSearchServiceImpl service = new ProductSearchServiceImpl(elasticsearch,
                 mock(ProductSearchSourceClient.class), mock(SearchIndexLock.class), mock(SearchIndexManager.class),
                 JsonMapper.builder().build(), mock(RedisOperationsService.class), properties, "token");
-        SearchIntent intent = new SearchIntent(List.of("不辣"), null, null,
-                List.of("SPICE:NONE"), List.of("SPICE:HOT"), null, null);
 
         service.searchCandidates("不辣", intent, null, null, null, 10);
 
-        return ((StringQuery) captor.getValue()).getSource();
+        ArgumentCaptor<Query> captor = ArgumentCaptor.forClass(Query.class);
+        org.mockito.Mockito.verify(elasticsearch, org.mockito.Mockito.atLeastOnce())
+                .search(captor.capture(), eq(MenuProductDocument.class));
+        List<Query> queries = captor.getAllValues();
+        Query mainQuery = queries.get(queries.size() - 1);
+        return ((StringQuery) mainQuery).getSource();
     }
 }

@@ -17,6 +17,8 @@ import com.hbue.ordering.search.support.SearchIndexManager;
 import com.hbue.ordering.search.vo.ProductSearchPageVO;
 import com.hbue.ordering.search.vo.ProductSearchResultVO;
 import com.hbue.ordering.search.vo.SearchMode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
@@ -31,12 +33,17 @@ import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 商品搜索查询、窗口索引刷新与全量重建。
  */
 @Service
 public class ProductSearchServiceImpl implements ProductSearchService {
+    /** 日志对象：只记录覆盖探测失败等异常类型，不记录用户查询内容。 */
+    private static final Logger log = LoggerFactory.getLogger(ProductSearchServiceImpl.class);
+    /** 口味覆盖缓存条目上限：超过后整体清空，避免标签值无限增长导致内存膨胀。 */
+    private static final int TASTE_COVERAGE_CACHE_MAX_SIZE = 512;
     /** 联想候选数量上限：与接口参数约束保持一致，防止一次拉取过多文档。 */
     private static final int SUGGEST_MAX_LIMIT = 20;
     /** 去重前的候选抓取倍数：同一菜名可能出现在多个档口，多取一些保证去重后仍有足够条数。 */
@@ -75,6 +82,24 @@ public class ProductSearchServiceImpl implements ProductSearchService {
     private final SearchHybridProperties properties;
 
     /**
+     * 口味标签覆盖探测结果缓存，键为口味编码（如 {@code SPICE:NONE}），值为覆盖标记与过期时间。
+     *
+     * <p>缓存只存「该标签在索引中是否有文档」这一布尔事实，不存用户数据；TTL 由
+     * {@code search.hybrid.taste-coverage-cache-seconds} 控制，索引重建切换别名后最多滞后一个 TTL。
+     * 仅缓存探测成功的结果，ES 探测异常不写入缓存，避免一次抖动让降级状态持续整个 TTL。</p>
+     */
+    private final Map<String, CachedCoverage> tasteCoverageCache = new ConcurrentHashMap<>();
+
+    /**
+     * 口味覆盖缓存条目。
+     *
+     * @param covered        索引中是否已有文档携带该标签
+     * @param expireAtMillis 过期时间戳（毫秒）
+     */
+    private record CachedCoverage(boolean covered, long expireAtMillis) {
+    }
+
+    /**
      * 创建搜索服务实现。
      *
      * @param elasticsearch ES 操作组件
@@ -101,7 +126,7 @@ public class ProductSearchServiceImpl implements ProductSearchService {
     }
 
     public ProductSearchPageVO search(String keyword, Long restaurantId, Long windowId, Long categoryId, int page, int size) {
-        StringQuery request = new StringQuery(buildQuery(keyword, null, restaurantId, windowId, categoryId));
+        StringQuery request = new StringQuery(buildQuery(keyword, null, restaurantId, windowId, categoryId, Set.of()));
         request.setPageable(PageRequest.of(page - 1, size));
         SearchHits<MenuProductDocument> hits = elasticsearch.search(request, MenuProductDocument.class);
         List<ProductSearchResultVO> results = hits.getSearchHits().stream()
@@ -117,11 +142,77 @@ public class ProductSearchServiceImpl implements ProductSearchService {
     public List<ProductSearchResultVO> searchCandidates(String keyword, SearchIntent intent,
                                                          Long restaurantId, Long windowId, Long categoryId,
                                                          int poolSize) {
-        StringQuery request = new StringQuery(buildQuery(keyword, intent, restaurantId, windowId, categoryId));
+        // 先探测包含类口味标签的索引覆盖：无覆盖标签在 DSL 中降级为软排序，避免硬过滤清空候选池。
+        // 口味硬过滤开关关闭时 DSL 不会使用口味条件，跳过探测以免产生无意义的 ES 调用。
+        Set<String> coveredTasteTags = intent == null || !properties.getHybrid().isTasteFilterEnabled()
+                ? Set.of() : resolveCoveredTasteTags(intent.tasteTags());
+        StringQuery request = new StringQuery(
+                buildQuery(keyword, intent, restaurantId, windowId, categoryId, coveredTasteTags));
         // 候选池不分页：融合前先取回足够多的候选，融合后再按页切片。
         request.setPageable(PageRequest.of(0, Math.max(1, poolSize)));
         SearchHits<MenuProductDocument> hits = elasticsearch.search(request, MenuProductDocument.class);
         return hits.getSearchHits().stream().map(SearchHit::getContent).map(this::toResult).toList();
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>逐标签做一次存在性探测（{@code size=1} 的 term 查询），命中结果按标签缓存，TTL 内不重复访问 ES。
+     * 典型请求只有 1~2 个包含标签，探测开销远小于硬过滤清空结果带来的召回损失。</p>
+     */
+    @Override
+    public Set<String> resolveCoveredTasteTags(Collection<String> tasteTags) {
+        if (tasteTags == null || tasteTags.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> covered = new LinkedHashSet<>();
+        for (String tag : tasteTags) {
+            if (tag == null || tag.isBlank()) {
+                continue;
+            }
+            if (isTasteTagCovered(tag)) {
+                covered.add(tag);
+            }
+        }
+        return Set.copyOf(covered);
+    }
+
+    /**
+     * 判断单个口味标签在索引的 {@code tasteTags} 字段中是否有任意文档覆盖。
+     *
+     * <p>先查短期缓存；未命中时用 {@code term} 过滤取 1 条文档判断存在性。探测异常按无覆盖返回且不写缓存，
+     * 让调用方降级为软过滤，同时不阻断本次检索；下一次请求会重新探测。</p>
+     *
+     * @param tag 受控口味编码
+     * @return 索引中存在携带该标签的文档时返回 true
+     */
+    private boolean isTasteTagCovered(String tag) {
+        long now = System.currentTimeMillis();
+        CachedCoverage cached = tasteCoverageCache.get(tag);
+        if (cached != null && cached.expireAtMillis() > now) {
+            return cached.covered();
+        }
+        boolean covered;
+        try {
+            StringQuery probe = new StringQuery(
+                    "{\"bool\":{\"filter\":[{\"term\":{\"tasteTags\":" + encode(tag) + "}}]}}");
+            probe.setPageable(PageRequest.of(0, 1));
+            SearchHits<MenuProductDocument> hits = elasticsearch.search(probe, MenuProductDocument.class);
+            covered = hits != null && hits.getTotalHits() > 0;
+        } catch (RuntimeException exception) {
+            // 覆盖探测只是辅助降级判断，ES 探测失败不能中断检索；不缓存失败结果，等待下次重试。
+            log.warn("口味标签索引覆盖探测失败，按无覆盖降级为软过滤，exceptionType={}",
+                    exception.getClass().getSimpleName());
+            return false;
+        }
+        int ttlSeconds = Math.max(0, properties.getHybrid().getTasteCoverageCacheSeconds());
+        if (ttlSeconds > 0) {
+            if (tasteCoverageCache.size() >= TASTE_COVERAGE_CACHE_MAX_SIZE) {
+                tasteCoverageCache.clear();
+            }
+            tasteCoverageCache.put(tag, new CachedCoverage(covered, now + ttlSeconds * 1000L));
+        }
+        return covered;
     }
 
     /**
@@ -165,27 +256,30 @@ public class ProductSearchServiceImpl implements ProductSearchService {
      * 构造 ES 查询 DSL。
      *
      * <p>结构固定为 {@code bool}：{@code must} 放主查询词（关键词匹配），{@code should}
-     * 放意图关键词（只提升相关度，不改变命中判定），{@code filter} 放范围、价格与口味条件。
-     * 所有业务值都经 JSON 序列化后拼入，数值条件由服务端校验过的数值直接生成，不接受
-     * 客户端原文。</p>
+     * 放意图关键词与无覆盖口味标签（只提升相关度，不改变命中判定），{@code filter} 放范围、价格与
+     * 有索引覆盖的口味条件。所有业务值都经 JSON 序列化后拼入，数值条件由服务端校验过的数值直接生成，
+     * 不接受客户端原文。</p>
      *
-     * @param keyword      主查询词
-     * @param intent       检索意图，可为空
-     * @param restaurantId 餐厅范围，可为空
-     * @param windowId     窗口范围，可为空
-     * @param categoryId   分类范围，可为空
+     * <p>口味降级规则：仅当 {@code coveredTasteTags} 包含某包含标签时才下推 {@code terms} 硬过滤；
+     * 索引中无文档覆盖的标签改为 {@code should} 中的 {@code term} 加权（软过滤），避免硬过滤把候选池
+     * 直接清空。排除类口味不受覆盖情况影响，始终按 {@code mandatoryTasteTags} 执行 {@code must_not}。</p>
+     *
+     * @param keyword          主查询词
+     * @param intent           检索意图，可为空
+     * @param restaurantId     餐厅范围，可为空
+     * @param windowId         窗口范围，可为空
+     * @param categoryId       分类范围，可为空
+     * @param coveredTasteTags 索引中确有覆盖的包含类口味标签集合，永不为 null
      * @return ES 查询 JSON
      */
     private String buildQuery(String keyword, SearchIntent intent, Long restaurantId, Long windowId,
-                               Long categoryId) {
+                               Long categoryId, Set<String> coveredTasteTags) {
         String q;
         try {
             q = json.writeValueAsString(keyword.trim());
         } catch (JacksonException ex) {
             throw new IllegalArgumentException("搜索词无法编码", ex);
         }
-        StringBuilder query = new StringBuilder("{\"bool\":{\"must\":[{\"multi_match\":{\"query\":")
-                .append(q).append(",\"type\":\"bool_prefix\",\"fields\":[\"productName\",\"productName._2gram\",\"productName._3gram\",\"description\",\"categoryName\",\"windowName\",\"restaurantName\"]}}]");
         // 意图关键词作为可选子句：只影响打分，用户没输入的关键词不会把无关菜品拉进来。
         List<String> should = new ArrayList<>();
         if (intent != null) {
@@ -199,10 +293,6 @@ public class ProductSearchServiceImpl implements ProductSearchService {
                 }
             }
         }
-        if (!should.isEmpty()) {
-            query.append(",\"should\":[").append(String.join(",", should)).append("]");
-        }
-        query.append(",\"filter\":[");
         List<String> filters = new ArrayList<>();
         if (restaurantId != null) filters.add("{\"term\":{\"restaurantId\":" + restaurantId + "}}");
         if (windowId != null) filters.add("{\"term\":{\"windowId\":" + windowId + "}}");
@@ -229,9 +319,16 @@ public class ProductSearchServiceImpl implements ProductSearchService {
             // 口味硬过滤依赖索引里的 tasteTags / mandatoryTasteTags 字段；字段尚未重建时开关关闭，
             // 不能用不存在的字段假装支持硬过滤。包含过滤用全部可选口味，排除过滤只用固定口味，
             // 避免把「可选不辣/微辣」的菜品因含辣味选项而误杀。
-            if (properties.getHybrid().isTasteFilterEnabled() && intent != null) {
+            if (properties.getHybrid().isTasteFilterEnabled()) {
                 for (String tag : intent.tasteTags()) {
-                    filters.add("{\"terms\":{\"tasteTags\":[" + encode(tag) + "]}}");
+                    String encoded = encode(tag);
+                    if (coveredTasteTags.contains(tag)) {
+                        filters.add("{\"terms\":{\"tasteTags\":[" + encoded + "]}}");
+                    } else {
+                        // 索引中该标签无任何文档覆盖：硬过滤必然清空候选，降级为 should 加权软过滤。
+                        // term 查询的 boost 必须写在 value 对象内，简写形式会因多字段被 ES 拒绝（400）。
+                        should.add("{\"term\":{\"tasteTags\":{\"value\":" + encoded + ",\"boost\":2.0}}}");
+                    }
                 }
                 if (!intent.excludeTasteTags().isEmpty()) {
                     String encoded = intent.excludeTasteTags().stream().map(this::encode)
@@ -240,7 +337,12 @@ public class ProductSearchServiceImpl implements ProductSearchService {
                 }
             }
         }
-        query.append(String.join(",", filters)).append("]}}");
+        StringBuilder query = new StringBuilder("{\"bool\":{\"must\":[{\"multi_match\":{\"query\":")
+                .append(q).append(",\"type\":\"bool_prefix\",\"fields\":[\"productName\",\"productName._2gram\",\"productName._3gram\",\"description\",\"categoryName\",\"windowName\",\"restaurantName\"]}}]");
+        if (!should.isEmpty()) {
+            query.append(",\"should\":[").append(String.join(",", should)).append("]");
+        }
+        query.append(",\"filter\":[").append(String.join(",", filters)).append("]}}");
         return query.toString();
     }
 

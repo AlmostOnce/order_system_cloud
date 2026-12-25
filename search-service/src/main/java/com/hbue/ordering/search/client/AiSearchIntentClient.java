@@ -1,11 +1,14 @@
 package com.hbue.ordering.search.client;
 
 import com.hbue.ordering.common.response.ApiResponse;
+import com.hbue.ordering.product.api.dto.SearchContextTurn;
 import com.hbue.ordering.product.api.dto.SearchIntent;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
+
+import java.util.List;
 
 /**
  * 查询理解客户端。
@@ -25,7 +28,7 @@ public interface AiSearchIntentClient {
      * 解析查询意图。
      *
      * @param authorization 当前请求的 Authorization 头原文
-     * @param request       查询内容
+     * @param request       查询内容与可选的多轮上下文
      * @return 结构化检索意图
      */
     @PostMapping("/ai/search/understand")
@@ -33,22 +36,42 @@ public interface AiSearchIntentClient {
                                            @RequestBody UnderstandRequest request);
 
     /**
-     * 查询内容。
+     * 查询理解请求体。
      *
-     * @param query 用户原始查询
+     * @param query   本轮用户原始查询
+     * @param context 最近多轮搜索上下文，为空列表时与单轮请求完全兼容
      */
-    record UnderstandRequest(String query) {
+    record UnderstandRequest(String query, List<SearchContextTurn> context) {
+
+        /**
+         * 兼容单轮请求的一参数构造器。
+         */
+        public UnderstandRequest(String query) {
+            this(query, List.of());
+        }
+
+        public UnderstandRequest {
+            context = context == null ? List.of() : List.copyOf(context);
+        }
     }
 
     /**
-     * 查询理解响应。只读取意图、降级标记与 Prompt 版本，忽略其它统计字段。
+     * 查询理解响应。只读取意图、降级标记、Prompt 版本与可选的向量改写句。
      *
-     * <p>{@code promptVersion} 允许为空以兼容滚动发布期间尚未返回该字段的旧版 ai-service。</p>
+     * <p>{@code promptVersion} 与 {@code rewrittenQuery} 允许为空以兼容滚动发布期间尚未返回这些字段的旧版 ai-service。</p>
      *
-     * @param intent        结构化检索意图
-     * @param degraded      是否为降级结果
-     * @param promptVersion 本次使用的 Prompt 版本号，缺失时为 null
+     * @param intent         结构化检索意图
+     * @param degraded       是否为降级结果
+     * @param promptVersion  本次使用的 Prompt 版本号，缺失时为 null
+     * @param rewrittenQuery 多轮上下文改写句（供向量召回使用），旧版 ai-service 不返回时为 null
      */
-    record IntentResponse(SearchIntent intent, boolean degraded, Integer promptVersion) {
+    record IntentResponse(SearchIntent intent, boolean degraded, Integer promptVersion, String rewrittenQuery) {
+
+        /**
+         * 兼容三参数响应的构造器。
+         */
+        public IntentResponse(SearchIntent intent, boolean degraded, Integer promptVersion) {
+            this(intent, degraded, promptVersion, null);
+        }
     }
 }

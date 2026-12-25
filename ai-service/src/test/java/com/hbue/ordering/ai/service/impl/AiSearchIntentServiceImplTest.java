@@ -285,6 +285,59 @@ class AiSearchIntentServiceImplTest {
     }
 
     /**
+     * 多轮追问：模型漏保留的价格上限与历史关键词由确定性合并补齐，辣度按本轮替换，窗口幻觉被剔除。
+     */
+    @Test
+    void shouldMergeFollowUpWithHistoryContext() {
+        String payload = "{\"keywords\":[\"微辣\"],\"minPrice\":null,\"maxPrice\":null,"
+                + "\"tasteTags\":[\"SPICE:LIGHT\"],\"excludeTasteTags\":[],\"windowId\":9,\"categoryId\":null}";
+        when(chatGateway.call(anyList(), any(AiChatGateway.CallContext.class), anyList()))
+                .thenReturn(new AiChatGateway.Result(answer(payload), "ollama", "qwen2.5:1.5b"));
+        List<com.hbue.ordering.product.api.dto.SearchContextTurn> context = List.of(
+                new com.hbue.ordering.product.api.dto.SearchContextTurn("15块以内不辣的鸡肉",
+                        new com.hbue.ordering.product.api.dto.SearchIntent(List.of("鸡肉", "不辣"), null,
+                                new BigDecimal("15"), List.of("SPICE:NONE"), List.of(), null, null)));
+
+        AiSearchIntentResponse response = service.understand(7L, "换成微辣的呢", context);
+
+        assertEquals(new BigDecimal("15.00"), response.intent().maxPrice());
+        assertEquals(List.of("SPICE:LIGHT"), response.intent().tasteTags());
+        assertEquals(null, response.intent().windowId());
+        assertEquals("15块以内不辣的鸡肉 换成微辣的呢", response.rewrittenQuery());
+        // 历史上下文通过 user 消息传给模型，且系统消息包含多轮合并规则说明。
+        org.mockito.ArgumentCaptor<List<org.springframework.ai.chat.messages.Message>> captor =
+                org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(chatGateway).call(captor.capture(), any(AiChatGateway.CallContext.class), anyList());
+        List<org.springframework.ai.chat.messages.Message> sent = captor.getValue();
+        assertTrue(sent.get(0).getText().contains("多轮追问合并规则"));
+        assertTrue(sent.get(1).getText().contains("15块以内不辣的鸡肉") && sent.get(1).getText().contains("换成微辣的呢"));
+    }
+
+    /**
+     * 多轮上下文里的手机号与伪造 user_input 标签不能原样进入模型消息。
+     */
+    @Test
+    void shouldSanitizeHistoryContextBeforeModelCall() {
+        when(inputGuard.prepare(anyString())).thenAnswer(invocation -> invocation.getArgument(0, String.class)
+                .replaceAll("1\\d{10}", "138****0000"));
+        when(inputGuard.wrapForModel(anyString())).thenAnswer(invocation ->
+                "<user_input>\n" + invocation.getArgument(0, String.class).replace("<user_input>", "&lt;user_input&gt;") + "\n</user_input>");
+        String payload = "{\"keywords\":[\"面\"],\"maxPrice\":15}";
+        when(chatGateway.call(anyList(), any(AiChatGateway.CallContext.class), anyList()))
+                .thenReturn(new AiChatGateway.Result(answer(payload), "ollama", "qwen2.5:1.5b"));
+        List<com.hbue.ordering.product.api.dto.SearchContextTurn> context = List.of(
+                new com.hbue.ordering.product.api.dto.SearchContextTurn("电话13812345678想吃面", null));
+
+        service.understand(7L, "再便宜点", context);
+
+        org.mockito.ArgumentCaptor<List<org.springframework.ai.chat.messages.Message>> captor =
+                org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(chatGateway).call(captor.capture(), any(AiChatGateway.CallContext.class), anyList());
+        String userText = captor.getValue().get(1).getText();
+        assertTrue(!userText.contains("13812345678"), "历史上下文手机号必须脱敏");
+    }
+
+    /**
      * 构造一个成功响应。
      *
      * @param text 模型输出文本
