@@ -10,10 +10,11 @@ import com.hbue.ordering.common.response.ApiResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.session.Session;
 import org.springframework.ai.session.SessionService;
-
+import java.lang.reflect.Constructor;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -24,7 +25,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 清空 AI 对话历史服务测试：验证两侧清理顺序、幂等与失败处理。
+ * 清空 AI 对话历史服务测试：验证两侧对话清理、失败处理与「不触碰 L3 长期记忆」的边界。
  *
  * @author order-system
  * @date 2026-12-24
@@ -39,7 +40,7 @@ class AiChatHistoryServiceImplTest {
             sessionService, properties, outboxMapper, notificationClient, "token");
 
     /**
-     * 正常路径：删除该用户全部会话与投递账本后调用通知侧清理。
+     * 正常路径：删除该用户全部模型会话与投递账本后调用通知侧清理，返回删除会话数。
      */
     @Test
     void clearsSessionsOutboxAndNotificationHistory() {
@@ -58,6 +59,20 @@ class AiChatHistoryServiceImplTest {
         verify(sessionService).delete("s2");
         verify(outboxMapper).deleteByUserId(7L);
         verify(notificationClient).clearAiHistory("token", new AiCustomerHistoryPayload(7L));
+    }
+
+    /**
+     * 依赖结构校验：清空历史服务的构造器参数中不包含 AiUserMemoryService，
+     * 防止后续维护者重新把「清空对话」绑定成「删除长期忌口偏好」。
+     */
+    @Test
+    void doesNotDependOnLongTermMemoryService() {
+        for (Constructor<?> ctor : AiChatHistoryServiceImpl.class.getConstructors()) {
+            for (Class<?> paramType : ctor.getParameterTypes()) {
+                assertFalse(paramType.getName().endsWith("AiUserMemoryService"),
+                        "清空历史服务不应再依赖 AiUserMemoryService");
+            }
+        }
     }
 
     /**

@@ -24,6 +24,12 @@ import java.util.List;
  * 待投递记录不会在清空后继续写回通知侧；通知侧调用失败时向上返回可重试错误，用户重试
  * 会再次执行（两侧删除均幂等）。只记录会话数量与异常类型，不记录对话正文。</p>
  *
+ * <p>清理范围边界（2026-12-25 拍板解耦）：本入口只清理「对话历史」（模型上下文会话、
+ * 投递账本与通知侧展示消息），<strong>不再连带删除 L3 长期偏好记忆</strong>。
+ * 长期偏好是用户显式确认保存的事实（如忌口、口味偏好），与短期聊天记录性质不同；
+ * 误删后用户无法从聊天记录恢复。长期偏好继续按固定 90 天 TTL 到期清理，用户可通过
+ * {@code /ai/memory} 接口单独查看、单删或全清，账号注销仍走独立的注销清理链路删除 L3。</p>
+ *
  * @author order-system
  * @date 2026-12-24
  */
@@ -50,6 +56,8 @@ public class AiChatHistoryServiceImpl implements AiChatHistoryService {
 
     /**
      * 创建清空历史服务。
+     *
+     * <p>不再注入 {@code AiUserMemoryService}：从依赖结构上保证清空对话历史不会误删 L3 长期偏好。</p>
      *
      * @param sessionService         会话服务
      * @param properties             业务参数配置
@@ -96,6 +104,8 @@ public class AiChatHistoryServiceImpl implements AiChatHistoryService {
                     cleared++;
                 }
             }
+            // 只清理投递账本与模型会话，绝不调用 userMemoryService.clearAll：
+            // L3 长期偏好由用户在 /ai/memory 入口单独管理，账号注销才走独立的强制清理链路。
             outboxMapper.deleteByUserId(userId);
         } catch (RuntimeException failure) {
             log.warn("清理 AI 会话或投递账本失败，userId={}，exceptionType={}",
