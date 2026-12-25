@@ -19,6 +19,7 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -57,6 +58,19 @@ public class AiChatGatewayImpl implements AiChatGateway {
      * 按顺序尝试的模型跳，第一个为主模型，之后为备用模型。
      */
     private final List<Hop> hops;
+
+    /**
+     * 场景级思考跳：仅当请求开启思考且已装配思考模型时放在降级链首位。
+     *
+     * <p>与备用模型一样不作为 Spring Bean 暴露；为 null 时表示未配置思考模型，
+     * 即使场景打开 thinking_enabled 也沿用主/备链，不产生云端推理费用。</p>
+     */
+    private final Hop thinkingHop;
+
+    /**
+     * 预组装的「思考跳 + 主/备链」，仅在开启思考的请求上复用，避免每次请求重新建表。
+     */
+    private final List<Hop> thinkingHops;
 
     /**
      * 按提供方计数的熔断器。
@@ -113,10 +127,40 @@ public class AiChatGatewayImpl implements AiChatGateway {
                              AiInvocationLogService invocationLogService,
                              AiMetrics metrics,
                              AiProperties properties) {
+        this(hops, null, circuitBreaker, failureClassifier, invocationLogService, metrics, properties);
+    }
+
+    /**
+     * 创建带可选场景级思考跳的模型调用网关。
+     *
+     * @param hops                 主/备模型跳列表，不能为空
+     * @param thinkingHop          可选思考模型跳；未启用思考模型时传 null
+     * @param circuitBreaker       熔断器
+     * @param failureClassifier    瞬时失败判定器
+     * @param invocationLogService 调用审计写入服务
+     * @param metrics              运行指标
+     * @param properties           AI 业务参数配置
+     * @throws IllegalArgumentException 模型跳列表为空时抛出
+     */
+    public AiChatGatewayImpl(List<Hop> hops, Hop thinkingHop,
+                             AiCircuitBreaker circuitBreaker,
+                             AiTransientFailureClassifier failureClassifier,
+                             AiInvocationLogService invocationLogService,
+                             AiMetrics metrics,
+                             AiProperties properties) {
         if (hops == null || hops.isEmpty()) {
             throw new IllegalArgumentException("AI 模型降级链不能为空");
         }
         this.hops = List.copyOf(hops);
+        this.thinkingHop = thinkingHop;
+        if (thinkingHop == null) {
+            this.thinkingHops = this.hops;
+        } else {
+            List<Hop> combined = new ArrayList<>(this.hops.size() + 1);
+            combined.add(thinkingHop);
+            combined.addAll(this.hops);
+            this.thinkingHops = List.copyOf(combined);
+        }
         this.circuitBreaker = circuitBreaker;
         this.failureClassifier = failureClassifier;
         this.invocationLogService = invocationLogService;
@@ -181,8 +225,12 @@ public class AiChatGatewayImpl implements AiChatGateway {
         boolean attempted = false;
         RuntimeException lastFailure = null;
         int maxAttempts = resilience.isEnabled() ? resilience.getMaxAttemptsPerHop() : 1;
+        // 仅开启思考且装配了思考跳的场景才把推理模型放在首位；其余场景完全不触碰该端点，
+        // 不产生思考延迟与成本。思考跳失败后仍按既有降级链回落主/备模型，不阻断对话。
+        List<Hop> chain = context != null && context.thinkingEnabled() && thinkingHop != null
+                ? thinkingHops : hops;
 
-        for (Hop hop : hops) {
+        for (Hop hop : chain) {
             if (deadlineExceeded(startedAt, budgetMs)) {
                 break;
             }
@@ -246,13 +294,13 @@ public class AiChatGatewayImpl implements AiChatGateway {
         long durationMs = elapsedMillis(startedAt);
         if (!attempted) {
             // 所有跳都在调用前被熔断跳过：补一条失败审计，避免审计表里完全没有这次请求。
-            Hop first = hops.get(0);
+            Hop first = chain.get(0);
             invocationLogService.recordFailure(
                     context.userId(), context.sceneCode(), first.provider(), first.model(),
                     context.promptVersion(), AiErrorCode.MODEL_DEGRADED.code(), durationMs);
         }
         log.warn("AI 模型降级链全部失败，scene={}，hops={}，durationMs={}，lastExceptionType={}",
-                context.sceneCode(), hops.size(), durationMs,
+                context.sceneCode(), chain.size(), durationMs,
                 lastFailure == null ? "none(全部被熔断跳过)" : lastFailure.getClass().getSimpleName());
         throw new BusinessException(AiErrorCode.MODEL_DEGRADED);
     }

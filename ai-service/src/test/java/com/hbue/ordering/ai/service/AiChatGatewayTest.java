@@ -254,6 +254,98 @@ class AiChatGatewayTest {
     }
 
     /**
+     * 开启思考的场景优先走 DashScope 推理跳，成功时返回思考模型结果，主模型不被调用。
+     */
+    @Test
+    void shouldUseThinkingHopFirstWhenSceneEnablesThinking() {
+        StubChatModel thinking = new StubChatModel(prompt -> answer("思考模型回答"));
+        StubChatModel primary = new StubChatModel(prompt -> answer("主模型回答"));
+        AiChatGateway gateway = gatewayWithThinking(primary, null, thinking);
+
+        AiChatGateway.Result result = gateway.call(messages(),
+                new AiChatGateway.CallContext(7L, "assistant", 3, true));
+
+        assertEquals("思考模型回答", result.response().getResult().getOutput().getText());
+        assertEquals("dashscope-thinking", result.provider());
+        assertEquals("qwen-plus", result.model());
+        assertEquals(1, thinking.calls);
+        assertEquals(0, primary.calls);
+    }
+
+    /**
+     * 未开启思考的场景完全不触碰思考模型，即使已装配思考跳也走主模型。
+     */
+    @Test
+    void shouldSkipThinkingHopWhenSceneDisablesThinking() {
+        StubChatModel thinking = new StubChatModel(prompt -> answer("思考模型回答"));
+        StubChatModel primary = new StubChatModel(prompt -> answer("主模型回答"));
+        AiChatGateway gateway = gatewayWithThinking(primary, null, thinking);
+
+        AiChatGateway.Result result = gateway.call(messages(), context());
+
+        assertEquals("主模型回答", result.response().getResult().getOutput().getText());
+        assertEquals("ollama", result.provider());
+        assertEquals(0, thinking.calls);
+        assertEquals(1, primary.calls);
+    }
+
+    /**
+     * 思考跳确定性失败后回落到主模型，不阻断对话。
+     */
+    @Test
+    void shouldFallbackToPrimaryWhenThinkingHopFails() {
+        StubChatModel thinking = new StubChatModel(prompt -> {
+            throw new NonTransientAiException("bad request");
+        });
+        StubChatModel primary = new StubChatModel(prompt -> answer("主模型回答"));
+        AiChatGateway gateway = gatewayWithThinking(primary, null, thinking);
+
+        AiChatGateway.Result result = gateway.call(messages(),
+                new AiChatGateway.CallContext(7L, "assistant", 3, true));
+
+        assertEquals("主模型回答", result.response().getResult().getOutput().getText());
+        assertEquals("ollama", result.provider());
+        assertEquals(1, thinking.calls);
+        assertEquals(1, primary.calls);
+    }
+
+    /**
+     * 未装配思考模型时，即使场景打开 thinking_enabled 也沿用主/备链，不产生云端推理调用。
+     */
+    @Test
+    void shouldIgnoreThinkingFlagWhenNoThinkingHopConfigured() {
+        StubChatModel primary = new StubChatModel(prompt -> answer("主模型回答"));
+        AiChatGateway gateway = gateway(primary, null);
+
+        AiChatGateway.Result result = gateway.call(messages(),
+                new AiChatGateway.CallContext(7L, "assistant", 3, true));
+
+        assertEquals("主模型回答", result.response().getResult().getOutput().getText());
+        assertEquals("ollama", result.provider());
+        assertEquals(1, primary.calls);
+    }
+
+    /**
+     * 构造带可选思考跳的被测网关。
+     *
+     * @param primary  主模型桩
+     * @param fallback 备用模型桩，可为空
+     * @param thinking 思考模型桩，可为空
+     * @return 网关实例
+     */
+    private AiChatGateway gatewayWithThinking(ChatModel primary, ChatModel fallback, ChatModel thinking) {
+        List<AiChatGateway.Hop> hops = new ArrayList<>(2);
+        hops.add(new AiChatGateway.Hop("ollama", "qwen2.5:1.5b", primary));
+        if (fallback != null) {
+            hops.add(new AiChatGateway.Hop("openai-compatible", "qwen-plus", fallback));
+        }
+        AiChatGateway.Hop thinkingHop = thinking == null ? null
+                : new AiChatGateway.Hop("dashscope-thinking", "qwen-plus", thinking);
+        return new AiChatGatewayImpl(hops, thinkingHop, circuitBreaker, failureClassifier,
+                invocationLogService, metrics, properties);
+    }
+
+    /**
      * 构造被测网关。
      *
      * @param primary  主模型桩

@@ -5,6 +5,8 @@ import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.ZoneId;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * AI 服务的业务参数配置，绑定 {@code ai.*} 前缀。
@@ -61,6 +63,11 @@ public class AiProperties {
     private Fallback fallback = new Fallback();
 
     /**
+     * 场景级思考模型配置：仅 thinking_enabled=1 的场景优先走 DashScope 推理模型。
+     */
+    private Thinking thinking = new Thinking();
+
+    /**
      * 只读业务工具配置：开关、每次回答内的调用次数上限与系统提示补充规则。
      */
     private Tools tools = new Tools();
@@ -100,6 +107,7 @@ public class AiProperties {
         validateMessageOutbox();
         validateResilience();
         validateFallback();
+        validateThinking();
         validateTools();
         if (promptCacheTtlSeconds < 0 || promptCacheTtlSeconds > 300) {
             throw new IllegalArgumentException("ai.prompt-cache-ttl-seconds 必须在 0~300 之间");
@@ -189,6 +197,61 @@ public class AiProperties {
             throw new IllegalArgumentException("ai.memory.user-id-attribute 不能为空");
         }
         validateCompaction();
+        validateLongTerm();
+    }
+
+    /**
+     * 校验 L3 长期偏好记忆配置，防止误配造成未授权开放、召回超预算或留存期失控。
+     *
+     * <p>L3-C1 要求白名单灰度：{@code enabled=true} 时必须显式给出至少一个合法用户编号，
+     * 未给白名单时直接拒绝启动，避免部署时误把功能全量开放给全部 CUSTOMER。召回参数
+     * 按 L3-D2 硬约束：topK 不超过 3、相似度阈值不低于 0.35、单条正文不超过 120 字；
+     * 过期天数按 L3-C6 默认 90 天且不续期。集合名只允许 Milvus 合法标识符。</p>
+     */
+    private void validateLongTerm() {
+        Memory.LongTerm longTerm = memory.getLongTerm();
+        if (longTerm == null) {
+            throw new IllegalArgumentException("ai.memory.long-term 配置不能为空");
+        }
+        if (longTerm.getCollectionName() == null
+                || !longTerm.getCollectionName().matches("[A-Za-z_][A-Za-z0-9_]*")) {
+            throw new IllegalArgumentException("ai.memory.long-term.collection-name 必须是合法 Milvus 集合名");
+        }
+        if (longTerm.getTopK() < 1 || longTerm.getTopK() > 3) {
+            throw new IllegalArgumentException("ai.memory.long-term.top-k 必须在 1~3 之间");
+        }
+        if (!Double.isFinite(longTerm.getMinSimilarity())
+                || longTerm.getMinSimilarity() < 0.35 || longTerm.getMinSimilarity() > 1.0) {
+            throw new IllegalArgumentException("ai.memory.long-term.min-similarity 必须在 0.35~1 之间");
+        }
+        if (longTerm.getTtlDays() < 1 || longTerm.getTtlDays() > 365) {
+            throw new IllegalArgumentException("ai.memory.long-term.ttl-days 必须在 1~365 之间");
+        }
+        if (longTerm.getMaxContentChars() < 20 || longTerm.getMaxContentChars() > 120) {
+            throw new IllegalArgumentException("ai.memory.long-term.max-content-chars 必须在 20~120 之间");
+        }
+        if (longTerm.getCleanupBatchSize() < 1 || longTerm.getCleanupBatchSize() > 1000) {
+            throw new IllegalArgumentException("ai.memory.long-term.cleanup-batch-size 必须在 1~1000 之间");
+        }
+        if (longTerm.getLockLeaseSeconds() < 5 || longTerm.getLockLeaseSeconds() > 600) {
+            throw new IllegalArgumentException("ai.memory.long-term.lock-lease-seconds 必须在 5~600 之间");
+        }
+        if (longTerm.getDeletionRetryIntervalMs() < 10000 || longTerm.getDeletionRetryIntervalMs() > 3600000) {
+            throw new IllegalArgumentException("ai.memory.long-term.deletion-retry-interval-ms 必须在 10000~3600000 之间");
+        }
+        if (longTerm.getCleanupCron() == null || longTerm.getCleanupCron().isBlank()) {
+            throw new IllegalArgumentException("ai.memory.long-term.cleanup-cron 不能为空");
+        }
+        if (longTerm.isEnabled()) {
+            try {
+                if (longTerm.parseAllowedUserIds().isEmpty()) {
+                    throw new IllegalArgumentException(
+                            "启用 ai.memory.long-term 时 allowed-user-ids 不能为空（白名单灰度）");
+                }
+            } catch (NumberFormatException exception) {
+                throw new IllegalArgumentException("ai.memory.long-term.allowed-user-ids 含非法用户编号");
+            }
+        }
     }
 
     /**
@@ -313,6 +376,34 @@ public class AiProperties {
         }
         if (fallback.getTimeoutMs() < 1000 || fallback.getTimeoutMs() > 120000) {
             throw new IllegalArgumentException("ai.fallback.timeout-ms 必须在 1000~120000 之间");
+        }
+    }
+
+    /**
+     * 校验场景级思考模型配置。
+     *
+     * <p>思考模型默认关闭：关闭时不做任何校验，也不要求密钥，本地单模型启动不受影响。
+     * 开启时必须提供独立的提供方标识（避免与主/备模型的熔断状态混用）、OpenAI 兼容端点、
+     * 密钥与模型名，且思考调用超时需在合理区间内。思考模型与备用模型一样走公网，
+     * 密钥只从环境变量注入，不写入配置文件。</p>
+     */
+    private void validateThinking() {
+        if (thinking == null) {
+            throw new IllegalArgumentException("ai.thinking 配置不能为空");
+        }
+        if (!thinking.isEnabled()) {
+            return;
+        }
+        if (thinking.getProviderName() == null || thinking.getProviderName().isBlank()) {
+            throw new IllegalArgumentException("ai.thinking.provider-name 不能为空");
+        }
+        if (thinking.getBaseUrl() == null || thinking.getBaseUrl().isBlank()
+                || thinking.getApiKey() == null || thinking.getApiKey().isBlank()
+                || thinking.getModel() == null || thinking.getModel().isBlank()) {
+            throw new IllegalArgumentException("启用 ai.thinking 时必须配置 base-url、api-key 与 model");
+        }
+        if (thinking.getTimeoutMs() < 1000 || thinking.getTimeoutMs() > 180000) {
+            throw new IllegalArgumentException("ai.thinking.timeout-ms 必须在 1000~180000 之间");
         }
     }
 
@@ -600,6 +691,15 @@ public class AiProperties {
         private Compaction compaction = new Compaction();
 
         /**
+         * L3 跨会话长期偏好语义记忆参数。
+         *
+         * <p>默认关闭，且开启后必须配置白名单用户编号做灰度；长期记忆与 L1 会话（7 天）
+         * 和 L2 画像（订单派生、7 天）完全分离：只有用户显式表达并确认的偏好才写入，
+         * 固定 90 天过期不续期，召回失败静默跳过，绝不阻断主对话链路。</p>
+         */
+        private LongTerm longTerm = new LongTerm();
+
+        /**
          * 会话压缩参数。
          *
          * <p>压缩把更早的对话折成摘要，窗口内保留原文。摘要由模型生成，因此压缩是一次
@@ -646,6 +746,103 @@ public class AiProperties {
              * 下一轮对话会再次触发。</p>
              */
             private int queueCapacity = 64;
+        }
+
+        /**
+         * L3 跨会话长期偏好语义记忆配置（{@code ai.memory.long-term.*}）。
+         *
+         * <p>写入只允许显式表达与用户确认（禁止模型自动推断）；存储使用独立 Milvus 集合
+         * 与独立台账表，召回强制按登录用户编号过滤。所有阈值在启动时校验，非法值拒绝启动。</p>
+         */
+        @Data
+        public static class LongTerm {
+
+            /**
+             * 功能总开关，默认关闭。
+             *
+             * <p>L3-C1 要求先白名单灰度：即使打开本开关，也只有 {@code allowedUserIds}
+             * 中的用户能写入与召回；未开启时写入接口返回功能未开启，召回直接跳过。</p>
+             */
+            private boolean enabled = false;
+
+            /**
+             * 灰度白名单用户编号，逗号或空白分隔。
+             *
+             * <p>开启功能时必填且至少包含一个正数编号；召回与写入都只放行白名单内用户，
+             * 未命中按「功能未开启」处理，不向调用方暴露白名单细节。</p>
+             */
+            private String allowedUserIds = "";
+
+            /** 独立 Milvus 集合名，必须与菜单、知识库、工单集合互不相同。 */
+            private String collectionName = "ai_user_memory_v1";
+
+            /** 单次召回最多返回条数，硬上限 3，避免历史偏好压过当轮用户表达。 */
+            private int topK = 3;
+
+            /** COSINE 相似度阈值，硬下限 0.35，低于该值的候选不召回。 */
+            private double minSimilarity = 0.35;
+
+            /** 固定过期天数，默认 90 天，不随召回续期（L3-C6）。 */
+            private int ttlDays = 90;
+
+            /** 单条记忆正文最大码点数，上限 120 字（L3-D2）。 */
+            private int maxContentChars = 120;
+
+            /** 过期清理单批处理行数，控制单次任务占用数据库与向量库的时间。 */
+            private int cleanupBatchSize = 200;
+
+            /** 过期清理任务 cron，默认每天 03:50，避开画像与会话清理时段。 */
+            private String cleanupCron = "0 50 3 * * *";
+
+            /** 清理任务与删除重试任务的 Redis 租约时长（秒）。 */
+            private long lockLeaseSeconds = 30;
+
+            /** 账号注销删除失败后的重试任务间隔（毫秒），默认 60 秒。 */
+            private long deletionRetryIntervalMs = 60000;
+
+            /**
+             * 解析白名单用户编号集合；空串返回空集合，非法编号抛出 {@link NumberFormatException}。
+             *
+             * <p>解析结果只包含正数编号，忽略空白片段。调用方在启动校验时依赖异常拒绝非法配置，
+             * 运行期 {@link #allows(long)} 则把异常按未授权处理（失败关闭）。</p>
+             *
+             * @return 白名单用户编号集合
+             */
+            public Set<Long> parseAllowedUserIds() {
+                Set<Long> result = new HashSet<>();
+                if (allowedUserIds == null || allowedUserIds.isBlank()) {
+                    return result;
+                }
+                for (String part : allowedUserIds.split("[,，\\s]+")) {
+                    if (part.isBlank()) {
+                        continue;
+                    }
+                    long id = Long.parseLong(part.trim());
+                    if (id > 0) {
+                        result.add(id);
+                    }
+                }
+                return result;
+            }
+
+            /**
+             * 判断指定用户是否被允许使用长期记忆。
+             *
+             * <p>功能关闭、用户编号非正、白名单为空或解析异常一律返回 false，宁可拒绝也不放开。</p>
+             *
+             * @param userId 当前登录用户内部编号
+             * @return 功能开启且用户在白名单内时返回 true
+             */
+            public boolean allows(long userId) {
+                if (!enabled || userId <= 0) {
+                    return false;
+                }
+                try {
+                    return parseAllowedUserIds().contains(userId);
+                } catch (NumberFormatException exception) {
+                    return false;
+                }
+            }
         }
     }
 
@@ -881,5 +1078,40 @@ public class AiProperties {
          * 用户等待拖得过长。</p>
          */
         private long timeoutMs = 30000;
+    }
+
+    /**
+     * 场景级思考（推理）模型配置。
+     *
+     * <p>只对 {@code ai_scene_config.thinking_enabled=1} 且本开关开启的场景生效：网关会把
+     * 思考模型放在降级链首位，失败后仍可回落到主模型与备用模型，绝不因为云端推理不可用
+     * 而阻断对话。未开启思考的场景完全不触碰此端点，不产生思考延迟与成本（L2 场景级成本隔离）。</p>
+     *
+     * <p>模型通过 DashScope OpenAI 兼容协议调用，请求体带 {@code enable_thinking=true}；
+     * 思考 token 与正文 token 一起由 Spring AI 的 {@code Usage} 聚合，沿用现有配额、并发与
+     * 审计链路，无需单独计费口径。密钥只从环境变量注入，不写入配置文件。</p>
+     */
+    @Data
+    public static class Thinking {
+
+        /** 是否启用场景级思考模型；默认关闭。 */
+        private boolean enabled = false;
+
+        /**
+         * 思考跳在审计与指标中的提供方标识；必须与主、备提供方区分，避免熔断状态混用。
+         */
+        private String providerName = "dashscope-thinking";
+
+        /** OpenAI 兼容端点完整地址，需要包含版本段（如 /compatible-mode/v1）。 */
+        private String baseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1";
+
+        /** 思考端点密钥；只从环境变量注入，不写入配置文件。 */
+        private String apiKey = "";
+
+        /** 支持思考模式的推理模型名（DashScope 兼容端点，如 qwen-plus / qwen3 系列）。 */
+        private String model = "";
+
+        /** 思考模型单次调用超时（毫秒）；思考推理耗时通常高于普通对话，默认 60 秒。 */
+        private long timeoutMs = 60000;
     }
 }

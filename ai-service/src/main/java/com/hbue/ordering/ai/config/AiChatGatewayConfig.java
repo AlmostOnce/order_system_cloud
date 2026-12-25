@@ -17,6 +17,7 @@ import org.springframework.context.annotation.Configuration;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 对话模型降级链装配。
@@ -25,6 +26,10 @@ import java.util.List;
  * {@code spring.ai.model.chat} 自动装配的唯一 {@link ChatModel}，提供方与模型名由
  * {@link AiModelCatalog} 解析；备用模型只在 {@code ai.fallback.enabled=true} 且
  * 端点、密钥、模型名齐备时构建，未启用时链长为 1，行为与单模型直连一致。</p>
+ *
+ * <p><b>场景级思考跳</b>：当 {@code ai.thinking.enabled=true} 且端点、密钥、模型名齐备时，
+ * 额外构建 DashScope 推理跳并传给网关，但只在该场景 {@code thinking_enabled=1} 时置于
+ * 降级链首位，失败回落主/备模型；未开启思考的场景完全不触碰该端点，不产生思考延迟与成本。</p>
  *
  * <p><b>备用模型不作为 Spring Bean 暴露</b>：它只属于这条降级链，注册成
  * {@code ChatModel} Bean 会让会话压缩等处按类型注入时出现多个候选，反而破坏现有
@@ -77,8 +82,37 @@ public class AiChatGatewayConfig {
             hops.add(new AiChatGateway.Hop(
                     fallback.getProviderName(), fallback.getModel(), buildFallbackModel(fallback)));
         }
+        AiProperties.Thinking thinking = properties.getThinking();
+        AiChatGateway.Hop thinkingHop = thinking != null && thinking.isEnabled()
+                ? new AiChatGateway.Hop(thinking.getProviderName(), thinking.getModel(),
+                        buildThinkingModel(thinking))
+                : null;
         return new AiChatGatewayImpl(
-                hops, circuitBreaker, failureClassifier, invocationLogService, metrics, properties);
+                hops, thinkingHop, circuitBreaker, failureClassifier, invocationLogService, metrics, properties);
+    }
+
+    /**
+     * 构建场景级思考（推理）模型。
+     *
+     * <p>同样走 OpenAI 兼容协议，并在请求体附带 {@code enable_thinking=true} 打开
+     * DashScope 兼容端点的思考模式；思考 token 由 Spring AI 的 {@code Usage} 聚合，
+     * 沿用现有配额、并发与审计链路。不作为 Spring Bean 暴露，原因同备用模型。</p>
+     *
+     * @param thinking 思考模型配置
+     * @return 思考对话模型
+     */
+    private ChatModel buildThinkingModel(AiProperties.Thinking thinking) {
+        OpenAiChatOptions options = OpenAiChatOptions.builder()
+                .baseUrl(thinking.getBaseUrl())
+                .apiKey(thinking.getApiKey())
+                .model(thinking.getModel())
+                .timeout(Duration.ofMillis(thinking.getTimeoutMs()))
+                .maxRetries(0)
+                .extraBody(Map.of("enable_thinking", true))
+                .build();
+        return OpenAiChatModel.builder()
+                .options(options)
+                .build();
     }
 
     /**

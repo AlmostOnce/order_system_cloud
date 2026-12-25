@@ -275,6 +275,38 @@ ai:
       max-top-k: 15
       min-similarity: 0.35
 
+  # S6 相似工单检索与 AI 回复草稿：独立 Milvus 集合，避免投诉原文污染菜品或知识库。
+  # 草稿只落 support_db 草稿表供处理人确认，绝不自动修改工单分类或向学生发送回复。
+  ticket:
+    enabled: ${AI_TICKET_ENABLED:true}
+    collection-name: ${MILVUS_TICKET_COLLECTION:ai_ticket_vectors_v1}
+    default-top-k: ${AI_TICKET_DEFAULT_TOP_K:5}
+    max-top-k: ${AI_TICKET_MAX_TOP_K:20}
+    min-similarity: ${AI_TICKET_MIN_SIMILARITY:0.35}
+    # 候选放大倍数：召回候选多取一部分，供 support-service 剔除越权餐厅工单后仍能凑足 topK。
+    recall-multiplier: ${AI_TICKET_RECALL_MULTIPLIER:4}
+    max-index-text-chars: 1000
+    max-hit-text-chars: 400
+    # 工单描述上限 1000 字 + 学生补充片段，草稿入模上限放宽到 1500 字（仍过 InputGuard 校验）。
+    max-draft-input-chars: 1500
+    lock-lease-seconds: 60
+  # L2 用户画像摘要（P2-5）：由近 90 天真实订单实付金额与实选规格派生，7 天过期自动失效；
+  # 只注入点餐助手场景，画像表未建或订单服务不可用时静默降级为空画像，不影响主对话链路。
+  profile:
+    enabled: ${AI_PROFILE_ENABLED:true}
+    max-summary-chars: ${AI_PROFILE_MAX_SUMMARY_CHARS:120}
+    ttl-days: ${AI_PROFILE_TTL_DAYS:7}
+    lookback-days: ${AI_PROFILE_LOOKBACK_DAYS:90}
+    min-orders: ${AI_PROFILE_MIN_ORDERS:3}
+    order-page-size: ${AI_PROFILE_ORDER_PAGE_SIZE:50}
+    order-max-pages: ${AI_PROFILE_ORDER_MAX_PAGES:2}
+    # 单次画像派生最多回查多少笔订单详情（列表接口不含菜品明细，口味需查详情）。
+    detail-max-orders: ${AI_PROFILE_DETAIL_MAX_ORDERS:20}
+    empty-cache-minutes: ${AI_PROFILE_EMPTY_CACHE_MINUTES:30}
+    summary-top-windows: ${AI_PROFILE_SUMMARY_TOP_WINDOWS:3}
+    summary-top-tastes: ${AI_PROFILE_SUMMARY_TOP_TASTES:4}
+    cleanup-cron: ${AI_PROFILE_CLEANUP_CRON:0 40 3 * * *}
+
   # Prompt 启用版本短 TTL 内存缓存（秒）；0 表示每次直查数据库。
   # 管理端启用新版本后在事务提交后主动失效本机缓存；场景开关不缓存，确保紧急止血立即生效。
   prompt-cache-ttl-seconds: ${AI_PROMPT_CACHE_TTL_SECONDS:30}
@@ -326,6 +358,21 @@ ai:
     model: ${AI_FALLBACK_MODEL:glm-5.4}
     # 备用模型单次调用超时（毫秒），独立于主模型超时。
     timeout-ms: ${AI_FALLBACK_TIMEOUT_MS:30000}
+  # 场景级思考（推理）模型：仅 ai_scene_config.thinking_enabled=1 且本开关开启的场景优先走该跳，
+  # 失败可回落主/备模型；未开启思考的场景不触碰此端点，不产生思考延迟与成本。
+  thinking:
+    # 思考模型总开关，默认关闭；api-key 为空时等价于不启用。
+    enabled: ${AI_THINKING_ENABLED:false}
+    # 思考跳的提供方标识，必须与主/备提供方区分，避免熔断状态混用。
+    provider-name: ${AI_THINKING_PROVIDER_NAME:dashscope-thinking}
+    # OpenAI 兼容端点，必须包含版本段（如 /compatible-mode/v1）。
+    base-url: ${AI_THINKING_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
+    # 密钥只从环境变量注入，不写入配置文件。
+    api-key: ${AI_THINKING_API_KEY:}
+    # 支持思考模式的推理模型名（如 qwen-plus / qwen3 系列）。
+    model: ${AI_THINKING_MODEL:}
+    # 思考模型单次调用超时（毫秒），思考推理耗时通常高于普通对话。
+    timeout-ms: ${AI_THINKING_TIMEOUT_MS:60000}
   # 只读业务工具：以当前用户身份查询菜单、窗口营业状态、购物车、优惠券与本人订单。
   tools:
     # 工具总开关；关闭后对话退化为纯模型回答，不产生任何下游业务查询。
@@ -361,6 +408,22 @@ ai:
       recovery-cooldown-ms: ${AI_MEMORY_COMPACTION_RECOVERY_COOLDOWN_MS:1800000}
       # 异步压缩队列容量；队列满时丢弃本轮压缩任务。
       queue-capacity: ${AI_MEMORY_COMPACTION_QUEUE_CAPACITY:64}
+    # L3 跨会话长期偏好语义记忆：默认关闭，开启后必须配置白名单用户编号做灰度；
+    # 只接受用户显式表达或确认的偏好，独立集合 ai_user_memory_v1 + 强制 userId 过滤，
+    # 固定 90 天过期不续期，召回失败静默跳过不阻断对话。
+    long-term:
+      enabled: ${AI_MEMORY_LONG_TERM_ENABLED:false}
+      # 白名单用户内部编号，逗号分隔（如 20,21）；enabled=true 时不能为空。
+      allowed-user-ids: ${AI_MEMORY_LONG_TERM_ALLOWED_USER_IDS:}
+      collection-name: ${MILVUS_USER_MEMORY_COLLECTION:ai_user_memory_v1}
+      top-k: ${AI_MEMORY_LONG_TERM_TOP_K:3}
+      min-similarity: ${AI_MEMORY_LONG_TERM_MIN_SIMILARITY:0.35}
+      ttl-days: ${AI_MEMORY_LONG_TERM_TTL_DAYS:90}
+      max-content-chars: ${AI_MEMORY_LONG_TERM_MAX_CONTENT_CHARS:120}
+      cleanup-batch-size: ${AI_MEMORY_LONG_TERM_CLEANUP_BATCH_SIZE:200}
+      cleanup-cron: ${AI_MEMORY_LONG_TERM_CLEANUP_CRON:0 50 3 * * *}
+      lock-lease-seconds: ${AI_MEMORY_LONG_TERM_LOCK_LEASE_SECONDS:30}
+      deletion-retry-interval-ms: ${AI_MEMORY_LONG_TERM_DELETION_RETRY_INTERVAL_MS:60000}
   # 展示消息投递：把已生成的回答异步送到通知服务落库。
   message-outbox:
     # 投递开关；关闭后只保留模型回答，不产生消息页记录。

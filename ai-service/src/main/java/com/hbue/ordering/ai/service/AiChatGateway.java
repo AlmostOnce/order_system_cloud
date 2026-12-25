@@ -80,24 +80,53 @@ public interface AiChatGateway {
      * 一次网关调用的审计上下文。
      *
      * <p>{@code timeoutMs} 是场景级总时长预算覆盖值：为空或非正数时沿用
-     * {@code ai.resilience.total-timeout-ms}。保留三参构造供既有调用方使用。</p>
+     * {@code ai.resilience.total-timeout-ms}。{@code thinkingEnabled} 来自
+     * {@code ai_scene_config.thinking_enabled}，为 true 且已装配思考模型时，网关先把
+     * DashScope 推理跳放在降级链首位，失败再回落主/备模型；为 false 时完全不触碰思考端点。
+     * 保留三参与四参构造供既有调用方使用，默认不开启思考。</p>
      *
-     * @param userId        内部用户编号
-     * @param sceneCode     场景编码
-     * @param promptVersion 使用的 Prompt 版本，可为空
-     * @param timeoutMs     场景级总超时覆盖值（毫秒），可为空
+     * @param userId          内部用户编号
+     * @param sceneCode       场景编码
+     * @param promptVersion   使用的 Prompt 版本，可为空
+     * @param timeoutMs       场景级总超时覆盖值（毫秒），可为空
+     * @param thinkingEnabled 该场景是否开启思考模式
      */
-    record CallContext(long userId, String sceneCode, Integer promptVersion, Integer timeoutMs) {
+    record CallContext(long userId, String sceneCode, Integer promptVersion, Integer timeoutMs,
+                       boolean thinkingEnabled) {
 
         /**
-         * 创建不覆盖总超时的调用上下文。
+         * 创建不覆盖总超时、不开启思考的调用上下文。
          *
          * @param userId        内部用户编号
          * @param sceneCode     场景编码
          * @param promptVersion 使用的 Prompt 版本，可为空
          */
         public CallContext(long userId, String sceneCode, Integer promptVersion) {
-            this(userId, sceneCode, promptVersion, null);
+            this(userId, sceneCode, promptVersion, null, false);
+        }
+
+        /**
+         * 创建开启/关闭思考但不额外覆盖总超时的调用上下文。
+         *
+         * @param userId          内部用户编号
+         * @param sceneCode       场景编码
+         * @param promptVersion   使用的 Prompt 版本，可为空
+         * @param thinkingEnabled 该场景是否开启思考模式
+         */
+        public CallContext(long userId, String sceneCode, Integer promptVersion, boolean thinkingEnabled) {
+            this(userId, sceneCode, promptVersion, null, thinkingEnabled);
+        }
+
+        /**
+         * 创建不开启思考、仅覆盖总超时的调用上下文（供既有调用方使用）。
+         *
+         * @param userId        内部用户编号
+         * @param sceneCode     场景编码
+         * @param promptVersion 使用的 Prompt 版本，可为空
+         * @param timeoutMs     场景级总超时覆盖值（毫秒），可为空
+         */
+        public CallContext(long userId, String sceneCode, Integer promptVersion, Integer timeoutMs) {
+            this(userId, sceneCode, promptVersion, timeoutMs, false);
         }
     }
 
