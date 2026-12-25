@@ -13,6 +13,8 @@ import com.hbue.ordering.ai.service.AiInputGuard;
 import com.hbue.ordering.ai.service.AiInvocationLogService;
 import com.hbue.ordering.ai.service.AiMessageOutboxService;
 import com.hbue.ordering.ai.service.AiToolProvider;
+import com.hbue.ordering.ai.service.AiUserMemoryService;
+import com.hbue.ordering.ai.service.AiUserProfileService;
 import com.hbue.ordering.ai.service.AiMenuCardResolver;
 import com.hbue.ordering.ai.service.AiKnowledgeSearchService;
 import com.hbue.ordering.ai.service.AiModelCatalog;
@@ -123,6 +125,10 @@ class AiChatServiceImplTest {
 
     private AiToolProvider toolProvider;
 
+    private AiUserProfileService userProfileService;
+
+    private AiUserMemoryService userMemoryService;
+
     /**
      * 配额预留凭据。
      */
@@ -146,12 +152,16 @@ class AiChatServiceImplTest {
         conversationMemory = mock(AiConversationMemory.class);
         outboxService = mock(AiMessageOutboxService.class);
         toolProvider = mock(AiToolProvider.class);
+        userProfileService = mock(AiUserProfileService.class);
+        when(userProfileService.resolveProfileSummary(anyLong(), any())).thenReturn("");
+        userMemoryService = mock(AiUserMemoryService.class);
+        when(userMemoryService.recall(anyLong(), anyString())).thenReturn(List.of());
 
         chatService = new AiChatServiceImpl(
                 chatGateway, sceneConfigMapper, promptTemplateService, quotaService,
                 concurrencyLimiter, metrics, inputGuard, invocationLogService,
                 modelCatalog, conversationMemory, outboxService, toolProvider,
-                mock(AiMenuCardResolver.class), mock(AiKnowledgeSearchService.class));
+                mock(AiMenuCardResolver.class), mock(AiKnowledgeSearchService.class), userProfileService, userMemoryService);
 
         AiSceneConfigDO sceneConfig = new AiSceneConfigDO();
         sceneConfig.setEnabled(1);
@@ -304,7 +314,7 @@ class AiChatServiceImplTest {
         when(knowledge.search("退款规则", null, null, null)).thenReturn(List.of());
         var service = new AiChatServiceImpl(chatGateway, sceneConfigMapper, promptTemplateService, quotaService,
                 concurrencyLimiter, metrics, inputGuard, invocationLogService, modelCatalog, conversationMemory,
-                outboxService, toolProvider, mock(AiMenuCardResolver.class), knowledge);
+                outboxService, toolProvider, mock(AiMenuCardResolver.class), knowledge, userProfileService, userMemoryService);
         var response = service.chat(7L, "退款规则", "conv-1", scene.getCode());
         assertTrue(response.answer().contains("未在知识库中找到"));
         verify(quotaService).settle(helpReservation, 0);
@@ -337,7 +347,7 @@ class AiChatServiceImplTest {
                         answer("《静夜思》通常认为是李白所作。"), "ollama", "qwen2.5:1.5b"));
         var service = new AiChatServiceImpl(chatGateway, sceneConfigMapper, promptTemplateService, quotaService,
                 concurrencyLimiter, metrics, inputGuard, invocationLogService, modelCatalog, conversationMemory,
-                outboxService, toolProvider, mock(AiMenuCardResolver.class), knowledge);
+                outboxService, toolProvider, mock(AiMenuCardResolver.class), knowledge, userProfileService, userMemoryService);
 
         AiChatResponse response = service.chat(7L, "静夜思是谁写的", "conv-1", scene.getCode());
 
@@ -374,7 +384,7 @@ class AiChatServiceImplTest {
         var service = new AiChatServiceImpl(chatGateway, sceneConfigMapper, promptTemplateService, quotaService,
                 concurrencyLimiter, metrics, inputGuard, invocationLogService, modelCatalog, conversationMemory,
                 outboxService, toolProvider, new AiMenuCardResolverImpl(source, "internal"),
-                mock(AiKnowledgeSearchService.class));
+                mock(AiKnowledgeSearchService.class), userProfileService, userMemoryService);
         var response = service.chat(7L, "推荐菜品", "conv-1", AiScene.ASSISTANT.getCode(), "Bearer test");
         assertEquals(1, response.cards().size());
         assertEquals("新名称", response.cards().getFirst().productName());
@@ -524,7 +534,7 @@ class AiChatServiceImplTest {
                 new AiQuotaService.QuotaReservation(7L, AiScene.POETRY.getCode(), LocalDate.now(), 800));
         return new AiChatServiceImpl(chatGateway, sceneConfigMapper, promptTemplateService, quotaService,
                 concurrencyLimiter, metrics, inputGuard, invocationLogService, modelCatalog, conversationMemory,
-                outboxService, toolProvider, mock(AiMenuCardResolver.class), knowledge);
+                outboxService, toolProvider, mock(AiMenuCardResolver.class), knowledge, userProfileService, userMemoryService);
     }
 
     /**
@@ -535,5 +545,87 @@ class AiChatServiceImplTest {
      */
     private ChatResponse answer(String text) {
         return new ChatResponse(List.of(new Generation(new AssistantMessage(text))));
+    }
+
+    /**
+     * 校验学生对话入口 /ai/chat 拒绝内部结构化场景（search_intent）与管理辅助场景（ticket_assist），
+     * 避免学生端通过 scene 参数绕过配额与提示词边界；非法场景在查配置与预留配额前直接拦截。
+     */
+    @Test
+    void shouldRejectNonStudentScenesFromStudentChatEndpoint() {
+        BusinessException intentEx = assertThrows(BusinessException.class,
+                () -> chatService.chat(7L, "火锅", null, AiScene.SEARCH_INTENT.getCode()));
+        assertEquals(AiErrorCode.INVALID_INPUT.code(), intentEx.getErrorCode().code());
+
+        BusinessException ticketEx = assertThrows(BusinessException.class,
+                () -> chatService.chat(7L, "帮我写工单回复", null, AiScene.TICKET_ASSIST.getCode()));
+        assertEquals(AiErrorCode.INVALID_INPUT.code(), ticketEx.getErrorCode().code());
+
+        verify(quotaService, never()).reserve(anyLong(), anyString(), any());
+        verifyNoInteractions(chatGateway);
+    }
+
+    /** 助手场景把非空画像摘要注入系统指令（模板无占位符时附在末尾），且不污染用户消息。 */
+    @Test
+    @SuppressWarnings("unchecked")
+    void assistantChatInjectsUserProfileIntoSystemMessage() {
+        when(userProfileService.resolveProfileSummary(eq(7L), any())).thenReturn("常点窗口：一食堂；常点价格带：10–20元。");
+        when(invocationLogService.recordSuccess(
+                anyLong(), anyString(), anyString(), anyString(),
+                any(), any(AiTokenUsage.class), anyLong())).thenReturn(50L);
+        when(chatGateway.call(anyList(), any(AiChatGateway.CallContext.class), anyList()))
+                .thenReturn(new AiChatGateway.Result(answer("可以试试粥"), "ollama", "qwen2.5:1.5b"));
+
+        chatService.chat(7L, "推荐个午饭", "conv-profile", AiScene.ASSISTANT.getCode());
+
+        org.mockito.ArgumentCaptor<List<org.springframework.ai.chat.messages.Message>> captor =
+                org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(chatGateway).call(captor.capture(), any(AiChatGateway.CallContext.class), anyList());
+        String systemText = captor.getValue().getFirst().getText();
+        assertTrue(systemText.contains("常点窗口：一食堂"), "系统指令应包含画像摘要: " + systemText);
+        assertFalse(captor.getValue().getLast().getText().contains("常点窗口：一食堂"), "用户消息不应混入画像");
+    }
+
+    /** 模板声明了 {{profile}} 但用户无画像时，原位清掉占位符而不保留字面量。 */
+    @Test
+    @SuppressWarnings("unchecked")
+    void assistantChatRemovesProfilePlaceholderWhenProfileAbsent() {
+        when(promptTemplateService.requireActive(AiScene.ASSISTANT))
+                .thenReturn(new AiPromptTemplateService.ActivePrompt("assistant_profile", 4, "你是助手。{{profile}}"));
+        when(userProfileService.resolveProfileSummary(eq(7L), any())).thenReturn("");
+        when(invocationLogService.recordSuccess(
+                anyLong(), anyString(), anyString(), anyString(),
+                any(), any(AiTokenUsage.class), anyLong())).thenReturn(51L);
+        when(chatGateway.call(anyList(), any(AiChatGateway.CallContext.class), anyList()))
+                .thenReturn(new AiChatGateway.Result(answer("你好"), "ollama", "qwen2.5:1.5b"));
+
+        chatService.chat(7L, "你好", "conv-profile-empty", AiScene.ASSISTANT.getCode());
+
+        org.mockito.ArgumentCaptor<List<org.springframework.ai.chat.messages.Message>> captor =
+                org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(chatGateway).call(captor.capture(), any(AiChatGateway.CallContext.class), anyList());
+        assertFalse(captor.getValue().getFirst().getText().contains("{{profile}}"), "空占位符必须被清理");
+    }
+
+    /** 助手场景把召回的非空长期记忆注入系统指令，并声明当轮用户明确表达优先于历史记忆。 */
+    @Test
+    @SuppressWarnings("unchecked")
+    void assistantChatInjectsLongTermMemoryWithCurrentTurnPriority() {
+        when(userMemoryService.recall(eq(7L), anyString())).thenReturn(List.of("不吃辣", "不吃香菜"));
+        when(invocationLogService.recordSuccess(
+                anyLong(), anyString(), anyString(), anyString(),
+                any(), any(AiTokenUsage.class), anyLong())).thenReturn(52L);
+        when(chatGateway.call(anyList(), any(AiChatGateway.CallContext.class), anyList()))
+                .thenReturn(new AiChatGateway.Result(answer("好的"), "ollama", "qwen2.5:1.5b"));
+
+        chatService.chat(7L, "来一份特辣麻辣烫", "conv-memory", AiScene.ASSISTANT.getCode());
+
+        org.mockito.ArgumentCaptor<List<org.springframework.ai.chat.messages.Message>> captor =
+                org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(chatGateway).call(captor.capture(), any(AiChatGateway.CallContext.class), anyList());
+        String systemText = captor.getValue().getFirst().getText();
+        assertTrue(systemText.contains("不吃辣"), "系统指令应包含长期记忆: " + systemText);
+        assertTrue(systemText.contains("当轮用户明确表达优先于历史记忆"), "必须声明当轮表达优先: " + systemText);
+        assertFalse(captor.getValue().getLast().getText().contains("不吃辣"), "用户消息不应混入长期记忆");
     }
 }

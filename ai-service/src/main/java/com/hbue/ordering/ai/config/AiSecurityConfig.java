@@ -79,6 +79,9 @@ public class AiSecurityConfig {
                         .requestMatchers("/actuator/metrics", "/actuator/metrics/**").hasRole("SYSTEM_ADMIN")
                         // 存活探测不访问业务数据，允许匿名用于本地与容器健康检查。
                         .requestMatchers("/ai/ping").permitAll()
+                        // 内部服务间接口不在网关路由内，统一由控制器校验 X-Internal-Token，
+                        // 与 notification-service、support-service 的内部接口口径一致。
+                        .requestMatchers("/internal/**").permitAll()
                         // 对话入口需要已验证身份：用户 ID 只能从 JWT 中取得，不接受请求体传入。
                         .requestMatchers("/ai", "/ai/**").authenticated()
                         .anyRequest().denyAll())

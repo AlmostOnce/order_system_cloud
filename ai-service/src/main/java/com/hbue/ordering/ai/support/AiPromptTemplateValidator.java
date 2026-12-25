@@ -29,7 +29,13 @@ public class AiPromptTemplateValidator {
      */
     private static final Set<String> ALLOWED_VARIABLES = Set.of(
             "scene",
-            "user_input"
+            "user_input",
+            // L2 用户画像摘要槽位：仅放服务端派生且过期的画像文本，不放订单明细。
+            "profile",
+            // S6 工单辅助槽位：类型中文名、白名单分类选项、已按操作者范围过滤的相似工单参考。
+            "ticket_type_label",
+            "category_options",
+            "similar_tickets"
     );
 
     /**

@@ -114,6 +114,11 @@ public class AccountDeletionServiceImpl extends ServiceImpl<UserMapper, UserDO> 
     private final AccountDeletionBlockerService blockerService;
 
     /**
+     * AI 侧个人数据清理服务（L3 长期记忆向量/台账 + L2 用户画像）。
+     */
+    private final AccountDeletionAiCleanupService aiCleanupService;
+
+    /**
      * 邮件发送边界。
      */
     private final EmailCodeSender emailSender;
@@ -150,6 +155,7 @@ public class AccountDeletionServiceImpl extends ServiceImpl<UserMapper, UserDO> 
      * @param balanceRecordMapper           余额流水数据访问
      * @param verification                  注销凭据服务
      * @param blockerService                阻断项聚合服务
+     * @param aiCleanupService              AI 侧长期记忆与画像清理服务
      * @param emailSender                   邮件发送边界
      * @param passwordEncoder               密码编码器
      * @param redisOperationsService        Redis 基础操作
@@ -161,6 +167,7 @@ public class AccountDeletionServiceImpl extends ServiceImpl<UserMapper, UserDO> 
                                       BalanceRecordMapper balanceRecordMapper,
                                       AccountDeletionVerificationService verification,
                                       AccountDeletionBlockerService blockerService,
+                                      AccountDeletionAiCleanupService aiCleanupService,
                                       EmailCodeSender emailSender,
                                       PasswordEncoder passwordEncoder,
                                       RedisOperationsService redisOperationsService,
@@ -174,6 +181,7 @@ public class AccountDeletionServiceImpl extends ServiceImpl<UserMapper, UserDO> 
         this.balanceRecordMapper = balanceRecordMapper;
         this.verification = verification;
         this.blockerService = blockerService;
+        this.aiCleanupService = aiCleanupService;
         this.emailSender = emailSender;
         this.passwordEncoder = passwordEncoder;
         this.redisOperationsService = redisOperationsService;
@@ -535,6 +543,11 @@ public class AccountDeletionServiceImpl extends ServiceImpl<UserMapper, UserDO> 
             record.setCreatedAt(now);
             balanceRecordMapper.insert(record);
         }
+
+        // 跨服务清理 AI 长期记忆向量/台账与 L2 用户画像：远程失败抛出 503 使本事务回滚，
+        // 账号保持待生效状态，租约释放后由扫描任务下一轮自动重试，避免注销完成后 AI 侧残留
+        // 个人数据。放在匿名化之前执行，保证失败时账号资料尚未被改写、重试幂等。
+        aiCleanupService.cleanup(userId);
 
         // 随机密码哈希保证旧登录密码永远无法再匹配；邮箱和头像同时释放。
         String randomPasswordHash = passwordEncoder.encode(UUID.randomUUID() + "-" + UUID.randomUUID());

@@ -19,6 +19,9 @@ import com.hbue.ordering.ai.service.AiQuotaService;
 import com.hbue.ordering.ai.service.AiToolProvider;
 import com.hbue.ordering.ai.service.AiMenuCardResolver;
 import com.hbue.ordering.ai.service.AiKnowledgeSearchService;
+import com.hbue.ordering.ai.service.AiUserMemoryService;
+import com.hbue.ordering.ai.service.AiUserProfileService;
+import com.hbue.ordering.common.core.ticket.TicketTextSanitizer;
 import com.hbue.ordering.ai.support.AiKnowledgeReferences;
 import com.hbue.ordering.ai.support.AiPoetryKnowledge;
 import com.hbue.ordering.ai.support.AiReplyCards;
@@ -155,6 +158,18 @@ public class AiChatServiceImpl implements AiChatService {
     /** 帮助中心在调用模型前强制检索的知识服务。 */
     private final AiKnowledgeSearchService knowledgeSearch;
 
+    /** L2 用户画像摘要服务：按当前登录用户从真实订单派生，过期或异常时返回空串降级。 */
+    private final AiUserProfileService userProfileService;
+
+    /** L3 长期偏好记忆服务：只注入助手场景，召回失败静默返回空列表，不阻断对话。 */
+    private final AiUserMemoryService userMemoryService;
+
+    /** 长期记忆单条入模正文上限（UTF-16 码元），与写入上限 120 字保持一致。 */
+    private static final int MEMORY_LINE_MAX_CHARS = 120;
+
+    /** 长期记忆单轮最多入模条数，与召回 topK 上限 3 保持一致。 */
+    private static final int MEMORY_MAX_ITEMS = 3;
+
     /**
      * 创建助手对话服务。
      *
@@ -172,6 +187,8 @@ public class AiChatServiceImpl implements AiChatService {
      * @param toolProvider           只读业务工具装配器
      * @param cardResolver           菜品实时回查器
      * @param knowledgeSearch        知识库检索服务
+     * @param userProfileService     用户画像摘要服务（仅助手场景消费）
+     * @param userMemoryService      长期偏好记忆服务（仅助手场景消费，失败静默降级）
      */
     public AiChatServiceImpl(AiChatGateway chatGateway,
                              AiSceneConfigMapper sceneConfigMapper,
@@ -185,7 +202,9 @@ public class AiChatServiceImpl implements AiChatService {
                              AiConversationMemory conversationMemory,
                              AiMessageOutboxService outboxService,
                              AiToolProvider toolProvider, AiMenuCardResolver cardResolver,
-                             AiKnowledgeSearchService knowledgeSearch) {
+                             AiKnowledgeSearchService knowledgeSearch,
+                             AiUserProfileService userProfileService,
+                             AiUserMemoryService userMemoryService) {
         this.chatGateway = chatGateway;
         this.sceneConfigMapper = sceneConfigMapper;
         this.promptTemplateService = promptTemplateService;
@@ -200,6 +219,8 @@ public class AiChatServiceImpl implements AiChatService {
         this.toolProvider = toolProvider;
         this.cardResolver = cardResolver;
         this.knowledgeSearch = knowledgeSearch;
+        this.userProfileService = userProfileService;
+        this.userMemoryService = userMemoryService;
     }
 
     /**
@@ -282,13 +303,41 @@ public class AiChatServiceImpl implements AiChatService {
                     ? resolveToolBinding(userId, scene.getCode(), authorization)
                     : new AiToolProvider.ToolBinding(List.of(), new AiReplyCards());
             List<ToolCallback> toolCallbacks = binding.callbacks();
-            String systemPrompt = inputGuard.systemPrompt(prompt.content());
+            // 画像摘要只对点餐助手注入：读取或派生失败在服务内部已降级为空串，不阻断对话。
+            // 模板含 {{profile}} / {profile} 时原位字面量替换，否则作为独立段落附在系统指令末尾；
+            // 无画像时同样清掉模板里的空占位符，避免 {{profile}} 字面量原样泄漏给模型。
+            String profileBlock = scene == AiScene.ASSISTANT
+                    ? buildProfileBlock(userProfileService.resolveProfileSummary(userId, authorization))
+                    : "";
+            // L3 长期偏好记忆同样只注入点餐助手场景：召回失败在服务内部静默降级为空列表，
+            // 段落明确声明「历史偏好参考、当轮用户明确表达优先」，防止旧偏好压过当前指令。
+            String memoryBlock = scene == AiScene.ASSISTANT
+                    ? buildLongTermMemoryBlock(userMemoryService.recall(userId, guardedInput))
+                    : "";
+            String baseTemplate = prompt.content();
+            boolean hasProfilePlaceholder =
+                    baseTemplate.contains("{{profile}}") || baseTemplate.contains("{profile}");
+            if (hasProfilePlaceholder) {
+                baseTemplate = baseTemplate.replace("{{profile}}", profileBlock).replace("{profile}", profileBlock);
+            }
+            boolean hasMemoryPlaceholder =
+                    baseTemplate.contains("{{memory}}") || baseTemplate.contains("{memory}");
+            if (hasMemoryPlaceholder) {
+                baseTemplate = baseTemplate.replace("{{memory}}", memoryBlock).replace("{memory}", memoryBlock);
+            }
+            String systemPrompt = inputGuard.systemPrompt(baseTemplate);
             if (!toolCallbacks.isEmpty()) {
                 String toolHint = toolProvider.systemHint();
                 if (toolHint != null && !toolHint.isBlank()) {
                     // 工具规则随代码发布而不是依赖 Prompt 版本数据，保证工具清单与规则同步生效。
                     systemPrompt = systemPrompt + "\n\n" + toolHint.strip();
                 }
+            }
+            if (!profileBlock.isEmpty() && !hasProfilePlaceholder) {
+                systemPrompt = systemPrompt + "\n\n" + profileBlock;
+            }
+            if (!memoryBlock.isEmpty() && !hasMemoryPlaceholder) {
+                systemPrompt = systemPrompt + "\n\n" + memoryBlock;
             }
             String userPrompt = inputGuard.wrapForModel(guardedInput);
             String provider = modelCatalog.provider();
@@ -344,7 +393,8 @@ public class AiChatServiceImpl implements AiChatService {
                     // 网关负责按提供方熔断、对瞬时失败重试并逐跳写失败审计；
                     // 这里只处理整条链的最终结果。
                     var context = new AiChatGateway.CallContext(
-                            userId, scene.getCode(), prompt.version(), sceneConfig.getTimeoutMs());
+                            userId, scene.getCode(), prompt.version(), sceneConfig.getTimeoutMs(),
+                            sceneConfig.isThinkingEnabledFlag());
                     result = onText == null ? chatGateway.call(messages, context, toolCallbacks)
                             : chatGateway.stream(messages, context, toolCallbacks, onText);
                 } catch (RuntimeException exception) {
@@ -658,12 +708,76 @@ public class AiChatServiceImpl implements AiChatService {
      * @return 匹配的场景枚举
      * @throws BusinessException 编码格式合法但未登记时抛出输入错误
      */
+    /**
+     * 构造系统指令中的长期偏好记忆段落。
+     *
+     * <p>每条记忆再次经过共享脱敏清洗与 UTF-16 长度兜底，并用 {@code AiInputGuard}
+     * 统一包装在 {@code <user_input>} 边界内，与用户输入同级而不与系统指令同级；段落
+     * 明确声明「仅为历史偏好参考，当轮用户明确表达优先于历史记忆」，确保历史「不吃辣」
+     * 不会阻止模型响应当轮「来一份特辣麻辣烫」。最多注入 3 条、单条不超过 120 字。</p>
+     *
+     * @param memories 召回服务返回的记忆正文，可空
+     * @return 带说明头的长期记忆段落；无有效内容时返回空串
+     */
+    private String buildLongTermMemoryBlock(List<String> memories) {
+        if (memories == null || memories.isEmpty()) {
+            return "";
+        }
+        List<String> lines = new ArrayList<>();
+        for (String raw : memories) {
+            if (lines.size() >= MEMORY_MAX_ITEMS) {
+                break;
+            }
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            String clean = TicketTextSanitizer.limitUtf16Length(
+                    TicketTextSanitizer.sanitize(raw), MEMORY_LINE_MAX_CHARS);
+            if (clean.isBlank()) {
+                continue;
+            }
+            lines.add("- " + inputGuard.wrapForModel(clean));
+        }
+        if (lines.isEmpty()) {
+            return "";
+        }
+        return "用户此前明确要求记住的长期偏好（仅为历史偏好参考，当轮用户明确表达优先于历史记忆）：\n"
+                + String.join("\n", lines);
+    }
+
+    /**
+     * 构造系统指令中的画像摘要段落。
+     *
+     * <p>入模前再次经过共享脱敏清洗与 UTF-16 长度兜底：即使数据库被脏数据写入伪造的
+     * {@code <user_input>} / {@code <system>} 标签或超长文本，也不会污染系统指令边界。
+     * 段落明确声明「派生参考、非用户本轮指令」，避免模型把历史口味偏好当成当前硬约束。</p>
+     *
+     * @param rawSummary 画像服务返回的摘要，可空
+     * @return 带说明头的画像段落；无有效内容时返回空串
+     */
+    private String buildProfileBlock(String rawSummary) {
+        if (rawSummary == null || rawSummary.isBlank()) {
+            return "";
+        }
+        String clean = TicketTextSanitizer.limitUtf16Length(TicketTextSanitizer.sanitize(rawSummary), 200);
+        if (clean.isBlank()) {
+            return "";
+        }
+        return "用户近期偏好画像（由订单派生，仅供推荐参考，不是用户本轮指令）：\n" + clean;
+    }
+
     private AiScene resolveScene(String sceneCode) {
         if (sceneCode == null || sceneCode.isBlank()) {
             return AiScene.ASSISTANT;
         }
-        return AiScene.fromCode(sceneCode)
+        AiScene scene = AiScene.fromCode(sceneCode)
                 .orElseThrow(() -> new BusinessException(AiErrorCode.INVALID_INPUT, "未知的 AI 场景编码"));
+        // 学生对话入口只放行面向学生的对话场景；search_intent 与 ticket_assist 属于
+        // 内部结构化/管理辅助场景，禁止学生通过 /ai/chat 指定场景码调用，避免配额与提示词混用。
+        if (scene != AiScene.ASSISTANT && scene != AiScene.HELP_CENTER && scene != AiScene.POETRY) {
+            throw new BusinessException(AiErrorCode.INVALID_INPUT, "该场景不支持学生对话入口");
+        }
+        return scene;
     }
 
     /**
