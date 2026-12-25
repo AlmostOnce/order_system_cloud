@@ -1,5 +1,6 @@
 package com.hbue.ordering.ai.service.impl;
 
+import com.hbue.ordering.ai.dto.AiChatHistoryResponse;
 import com.hbue.ordering.ai.dto.AiChatRequest;
 import com.hbue.ordering.ai.dto.AiChatResponse;
 import com.hbue.ordering.ai.service.AiChatEndpointService;
@@ -84,6 +85,12 @@ public class AiChatEndpointServiceImpl implements AiChatEndpointService {
         emitter.onCompletion(cancel);
         worker.start();
         return emitter;
+    }
+
+    /** 读取当前用户在指定场景下的最近会话历史，身份只取自已验签 JWT。 */
+    @Override
+    public AiChatHistoryResponse history(Jwt principal, String scene) {
+        return historyService.history(userId(principal), scene);
     }
 
     /** 清空当前用户的全部 AI 对话历史，身份只取自已验签 JWT。 */

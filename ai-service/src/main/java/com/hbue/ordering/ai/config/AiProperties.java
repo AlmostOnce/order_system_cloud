@@ -206,7 +206,7 @@ public class AiProperties {
      * <p>L3-C1 要求白名单灰度：{@code enabled=true} 时必须显式给出至少一个合法用户编号，
      * 未给白名单时直接拒绝启动，避免部署时误把功能全量开放给全部 CUSTOMER。召回参数
      * 按 L3-D2 硬约束：topK 不超过 3、相似度阈值不低于 0.35、单条正文不超过 120 字；
-     * 过期天数按 L3-C6 默认 90 天且不续期。集合名只允许 Milvus 合法标识符。</p>
+     * 偏好统一永久保存，不设过期天数。集合名只允许 Milvus 合法标识符。</p>
      */
     private void validateLongTerm() {
         Memory.LongTerm longTerm = memory.getLongTerm();
@@ -224,23 +224,14 @@ public class AiProperties {
                 || longTerm.getMinSimilarity() < 0.35 || longTerm.getMinSimilarity() > 1.0) {
             throw new IllegalArgumentException("ai.memory.long-term.min-similarity 必须在 0.35~1 之间");
         }
-        if (longTerm.getTtlDays() < 1 || longTerm.getTtlDays() > 365) {
-            throw new IllegalArgumentException("ai.memory.long-term.ttl-days 必须在 1~365 之间");
-        }
         if (longTerm.getMaxContentChars() < 20 || longTerm.getMaxContentChars() > 120) {
             throw new IllegalArgumentException("ai.memory.long-term.max-content-chars 必须在 20~120 之间");
-        }
-        if (longTerm.getCleanupBatchSize() < 1 || longTerm.getCleanupBatchSize() > 1000) {
-            throw new IllegalArgumentException("ai.memory.long-term.cleanup-batch-size 必须在 1~1000 之间");
         }
         if (longTerm.getLockLeaseSeconds() < 5 || longTerm.getLockLeaseSeconds() > 600) {
             throw new IllegalArgumentException("ai.memory.long-term.lock-lease-seconds 必须在 5~600 之间");
         }
         if (longTerm.getDeletionRetryIntervalMs() < 10000 || longTerm.getDeletionRetryIntervalMs() > 3600000) {
             throw new IllegalArgumentException("ai.memory.long-term.deletion-retry-interval-ms 必须在 10000~3600000 之间");
-        }
-        if (longTerm.getCleanupCron() == null || longTerm.getCleanupCron().isBlank()) {
-            throw new IllegalArgumentException("ai.memory.long-term.cleanup-cron 不能为空");
         }
         if (longTerm.isEnabled()) {
             try {
@@ -695,7 +686,7 @@ public class AiProperties {
          *
          * <p>默认关闭，且开启后必须配置白名单用户编号做灰度；长期记忆与 L1 会话（7 天）
          * 和 L2 画像（订单派生、7 天）完全分离：只有用户显式表达并确认的偏好才写入，
-         * 固定 90 天过期不续期，召回失败静默跳过，绝不阻断主对话链路。</p>
+         * 统一长期保存不设过期时间，召回失败静默跳过，绝不阻断主对话链路。</p>
          */
         private LongTerm longTerm = new LongTerm();
 
@@ -782,17 +773,8 @@ public class AiProperties {
             /** COSINE 相似度阈值，硬下限 0.35，低于该值的候选不召回。 */
             private double minSimilarity = 0.35;
 
-            /** 固定过期天数，默认 90 天，不随召回续期（L3-C6）。 */
-            private int ttlDays = 90;
-
             /** 单条记忆正文最大码点数，上限 120 字（L3-D2）。 */
             private int maxContentChars = 120;
-
-            /** 过期清理单批处理行数，控制单次任务占用数据库与向量库的时间。 */
-            private int cleanupBatchSize = 200;
-
-            /** 过期清理任务 cron，默认每天 03:50，避开画像与会话清理时段。 */
-            private String cleanupCron = "0 50 3 * * *";
 
             /** 清理任务与删除重试任务的 Redis 租约时长（秒）。 */
             private long lockLeaseSeconds = 30;

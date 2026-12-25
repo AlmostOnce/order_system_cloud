@@ -41,7 +41,7 @@
 | 向量同步定时任务 | ✅ | 启动后差量同步一次（失败按间隔重试，直到成功一次），默认每天 `04:10` 增量对账；Redis 分布式租约防止多实例并发同步 |
 | 工单内部辅助（P2-4） | ✅ | `POST /internal/ai/tickets/{index,similar,delete,draft}`，独立集合 `ai_ticket_vectors_v1` + 台账 `source_type=support_ticket`，`TicketTextSanitizer` 二次脱敏；草稿仅生成 `DRAFT` 绝不自动发送。2026-12-25 经网关实测索引、相似召回、学生 403 与草稿回读（见 §2.9） |
 | L2 用户画像摘要（P2-5） | ✅ | 表 `ai_user_profile`（V20 已执行）；仅 `assistant` 场景把画像注入 Prompt；订单派生后做脱敏与字符上限裁剪。2026-12-25 修复「状态值需用中文标签」与「`/orders/list` 无明细时回查 `/orders/{orderId}`」两处集成缺陷后经网关实测生效（见 §2.10） |
-| L3 长期偏好语义记忆（P2-6） | ✅ | 默认关闭 + 白名单灰度（`ai.memory.long-term.enabled=false`）；仅接受用户显式表达或确认（禁止模型推断）；独立集合 `ai_user_memory_v1` + 台账 `ai_user_memory`（V21 已执行）；召回强制 `userId` 过滤、topK≤3、阈值≥0.35、固定 90 天不续期；用户可查看/删除单条/清空全部；账号注销经内部接口联动清理。2026-12-25 端到端 54/54 通过（见 §2.11） |
+| L3 长期偏好语义记忆（P2-6） | ✅ | 默认关闭 + 白名单灰度（`ai.memory.long-term.enabled=false`）；仅接受用户显式表达或确认（禁止模型推断）；独立集合 `ai_user_memory_v1` + 台账 `ai_user_memory`（V21 已执行）；召回强制 `userId` 过滤、topK≤3、阈值≥0.35；偏好统一永久保存（2026-12-25 三次拍板，V22 已执行移除 `expires_at`），仅用户主动删除/清空或账号注销清理；用户可查看/删除单条/清空全部；账号注销经内部接口联动清理。2026-12-25 端到端 54/54 通过（见 §2.11） |
 | 长期记忆用户控制入口 | ✅ | `GET/DELETE /api/ai/memory`、`POST /api/ai/memory`、`POST /api/ai/memory/confirm`、`DELETE /api/ai/memory/{id}`，仅 `CUSTOMER`，用户编号只从 JWT 解析；查看/删除不依赖功能开关与白名单 |
 
 ### 1.1 当前明确未实现
@@ -121,7 +121,7 @@ Authorization: Bearer <accessToken>  // 仅 CUSTOMER
 
 - 仅 `CUSTOMER` 角色可调用（与对话入口一致）；学生端助手页右上角「清空」调用该接口。
 - 依次删除本人 `ai_db` Spring AI 会话、`ai_message_outbox` 投递账本，再调用 `notification-service` 内部接口 `POST /internal/chat/ai-history/clear` 删除通知侧 AI 会话及其消息、已读与事件 outbox；通知侧失败时返回 `COMMON_503`（不谎报成功，已删部分按幂等重试）。
-- **只清对话历史、不清 L3 长期偏好**（2026-12-25 拍板解耦）：本接口不再调用 `userMemoryService.clearAll`，用户已确认保存的忌口/偏好继续保留至 90 天到期，或经 `/ai/memory` 入口单独删除；账号注销仍走 `/internal/ai/users/{userId}/account-deletion/cleanup` 强制清理 L3。该解耦改动已于 2026-12-25 重打包重启 `ai-service` 生效，并经网关 `verify_p26_memory.py` 56/56 实测验证（此前 54/54 为解耦前历史结果）。
+- **只清对话历史、不清 L3 长期偏好**（2026-12-25 拍板解耦）：本接口不再调用 `userMemoryService.clearAll`，用户已确认保存的忌口/偏好长期保留，仅经 `/ai/memory` 入口单独删除；账号注销仍走 `/internal/ai/users/{userId}/account-deletion/cleanup` 强制清理 L3。该解耦改动已于 2026-12-25 重打包重启 `ai-service` 生效，并经网关 `verify_p26_memory.py` 56/56 实测验证（此前 54/54 为解耦前历史结果）。
 - 返回 `data` 为删除的 Spring AI 模型上下文会话数量（无会话时为 `0`）。内部令牌缺失时直接拒绝（`COMMON_503`）。
 
 ### 2.3 菜单向量同步
@@ -386,8 +386,8 @@ DELETE /api/ai/memory           // 清空本人全部（先删全部向量再删
 - **只接受显式来源**：`memory_type` 仅允许 `EXPLICIT_PREFERENCE`，`source` 仅允许 `USER_STATEMENT` / `BUSINESS_CONFIRMED` / `ADMIN`，服务层拒绝 `MODEL_INFERRED` 等任何模型推断来源。
 - **内容准入**：写入前经 `TicketTextSanitizer` 脱敏清洗并做防投毒校验；命中手机号、证件号、地址、订单号、金额或指令性句式返回 `AI_400_05`。同一用户相同 `content_hash` 去重且**不延长过期时间**（L3-C6）。
 - **存储与隔离**：台账 `ai_db.ai_user_memory`（V21）+ 独立 Milvus 集合 `ai_user_memory_v1`（`AiUserMemoryVectorStoreConfig`，启动校验集合名不得与菜单/知识库/工单集合重名）。写入顺序：先落台账 `PENDING`（预生成 `doc_id`）→ 写向量 → 改 `ACTIVE`；向量写失败保留 `PENDING` 并返回可重试错误。删除顺序：先删向量再删台账，向量删除失败返回 `AI_503_05` 不删台账，避免产生幽灵记忆。越权删除他人条目按不存在处理（`AI_404_04`）。
-- **召回口径**：仅 `assistant` 场景；`enabled=true` 且当前用户命中 `allowed-user-ids` 时，以本轮用户输入检索独立集合，过滤条件由服务端强制注入 `userId`（不信任模型或请求参数），`topK` ≤ 3、相似度阈值 ≥ 0.35，命中后再按台账与 metadata 二次核对归属、状态与 `expires_at`。仅注入到 `assistant` 角色上下文，单条 ≤ 120 字，明确标注为历史偏好、当轮表达优先。召回或 embedding 异常静默跳过，不阻断对话。
-- **过期与注销**：`expires_at` 固定 90 天，不随召回续期；`AiUserMemoryCleanupTask` 每日 `03:50`（`ai.memory.long-term.cleanup-cron`）按租约分批清理过期台账与向量。账号注销由 `POST /internal/ai/users/{userId}/account-deletion/cleanup`（`AiUserMemoryInternalController`，校验 `X-Internal-Token`，不在网关路由内）联动删除该用户长期记忆向量、台账与 L2 画像；失败返回 503 并保留 `DELETING` 标记，由 `user-service` 事务回滚重试与 ai-service 定时重试任务共同收敛。
+- **召回口径**：仅 `assistant` 场景；`enabled=true` 且当前用户命中 `allowed-user-ids` 时，以本轮用户输入检索独立集合，过滤条件由服务端强制注入 `userId`（不信任模型或请求参数），`topK` ≤ 3、相似度阈值 ≥ 0.35，命中后再按台账与 metadata 二次核对归属与状态。仅注入到 `assistant` 角色上下文，单条 ≤ 120 字，明确标注为历史偏好、当轮表达优先。召回或 embedding 异常静默跳过，不阻断对话。
+- **留存与注销**：偏好统一永久保存，不设过期时间（V22 已移除 `expires_at` 与过期索引，无过期清理任务），仅用户主动删除/清空或账号注销时清理。账号注销由 `POST /internal/ai/users/{userId}/account-deletion/cleanup`（`AiUserMemoryInternalController`，校验 `X-Internal-Token`，不在网关路由内）联动删除该用户长期记忆向量、台账与 L2 画像；失败返回 503 并保留 `DELETING` 标记，由 `user-service` 事务回滚重试与 ai-service 定时重试任务共同收敛。
 - **过期与清空历史边界（2026-12-25 更新）**：`DELETE /api/ai/chat/history` 已解耦，**不再联动删除 L3**；清空全部走 `DELETE /api/ai/memory`，单删走 `DELETE /api/ai/memory/{id}`。
 - **运行期实测（2026-12-25，解耦前历史记录）**：`.local/verify_p26_memory.py` 端到端 54/54 通过，覆盖显式写入/确认、去重不续期、10 个投毒样本与超长拦截、白名单拒绝（`AI_503_11`）、双账号隔离（列表/向量过滤/对话回答均不含他人偏好）、单条删除与越权 404、清空历史联动（当时联动规则，现已改为保留 L3）、清空全部、注销内部清理（台账/向量/画像归零）、错误内部令牌 401。拍板口径与实现映射见 [`AI_LONG_TERM_MEMORY_DECISIONS.md`](../docs/features/ai/AI_LONG_TERM_MEMORY_DECISIONS.md) §5。
 
@@ -448,7 +448,7 @@ DELETE /api/ai/memory           // 清空本人全部（先删全部向量再删
 | `AI_MEMORY_LONG_TERM_ALLOWED_USER_IDS` | 空 | 灰度白名单用户内部编号，逗号或空白分隔（如 `20,21`）；开启时必填 |
 | `MILVUS_USER_MEMORY_COLLECTION` | `ai_user_memory_v1` | 长期记忆独立 Milvus 集合名，不得与菜单/知识库/工单集合重名 |
 | `AI_MEMORY_LONG_TERM_TOP_K` / `AI_MEMORY_LONG_TERM_MIN_SIMILARITY` | `3` / `0.35` | 单轮召回上限（1–3）与 COSINE 相似度阈值（0.35–1） |
-| `AI_MEMORY_LONG_TERM_TTL_DAYS` / `AI_MEMORY_LONG_TERM_MAX_CONTENT_CHARS` | `90` / `120` | 固定过期天数（1–365，不续期）与单条正文最大码点数（20–120） |
+| `AI_MEMORY_LONG_TERM_MAX_CONTENT_CHARS` | `120` | 单条正文最大码点数（20–120）；偏好统一永久保存，无过期天数配置 |
 | `AI_MEMORY_LONG_TERM_CLEANUP_CRON` / `AI_MEMORY_LONG_TERM_CLEANUP_BATCH_SIZE` | `0 50 3 * * *` / `200` | 过期记忆清理 cron 与单批行数（1–1000） |
 | `AI_MEMORY_LONG_TERM_LOCK_LEASE_SECONDS` / `AI_MEMORY_LONG_TERM_DELETION_RETRY_INTERVAL_MS` | `30` / `60000` | 清理/删除重试任务的 Redis 租约秒数（5–600）与注销删除失败后的重试间隔毫秒（10000–3600000） |
 | `AI_MESSAGE_OUTBOX_ENABLED` | `true` | 展示消息投递开关；关闭后只返回模型回答，不产生消息页记录 |
@@ -509,7 +509,7 @@ Spring AI 的自带重试已经关闭（`spring.ai.retry.max-attempts=1`、OpenA
 | 表 | 用途 | 当前状态 |
 |---|---|---|
 | `ai_user_profile` | L2 用户画像快照：常点窗口 ID、口味中文标签、价格带、入模摘要（≤120 字）、版本与 `expires_at` | ✅ V20 已执行（2026-12-25）；用户 11 画像实测生成。表缺失时代码捕获 SQL 异常并降级用内存短缓存派生，不阻断对话 |
-| `ai_user_memory` | L3 长期偏好记忆台账：`user_id`、`memory_type`（仅 `EXPLICIT_PREFERENCE`）、`content`、`source`（`USER_STATEMENT`/`BUSINESS_CONFIRMED`/`ADMIN`）、`content_hash`（同用户去重且不续期）、`doc_id`、`status`（`PENDING`/`ACTIVE`/`DELETING`）、固定 `expires_at`；唯一键 `(user_id, content_hash)` | ✅ V21 已执行（2026-12-25）；2026-12-25 端到端验证后测试数据已清理 |
+| `ai_user_memory` | L3 长期偏好记忆台账：`user_id`、`memory_type`（仅 `EXPLICIT_PREFERENCE`）、`content`、`source`（`USER_STATEMENT`/`BUSINESS_CONFIRMED`/`ADMIN`）、`content_hash`（同用户去重幂等）、`doc_id`、`status`（`PENDING`/`ACTIVE`/`DELETING`）；统一永久保存（V22 移除 `expires_at`）；唯一键 `(user_id, content_hash)` | ✅ V21 / V22 已执行（2026-12-25）；2026-12-25 端到端验证后测试数据已清理 |
 | `ai_scene_config` | 场景编码、启停开关与场景级参数（超时、并发、每日配额、思考开关） | 种子行 `assistant`、`poetry`、`search_intent`、`ticket_assist`（enabled=1），`help_center`（enabled=0，待索引验收后启用）；V18/V19 已执行 |
 | `ai_prompt_template` | Prompt 名称、版本、正文、状态 | 种子行 `assistant` v2、`poetry` v2、`search_intent` v3、`help_center` v1、`ticket_assist` v1（ACTIVE） |
 | `ai_invocation_log` | 模型调用事实：场景、模型、Prompt 版本、token、耗时、状态、请求 ID | 空表，运行时写入 |

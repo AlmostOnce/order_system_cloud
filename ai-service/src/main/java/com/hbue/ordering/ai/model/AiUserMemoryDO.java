@@ -9,7 +9,8 @@ import java.time.LocalDateTime;
  * AI 长期偏好记忆台账实体，对应 {@code ai_db.ai_user_memory}。
  *
  * <p>台账是 L3 长期记忆的事实源：向量库只保存 {@code docId} 对应的正文向量，
- * 召回命中后必须回查本表确认条目仍为 {@code ACTIVE} 且未过期。写入顺序固定为
+ * 召回命中后必须回查本表确认条目仍为 {@code ACTIVE}。偏好统一长期保存，不设过期时间，
+ * 仅在用户主动删除/清空或账号注销时清理。写入顺序固定为
  * 「先插入 PENDING 台账（预生成 docId）→ 写 Milvus → 更新为 ACTIVE」，删除顺序固定为
  * 「先删向量 → 再删台账」，避免出现台账已删但向量残留的幽灵记忆。</p>
  *
@@ -57,9 +58,6 @@ public class AiUserMemoryDO {
 
     /** 状态：PENDING / ACTIVE / DELETING。 */
     private String status;
-
-    /** 固定过期时间（默认写入后 90 天），不随召回续期；到期由清理任务物理删除向量与台账。 */
-    private LocalDateTime expiresAt;
 
     /** 创建时间。 */
     private LocalDateTime createdAt;

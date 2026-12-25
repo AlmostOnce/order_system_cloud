@@ -49,8 +49,8 @@ import static org.mockito.Mockito.when;
  * L3 长期偏好记忆服务单元测试。
  *
  * <p>覆盖：写入顺序（PENDING 台账 → Milvus → ACTIVE）、投毒与敏感信息 100% 拒绝、
- * 白名单灰度拦截、固定 TTL 去重不续期、召回强制 userId 过滤与台账回查、单条/全部/注销
- * 删除顺序与失败保留、过期清理与注销重试任务。</p>
+ * 白名单灰度拦截、同内容幂等去重、召回强制 userId 过滤与台账回查、单条/全部/注销
+ * 删除顺序与失败保留、注销重试任务。</p>
  *
  * @author order-system
  * @date 2026-12-25
@@ -112,9 +112,7 @@ class AiUserMemoryServiceImplTest {
         assertEquals("不吃香菜", vo.content());
         assertEquals(AiUserMemoryService.MEMORY_TYPE_EXPLICIT_PREFERENCE, vo.memoryType());
         assertEquals(AiUserMemoryService.SOURCE_USER_STATEMENT, vo.source());
-        assertNotNull(vo.expiresAt());
-        assertTrue(vo.expiresAt().isAfter(LocalDateTime.now().plusDays(89)));
-        assertTrue(vo.expiresAt().isBefore(LocalDateTime.now().plusDays(91)));
+        assertNotNull(vo.createdAt());
 
         ArgumentCaptor<AiUserMemoryDO> rowCaptor = ArgumentCaptor.forClass(AiUserMemoryDO.class);
         verify(memoryMapper).insert(rowCaptor.capture());
@@ -178,36 +176,48 @@ class AiUserMemoryServiceImplTest {
         verify(memoryMapper, never()).insert(any());
     }
 
-    /** 同用户相同内容且未过期时幂等返回已有条目，不重复写向量也不延长过期时间（固定 TTL）。 */
+    /** 同用户相同内容已存在 ACTIVE 条目时幂等返回已有条目，不重复写向量（统一永久保存）。 */
     @Test
-    void dedupeReturnsExistingWithoutRenewal() {
-        LocalDateTime fixedExpiry = LocalDateTime.now().plusDays(30);
-        AiUserMemoryDO existing = row(9L, 7L, "不吃辣", "doc-existing", "ACTIVE", fixedExpiry);
+    void dedupeReturnsExistingWithoutRewriting() {
+        AiUserMemoryDO existing = row(9L, 7L, "不吃辣", "doc-existing", "ACTIVE");
         when(memoryMapper.selectByUserIdAndHash(eq(7L), anyString())).thenReturn(existing);
 
         AiUserMemoryVO vo = service.remember(7L, "不吃辣", AiUserMemoryService.SOURCE_USER_STATEMENT);
 
         assertEquals(9L, vo.id());
-        assertEquals(fixedExpiry, vo.expiresAt());
+        assertEquals("不吃辣", vo.content());
         verify(memoryMapper, never()).insert(any());
         verify(milvusVectorStore, never()).add(anyList());
     }
 
-    /** 召回强制带 userId 过滤，命中后核对 metadata 归属并回查台账，过滤他人与过期条目。 */
+    /** 列表直接读取当前用户 ACTIVE 条目，不依赖任何过期条件。 */
+    @Test
+    void listReturnsActiveEntriesWithoutExpiryFilter() {
+        when(memoryMapper.selectActiveByUserId(7L))
+                .thenReturn(List.of(row(1L, 7L, "不吃辣", "doc-1", "ACTIVE")));
+
+        List<AiUserMemoryVO> memories = service.list(7L);
+
+        assertEquals(1, memories.size());
+        assertEquals("不吃辣", memories.get(0).content());
+        verify(memoryMapper).selectActiveByUserId(7L);
+    }
+
+    /** 召回强制带 userId 过滤，命中后核对 metadata 归属并回查台账，过滤他人与非 ACTIVE 条目。 */
     @Test
     void recallFiltersByUserAndRechecksLedger() {
         Document ownHit = Document.builder().id("doc-7").text("不吃辣")
                 .metadata(Map.of("userId", 7L)).build();
         Document otherHit = Document.builder().id("doc-8").text("他人记忆")
                 .metadata(Map.of("userId", 8L)).build();
-        Document expiredHit = Document.builder().id("doc-expired").text("过期记忆")
+        Document deletingHit = Document.builder().id("doc-deleting").text("删除中记忆")
                 .metadata(Map.of("userId", 7L)).build();
         when(milvusVectorStore.similaritySearch(any(SearchRequest.class)))
-                .thenReturn(List.of(ownHit, otherHit, expiredHit));
+                .thenReturn(List.of(ownHit, otherHit, deletingHit));
         when(memoryMapper.selectByDocId("doc-7"))
-                .thenReturn(row(1L, 7L, "不吃辣", "doc-7", "ACTIVE", LocalDateTime.now().plusDays(10)));
-        when(memoryMapper.selectByDocId("doc-expired"))
-                .thenReturn(row(2L, 7L, "过期记忆", "doc-expired", "ACTIVE", LocalDateTime.now().minusMinutes(1)));
+                .thenReturn(row(1L, 7L, "不吃辣", "doc-7", "ACTIVE"));
+        when(memoryMapper.selectByDocId("doc-deleting"))
+                .thenReturn(row(2L, 7L, "删除中记忆", "doc-deleting", "DELETING"));
 
         List<String> memories = service.recall(7L, "推荐点吃的");
 
@@ -233,7 +243,7 @@ class AiUserMemoryServiceImplTest {
     /** 单条删除先删向量再删台账；向量删除失败保留台账并返回可重试错误。 */
     @Test
     void deleteOneDeletesVectorThenLedger() {
-        AiUserMemoryDO existing = row(5L, 7L, "不吃香菜", "doc-5", "ACTIVE", LocalDateTime.now().plusDays(10));
+        AiUserMemoryDO existing = row(5L, 7L, "不吃香菜", "doc-5", "ACTIVE");
         when(memoryMapper.selectByIdAndUserId(5L, 7L)).thenReturn(existing);
 
         service.deleteOne(7L, 5L);
@@ -246,7 +256,7 @@ class AiUserMemoryServiceImplTest {
     /** 向量删除失败时不能先删台账，避免向量残留；返回 503 供用户重试。 */
     @Test
     void deleteOneKeepsLedgerWhenVectorDeleteFails() {
-        AiUserMemoryDO existing = row(5L, 7L, "不吃香菜", "doc-5", "ACTIVE", LocalDateTime.now().plusDays(10));
+        AiUserMemoryDO existing = row(5L, 7L, "不吃香菜", "doc-5", "ACTIVE");
         when(memoryMapper.selectByIdAndUserId(5L, 7L)).thenReturn(existing);
         doThrow(new RuntimeException("milvus down")).when(milvusVectorStore).delete(anyList());
 
@@ -260,8 +270,8 @@ class AiUserMemoryServiceImplTest {
     @Test
     void clearAllDeletesVectorsThenLedger() {
         List<AiUserMemoryDO> rows = List.of(
-                row(1L, 7L, "不吃辣", "doc-1", "ACTIVE", LocalDateTime.now().plusDays(10)),
-                row(2L, 7L, "不吃香菜", "doc-2", "ACTIVE", LocalDateTime.now().plusDays(10)));
+                row(1L, 7L, "不吃辣", "doc-1", "ACTIVE"),
+                row(2L, 7L, "不吃香菜", "doc-2", "ACTIVE"));
         when(memoryMapper.selectByUserId(7L)).thenReturn(rows);
         when(memoryMapper.deleteByUserId(7L)).thenReturn(2);
 
@@ -277,7 +287,7 @@ class AiUserMemoryServiceImplTest {
     @Test
     void cleanupUserMarksDeletingThenDeletesVectorsProfileAndLedger() {
         List<AiUserMemoryDO> rows = List.of(
-                row(1L, 7L, "不吃辣", "doc-1", "ACTIVE", LocalDateTime.now().plusDays(10)));
+                row(1L, 7L, "不吃辣", "doc-1", "ACTIVE"));
         when(memoryMapper.selectByUserId(7L)).thenReturn(rows);
         when(memoryMapper.deleteByUserId(7L)).thenReturn(1);
 
@@ -296,7 +306,7 @@ class AiUserMemoryServiceImplTest {
     @Test
     void cleanupUserKeepsDeletingRowsWhenVectorDeleteFails() {
         List<AiUserMemoryDO> rows = List.of(
-                row(1L, 7L, "不吃辣", "doc-1", "ACTIVE", LocalDateTime.now().plusDays(10)));
+                row(1L, 7L, "不吃辣", "doc-1", "ACTIVE"));
         when(memoryMapper.selectByUserId(7L)).thenReturn(rows);
         doThrow(new RuntimeException("milvus down")).when(milvusVectorStore).delete(anyList());
 
@@ -308,29 +318,12 @@ class AiUserMemoryServiceImplTest {
         verify(memoryMapper, never()).deleteByUserId(anyLong());
     }
 
-    /** 过期清理逐批先删向量再删台账。 */
-    @Test
-    void cleanupExpiredDeletesVectorsThenRows() {
-        List<AiUserMemoryDO> expired = List.of(
-                row(1L, 7L, "旧记忆A", "doc-1", "ACTIVE", LocalDateTime.now().minusDays(1)),
-                row(2L, 8L, "旧记忆B", "doc-2", "ACTIVE", LocalDateTime.now().minusDays(2)));
-        when(memoryMapper.selectExpiredBatch(any(LocalDateTime.class), anyInt())).thenReturn(expired);
-        when(memoryMapper.deleteByIds(List.of(1L, 2L))).thenReturn(2);
-
-        int removed = service.cleanupExpired();
-
-        assertEquals(2, removed);
-        InOrder order = inOrder(milvusVectorStore, memoryMapper);
-        order.verify(milvusVectorStore).delete(List.of("doc-1", "doc-2"));
-        order.verify(memoryMapper).deleteByIds(List.of(1L, 2L));
-    }
-
     /** 注销删除重试任务：按 DELETING 用户重新删向量、删画像、删台账。 */
     @Test
     void retryDeletingReprocessesDeletingUsers() {
         when(memoryMapper.selectDistinctDeletingUserIds(100)).thenReturn(List.of(7L));
         when(memoryMapper.selectByUserId(7L)).thenReturn(List.of(
-                row(1L, 7L, "不吃辣", "doc-1", "DELETING", LocalDateTime.now().plusDays(10))));
+                row(1L, 7L, "不吃辣", "doc-1", "DELETING")));
 
         int completed = service.retryDeleting();
 
@@ -357,8 +350,7 @@ class AiUserMemoryServiceImplTest {
         assertThrows(IllegalArgumentException.class, lowThreshold::validate);
     }
 
-    private AiUserMemoryDO row(long id, long userId, String content, String docId, String status,
-                               LocalDateTime expiresAt) {
+    private AiUserMemoryDO row(long id, long userId, String content, String docId, String status) {
         AiUserMemoryDO row = new AiUserMemoryDO();
         row.setId(id);
         row.setUserId(userId);
@@ -367,7 +359,6 @@ class AiUserMemoryServiceImplTest {
         row.setStatus(status);
         row.setMemoryType(AiUserMemoryService.MEMORY_TYPE_EXPLICIT_PREFERENCE);
         row.setSource(AiUserMemoryService.SOURCE_USER_STATEMENT);
-        row.setExpiresAt(expiresAt);
         row.setCreatedAt(LocalDateTime.now());
         return row;
     }

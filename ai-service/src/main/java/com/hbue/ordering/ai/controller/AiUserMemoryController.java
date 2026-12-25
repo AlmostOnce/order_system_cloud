@@ -50,10 +50,10 @@ public class AiUserMemoryController {
     }
 
     /**
-     * 查看当前用户仍有效的长期偏好记忆列表。
+     * 查看当前用户已保存的长期偏好记忆列表（统一永久保存）。
      *
      * @param principal 当前登录主体
-     * @return 未过期的记忆条目列表
+     * @return 记忆条目列表
      */
     @GetMapping
     @PreAuthorize("hasRole('CUSTOMER')")

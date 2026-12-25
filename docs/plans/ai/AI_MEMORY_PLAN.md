@@ -501,7 +501,7 @@ CREATE TABLE IF NOT EXISTS ai_user_profile
 | 向量库 | Milvus **独立集合** `ai_user_memory_v1`（1024 维，与当前 embedding 模型一致），与菜单集合物理隔离 |
 | 台账 | `ai_db.ai_user_memory`（V5）：记录 `user_id`、内容、来源、置信度、集合名、`doc_id`、`content_hash`、embedding 模型与维度、过期时间 |
 | 召回 | 强制 `user_id` 过滤（不可由请求参数覆盖）+ 相似度阈值（默认 0.35）+ topK ≤ 3；只把命中的短文本入模 |
-| 过期 | 条目级 `expires_at`，默认 90 天；过期条目不再召回，由清理任务删除向量与台账 |
+| 过期 | ~~条目级 `expires_at`，默认 90 天；过期条目不再召回，由清理任务删除向量与台账~~ → **2026-12-25 三次拍板改为统一永久保存**：移除 `expires_at` 与过期清理，仅用户主动删除/清空或账号注销清理 |
 | 删除 | 用户可删除单条或清空全部；注销链路清理 Milvus 向量与台账行 |
 
 **明确不做**：不存金额、库存、订单状态、优惠资格；不存完整对话原文；不把模型推测当记忆；不用过滤条件「模拟」用户隔离——隔离靠独立集合 + 强制过滤双重保证。
@@ -724,7 +724,7 @@ D3-3 ~ D3-6 可在阶段推进中逐项确认；D3-1 / D3-2 已按讨论结论�
 - 拍板与实现口径：见 [`AI_LONG_TERM_MEMORY_DECISIONS.md`](../../features/ai/AI_LONG_TERM_MEMORY_DECISIONS.md) §5（用户 2026-12-25 按推荐口径拍板）。
 - 迁移：`docs/database/migrations/ai_db/V21__create_ai_user_memory.sql` 已用 root 在开发库执行并核验（表 `ai_user_memory`、3 个 `CHECK`、`uk_ai_user_memory_user_hash`、`GRANT ... TO 'ai_service'@'%'`）。
 - 存储与集合：台账 `ai_user_memory`（`PENDING`/`ACTIVE`/`DELETING`），独立 Milvus 集合 `ai_user_memory_v1`（`AiUserMemoryVectorStoreConfig`，不跟随功能开关，保证关闭后仍可清理遗留向量）。
-- 配置（`ai.memory.long-term.*`）：`enabled=false` 默认关闭、`allowed-user-ids` 白名单灰度、`top-k=3`、`min-similarity=0.35`、`ttl-days=90`、`max-content-chars=120`、`cleanup-cron=0 50 3 * * *`、`deletion-retry-interval-ms=60000`。
+- 配置（`ai.memory.long-term.*`）：`enabled=false` 默认关闭、`allowed-user-ids` 白名单灰度、`top-k=3`、`min-similarity=0.35`、`max-content-chars=120`、`deletion-retry-interval-ms=60000`；~~`ttl-days=90`、`cleanup-cron=0 50 3 * * *`~~ 已随 2026-12-25 三次拍板（统一永久保存，V22 移除过期字段）取消。
 - 接口：用户侧 `GET/POST /api/ai/memory`、`POST /api/ai/memory/confirm`、`DELETE /api/ai/memory/{id}`、`DELETE /api/ai/memory`（均仅 `CUSTOMER`）；内部注销清理 `POST /internal/ai/users/{userId}/account-deletion/cleanup`；`DELETE /api/ai/chat/history` 联动 `clearAll`。
 - 账号注销联动（C5）：`user-service` `AccountDeletionAiCleanupService` 在 `finalizeDueUser` 匿名化前调用 `ai-service` 内部清理接口，失败抛 503 回滚并下一轮重试；`ai-service` 侧 `retryDeleting` 任务补偿 `DELETING` 残留。
 - 运行期验证（2026-12-25，`.local/verify_p26_memory.py` 54/54 通过）：双账号交叉互不召回、投毒与敏感样本 100% 拦截、删除单条/清空全部/清空历史/注销清理四条路径直接查 Milvus 确认无残留、冲突优先级按当轮表达生效。
@@ -732,9 +732,9 @@ D3-3 ~ D3-6 可在阶段推进中逐项确认；D3-1 / D3-2 已按讨论结论�
 ### 16.3 会话清理与清空入口（D3-6）
 
 - 2026-12-24 已落地 `AiSessionCleanupTask`（每日 03:30 清过期会话与超期 outbox）、`notification-service` `AiChatRetentionTask`（每日 03:15 清通知侧 AI 会话及消息/已读/outbox）与 `DELETE /api/ai/chat/history`（仅 `CUSTOMER`，联动清空会话、outbox、通知侧与 L3 长期记忆）。
-- 2026-12-25 早期运行期验证（解耦前）清空历史后 `ai_user_memory` 台账与 Milvus 向量同步清空；**同日二次拍板解耦**：`AiChatHistoryServiceImpl` 移除 `userMemoryService.clearAll` 调用，清空历史只清对话，长期偏好由 `/ai/memory` 单独管理与到期 TTL 清理，账号注销仍强制清理 L3。
+- 2026-12-25 早期运行期验证（解耦前）清空历史后 `ai_user_memory` 台账与 Milvus 向量同步清空；**同日二次拍板解耦**：`AiChatHistoryServiceImpl` 移除 `userMemoryService.clearAll` 调用，清空历史只清对话，长期偏好由 `/ai/memory` 单独管理与清理（**三次拍板改为统一永久保存**，V22 移除 `expires_at`/过期清理，仅主动删除/清空与账号注销清理），账号注销仍强制清理 L3。
 
 ### 16.4 验证边界
 
 - 已执行：`mvn -o test -pl ai-service,user-service -am` 全量通过；真实网关 + 真实 MySQL/Milvus/Ollama 端到端验证通过；`ai-service`、`user-service`、`support-service`、`search-service`、`product-service`、`order-service`、`notification-service`、`gateway-service` 运行期联调通过。
-- 未做：长期记忆过期清理任务与删除重试任务的真实定时触发与多实例租约长时演练；`ai_user_memory_v1` 集合换 embedding 模型重建/回滚演练（沿用 `AI_VECTOR_REBUILD_ROLLBACK.md` 流程）。
+- 未做：长期记忆注销删除重试任务的真实定时触发与多实例租约长时演练（过期清理任务已随统一永久保存移除）；`ai_user_memory_v1` 集合换 embedding 模型重建/回滚演练（沿用 `AI_VECTOR_REBUILD_ROLLBACK.md` 流程）。

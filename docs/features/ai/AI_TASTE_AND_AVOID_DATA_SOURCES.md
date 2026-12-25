@@ -68,14 +68,14 @@
 | 事实源 | 位置 | 特点 | 适配场景 |
 |---|---|---|---|
 | 订单备注 | `orders.remark`（`OrderDO.remark`，顾客下单时填写） | 自由文本、非结构化，可能含「不要香菜」「少油」等，需清洗与实体抽取 | 事后统计、辅助画像，不适合直接做结构化硬过滤 |
-| **长期偏好记忆（P2-6，推荐落点）** | `ai_user_memory`（台账，V21）+ 独立向量集合 `ai_user_memory_v1` | 用户显式说「不吃香菜 / 不吃辣」即一条 `EXPLICIT_PREFERENCE`：显式写入 + 确认落库、防投毒、白名单灰度、用户可查可删、固定 90 天 TTL 到期物理删除不续期；**2026-12-25 二次拍板已与清空历史解耦**，仅用户主动删除与账号注销清理 L3；禁止 `MODEL_INFERRED` 落库 | **用户显式忌口偏好的规范落点**（当前仅注入 AI 助手对话，不影响搜索过滤，见下方约束） |
+| **长期偏好记忆（P2-6，推荐落点）** | `ai_user_memory`（台账，V21）+ 独立向量集合 `ai_user_memory_v1` | 用户显式说「不吃香菜 / 不吃辣」即一条 `EXPLICIT_PREFERENCE`：显式写入 + 确认落库、防投毒、白名单灰度、用户可查可删、统一永久保存（2026-12-25 三次拍板取消 90 天 TTL，V22 已移除过期字段）；**2026-12-25 二次拍板已与清空历史解耦**，仅用户主动删除/清空与账号注销清理 L3；禁止 `MODEL_INFERRED` 落库 | **用户显式忌口偏好的规范落点**（当前仅注入 AI 助手对话，不影响搜索过滤，见下方约束） |
 
 一条「不吃香菜」由用户主动表达并确认后，进 `ai_user_memory` 是结构化、可控、可撤回的；比从订单备注里猜、或从商品规格里反推更准确，也更符合合规口径。
 
 **把 `ai_user_memory` 当长期忌口事实源时，必须同时知道以下三条运行期事实（2026-12-25 复核补充）**：
 
 1. **作用范围：当前只注入 AI 助手对话，不影响搜索过滤**。L3 召回由 `AiChatServiceImpl:315`（`userMemoryService.recall(userId, guardedInput)` 拼入长期记忆上下文块，失败静默降级）消费；`search-service` 搜索与混合检索**完全不读取 `ai_user_memory`**。因此用户写下「不吃辣」后，AI 助手推荐时会参考，但搜索列表不会因此自动排除含辣菜品。
-2. **清空对话历史已与长期偏好解耦（2026-12-25 二次拍板并改代码）**。`AiChatHistoryServiceImpl` 已移除 `AiUserMemoryService` 依赖与 `clearAll` 调用：`DELETE /api/ai/chat/history` 只清 Spring AI 会话、`ai_message_outbox` 与通知侧展示消息，**保留 L3 长期偏好**。L3 删除只走三条路径：偏好管理页单删/清空全部、90 天到期自动清理、账号注销强制清理（`AccountDeletionAiCleanupService` 链路不变）。代码与 `AiChatHistoryServiceImplTest` 已更新，本地 `.local/verify_p26_memory.py` 第 8 节断言也已改为「清历史后 L3 保留、再走 `/ai/memory` 清空」；已完成重打包重启 `ai-service` 并经网关实测生效（56/56 通过）。
+2. **清空对话历史已与长期偏好解耦（2026-12-25 二次拍板并改代码）**。`AiChatHistoryServiceImpl` 已移除 `AiUserMemoryService` 依赖与 `clearAll` 调用：`DELETE /api/ai/chat/history` 只清 Spring AI 会话、`ai_message_outbox` 与通知侧展示消息，**保留 L3 长期偏好**。L3 删除只走两条路径：偏好管理页单删/清空全部、账号注销强制清理（2026-12-25 三次拍板取消 90 天到期自动清理，偏好统一永久保存，V22 已移除 `expires_at`；`AccountDeletionAiCleanupService` 链路不变）。代码与 `AiChatHistoryServiceImplTest` 已更新，本地 `.local/verify_p26_memory.py` 第 8 节断言也已改为「清历史后 L3 保留、再走 `/ai/memory` 清空」；已完成重打包重启 `ai-service` 并经网关实测生效（56/56 通过）。
 3. **学生端偏好管理页已落地**。`AiUserMemoryController`（`/ai/memory`，全部 `CUSTOMER`）提供 `GET/POST /ai/memory`、`POST /ai/memory/confirm`、`DELETE /ai/memory/{id}`、`DELETE /ai/memory`。学生端新增 `api/ai-memory.uts` 与 `pages/assistant/memory.uvue`（已注册 `pages.json`），助手对话页右上角新增「偏好」入口；列表、新增、单删、清空全部均已接入，并对 `AI_503_11`（L3 关闭或账号未命中灰度白名单）做了未开放提示降级（列表/删除仍可用）。清空对话弹窗文案同步为「已保存的偏好不受影响」。「对话中模型提议→用户确认」的话术串联尚未做，当前通过偏好页显式添加即可生效。
 4. **本机灰度配置提醒**：L3 默认 `enabled=false` 且白名单为空（此前 54/54 是用 `.local/start_e2e_stack.py` 临时注入环境变量测的）。本轮已在本地私有 `.env` 补 `AI_MEMORY_LONG_TERM_ENABLED=true` 与 `AI_MEMORY_LONG_TERM_ALLOWED_USER_IDS=11,20,24`（smoke 学生 11 与测试号 20/24），并在 `.env.example` 补充注释示例；重启 `ai-service` 后白名单内账号即可正常写入和召回。
 

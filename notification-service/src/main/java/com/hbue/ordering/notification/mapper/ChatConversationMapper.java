@@ -84,12 +84,14 @@ public interface ChatConversationMapper extends BaseMapper<ChatConversationDO> {
 
     /**
      * 统计授权会话中阅读水位之后由他人发送的消息。只用最大seq相减会误计自己的消息，因此使用条件计数。
+     * AI 助手会话不在消息中心展示，其未读不计入角标，避免出现找不到入口的幽灵未读。
      */
     @Select("""
             <script>SELECT COALESCE(SUM((SELECT COUNT(*) FROM chat_messages m WHERE m.conversation_id=c.id AND m.sender_id != #{userId} AND m.revoked_at IS NULL
             AND m.seq &gt; COALESCE((SELECT last_read_seq FROM chat_read_state r WHERE r.conversation_id=c.id AND r.user_id=#{userId}),0))),0)
             FROM chat_conversations c WHERE <choose><when test="customer">c.customer_id=#{userId}</when><otherwise>c.window_id IN
-            <foreach collection="windows" item="w" open="(" separator="," close=")">#{w}</foreach></otherwise></choose></script>
+            <foreach collection="windows" item="w" open="(" separator="," close=")">#{w}</foreach></otherwise></choose>
+            AND c.conversation_type != 'AI'</script>
             """)
     long unreadTotal(@Param("userId") long userId, @Param("customer") boolean customer, @Param("windows") List<Long> windows);
 

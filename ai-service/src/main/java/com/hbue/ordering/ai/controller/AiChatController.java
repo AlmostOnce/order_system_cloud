@@ -1,5 +1,6 @@
 package com.hbue.ordering.ai.controller;
 
+import com.hbue.ordering.ai.dto.AiChatHistoryResponse;
 import com.hbue.ordering.ai.dto.AiChatRequest;
 import com.hbue.ordering.ai.dto.AiChatResponse;
 import com.hbue.ordering.ai.service.AiChatEndpointService;
@@ -12,9 +13,11 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -61,6 +64,21 @@ public class AiChatController {
     @AuditCoverageExempt("流式调用沿用 AI 调用审计")
     public SseEmitter stream(@AuthenticationPrincipal Jwt principal, @Valid @RequestBody AiChatRequest request) {
         return chatEndpointService.stream(principal, request);
+    }
+
+    /**
+     * 读取当前学生在指定场景下的最近会话历史，用于助手页进入或切换场景时回填并续聊。
+     *
+     * @param principal 当前登录主体
+     * @param scene     场景编码，可为空（按默认点餐助手处理）
+     * @return 会话标识与按时间升序排列的消息列表
+     */
+    @GetMapping("/chat/history")
+    @PreAuthorize("hasRole('CUSTOMER')")
+    @AuditCoverageExempt("AI 历史读取仅返回本人展示记录，不进入管理操作审计")
+    public ApiResponse<AiChatHistoryResponse> history(@AuthenticationPrincipal Jwt principal,
+                                                      @RequestParam(required = false) String scene) {
+        return ApiResponse.success(chatEndpointService.history(principal, scene));
     }
 
     /**

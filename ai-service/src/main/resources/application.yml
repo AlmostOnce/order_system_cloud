@@ -410,7 +410,7 @@ ai:
       queue-capacity: ${AI_MEMORY_COMPACTION_QUEUE_CAPACITY:64}
     # L3 跨会话长期偏好语义记忆：默认关闭，开启后必须配置白名单用户编号做灰度；
     # 只接受用户显式表达或确认的偏好，独立集合 ai_user_memory_v1 + 强制 userId 过滤，
-    # 固定 90 天过期不续期，召回失败静默跳过不阻断对话。
+    # 偏好统一永久保存（仅用户主动删除/清空或账号注销清理），召回失败静默跳过不阻断对话。
     long-term:
       enabled: ${AI_MEMORY_LONG_TERM_ENABLED:false}
       # 白名单用户内部编号，逗号分隔（如 20,21）；enabled=true 时不能为空。
@@ -418,10 +418,7 @@ ai:
       collection-name: ${MILVUS_USER_MEMORY_COLLECTION:ai_user_memory_v1}
       top-k: ${AI_MEMORY_LONG_TERM_TOP_K:3}
       min-similarity: ${AI_MEMORY_LONG_TERM_MIN_SIMILARITY:0.35}
-      ttl-days: ${AI_MEMORY_LONG_TERM_TTL_DAYS:90}
       max-content-chars: ${AI_MEMORY_LONG_TERM_MAX_CONTENT_CHARS:120}
-      cleanup-batch-size: ${AI_MEMORY_LONG_TERM_CLEANUP_BATCH_SIZE:200}
-      cleanup-cron: ${AI_MEMORY_LONG_TERM_CLEANUP_CRON:0 50 3 * * *}
       lock-lease-seconds: ${AI_MEMORY_LONG_TERM_LOCK_LEASE_SECONDS:30}
       deletion-retry-interval-ms: ${AI_MEMORY_LONG_TERM_DELETION_RETRY_INTERVAL_MS:60000}
   # 展示消息投递：把已生成的回答异步送到通知服务落库。

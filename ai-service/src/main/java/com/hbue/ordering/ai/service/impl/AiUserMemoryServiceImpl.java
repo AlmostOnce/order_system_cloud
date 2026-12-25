@@ -50,9 +50,12 @@ import java.util.regex.Pattern;
  * 清理；用户主动删除失败则直接返回可重试错误，台账行保持原状，用户重试即可（向量删除幂等）。</p>
  *
  * <p><b>召回安全</b>：Milvus 查询强制带 {@code userId} 过滤，命中后再次核对 metadata 中的
- * {@code userId}，并回查台账确认条目仍为 {@code ACTIVE} 且未过期，正文取台账值而非向量
+ * {@code userId}，并回查台账确认条目仍为 {@code ACTIVE}，正文取台账值而非向量
  * 文档文本。任何一层异常（Milvus 不可达、embedding 失败、台账异常）都静默返回空列表，
  * 不阻断对话主链路。</p>
+ *
+ * <p><b>留存策略</b>：偏好统一长期保存，不设过期时间，仅在用户主动删除/清空或账号注销时
+ * 物理删除向量与台账。</p>
  *
  * @author order-system
  * @date 2026-12-25
@@ -130,7 +133,7 @@ public class AiUserMemoryServiceImpl implements AiUserMemoryService {
     /** 当前 embedding 模型与维度解析器。 */
     private final AiModelCatalog modelCatalog;
 
-    /** AI 业务配置（长期记忆开关、白名单、召回预算与过期天数）。 */
+    /** AI 业务配置（长期记忆开关、白名单与召回预算）。 */
     private final AiProperties properties;
 
     /** L2 用户画像服务，账号注销时联动删除画像行。 */
@@ -174,11 +177,10 @@ public class AiUserMemoryServiceImpl implements AiUserMemoryService {
         int dimension = modelCatalog.embeddingDimension();
         String collection = config.getCollectionName();
 
-        // 1. 同用户同内容去重：未过期的 ACTIVE 直接幂等返回，且不延长过期时间（L3-C6 固定 TTL）。
+        // 1. 同用户同内容去重：已存在的 ACTIVE 条目直接幂等返回（偏好统一永久保存）。
         AiUserMemoryDO existing = memoryMapper.selectByUserIdAndHash(userId, contentHash);
         if (existing != null) {
-            if (STATUS_ACTIVE.equals(existing.getStatus())
-                    && existing.getExpiresAt() != null && existing.getExpiresAt().isAfter(now)) {
+            if (STATUS_ACTIVE.equals(existing.getStatus())) {
                 return toVO(existing);
             }
             if (STATUS_DELETING.equals(existing.getStatus())) {
@@ -189,8 +191,7 @@ public class AiUserMemoryServiceImpl implements AiUserMemoryService {
                 // 上次写向量失败遗留的 PENDING 行：复用其预生成 docId 重试，不新增台账行。
                 return completePending(existing, cleanContent, normalizedSource, contentHash, model, dimension, now);
             }
-            // ACTIVE 但已过期：旧条目应已被清理任务删除；这里补做删向量 + 删台账，再重新写入。
-            // 这是用户再次显式表达同一偏好，重新起算固定过期时间，不是召回续期。
+            // 未知状态兜底：清理旧行后按新偏好重新写入。
             deleteVectors(List.of(existing));
             memoryMapper.deleteByIdAndUserId(existing.getId(), userId);
         }
@@ -208,14 +209,12 @@ public class AiUserMemoryServiceImpl implements AiUserMemoryService {
         row.setEmbeddingModel(model);
         row.setEmbeddingDimension(dimension);
         row.setStatus(STATUS_PENDING);
-        row.setExpiresAt(now.plusDays(config.getTtlDays()));
         try {
             memoryMapper.insert(row);
         } catch (DuplicateKeyException duplicate) {
             // 并发写入同一用户相同内容：唯一键兜底后回读，已完成则幂等返回，否则提示重试。
             AiUserMemoryDO concurrent = memoryMapper.selectByUserIdAndHash(userId, contentHash);
-            if (concurrent != null && STATUS_ACTIVE.equals(concurrent.getStatus())
-                    && concurrent.getExpiresAt() != null && concurrent.getExpiresAt().isAfter(now)) {
+            if (concurrent != null && STATUS_ACTIVE.equals(concurrent.getStatus())) {
                 return toVO(concurrent);
             }
             throw new BusinessException(CommonErrorCode.CONFLICT, "相同记忆正在写入，请稍后重试");
@@ -232,7 +231,7 @@ public class AiUserMemoryServiceImpl implements AiUserMemoryService {
             return List.of();
         }
         try {
-            List<AiUserMemoryDO> rows = memoryMapper.selectActiveByUserId(userId, LocalDateTime.now());
+            List<AiUserMemoryDO> rows = memoryMapper.selectActiveByUserId(userId);
             if (rows == null || rows.isEmpty()) {
                 return List.of();
             }
@@ -348,7 +347,6 @@ public class AiUserMemoryServiceImpl implements AiUserMemoryService {
             if (hits == null || hits.isEmpty()) {
                 return List.of();
             }
-            LocalDateTime now = LocalDateTime.now();
             List<String> result = new ArrayList<>();
             for (Document hit : hits) {
                 if (hit == null || result.size() >= topK) {
@@ -364,12 +362,11 @@ public class AiUserMemoryServiceImpl implements AiUserMemoryService {
                 if (docId == null || docId.isBlank()) {
                     continue;
                 }
-                // 回查台账：只有 ACTIVE、未过期且属于当前用户的条目才能入模，
-                // 防止已删除但向量暂未清干净或刚过期尚未清理的条目被召回。
+                // 回查台账：只有 ACTIVE 且属于当前用户的条目才能入模，
+                // 防止已删除但向量暂未清干净或正在删除的条目被召回。
                 AiUserMemoryDO row = memoryMapper.selectByDocId(docId);
                 if (row == null || row.getUserId() == null || row.getUserId() != userId
                         || !STATUS_ACTIVE.equals(row.getStatus())
-                        || row.getExpiresAt() == null || !row.getExpiresAt().isAfter(now)
                         || !MEMORY_TYPE_EXPLICIT_PREFERENCE.equals(row.getMemoryType())) {
                     continue;
                 }
@@ -385,39 +382,6 @@ public class AiUserMemoryServiceImpl implements AiUserMemoryService {
                     userId, exception.getClass().getSimpleName());
             return List.of();
         }
-    }
-
-    /**
-     * {@inheritDoc}
-     */
-    @Override
-    public int cleanupExpired() {
-        int total = 0;
-        AiProperties.Memory.LongTerm config = properties.getMemory().getLongTerm();
-        int batchSize = config.getCleanupBatchSize();
-        try {
-            // 最多 10 批，避免过期积压时单次任务占用过久；每批先删向量再删台账，失败即中断本轮等待下次重试。
-            for (int batch = 0; batch < 10; batch++) {
-                List<AiUserMemoryDO> rows = memoryMapper.selectExpiredBatch(LocalDateTime.now(), batchSize);
-                if (rows == null || rows.isEmpty()) {
-                    break;
-                }
-                deleteVectors(rows);
-                List<Long> ids = rows.stream().map(AiUserMemoryDO::getId).filter(java.util.Objects::nonNull).toList();
-                if (ids.isEmpty()) {
-                    break;
-                }
-                int deleted = memoryMapper.deleteByIds(ids);
-                total += deleted;
-                if (rows.size() < batchSize) {
-                    break;
-                }
-            }
-        } catch (RuntimeException exception) {
-            log.warn("清理过期长期记忆失败，已清理行数={}，exceptionType={}",
-                    total, exception.getClass().getSimpleName());
-        }
-        return total;
     }
 
     /**
@@ -718,7 +682,7 @@ public class AiUserMemoryServiceImpl implements AiUserMemoryService {
     /** 台账行转换为用户可见条目。 */
     private AiUserMemoryVO toVO(AiUserMemoryDO row) {
         return new AiUserMemoryVO(row.getId(), row.getContent(), row.getMemoryType(), row.getSource(),
-                row.getExpiresAt(), row.getCreatedAt());
+                row.getCreatedAt());
     }
 
     /** 计算正文 SHA-256 十六进制摘要，用于同用户相同内容去重。 */

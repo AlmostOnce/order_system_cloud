@@ -9,7 +9,6 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
-import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -17,7 +16,7 @@ import java.util.List;
  *
  * <p>所有业务值一律使用 {@code #{...}} 绑定参数，不拼接字符串；列名显式 AS 为驼峰别名，
  * 不依赖全局下划线转驼峰配置。运行账号 {@code ai_service} 只需 SELECT/INSERT/UPDATE/DELETE
- * 权限，建表与授权由 V21 迁移脚本由管理员执行。</p>
+ * 权限，建表与授权由 V21 迁移脚本由管理员执行，V22 移除过期字段。</p>
  *
  * @author order-system
  * @date 2026-12-25
@@ -29,7 +28,7 @@ public interface AiUserMemoryMapper {
     String COLUMNS = "id, user_id AS userId, memory_type AS memoryType, content, source, confidence, "
             + "content_hash AS contentHash, collection_name AS collectionName, doc_id AS docId, "
             + "embedding_model AS embeddingModel, embedding_dimension AS embeddingDimension, status, "
-            + "expires_at AS expiresAt, created_at AS createdAt, updated_at AS updatedAt";
+            + "created_at AS createdAt, updated_at AS updatedAt";
 
     /**
      * 按主键与归属用户查询记忆条目。
@@ -73,16 +72,17 @@ public interface AiUserMemoryMapper {
     List<AiUserMemoryDO> selectByUserId(@Param("userId") long userId);
 
     /**
-     * 查询指定用户当前可展示、可召回的有效记忆（ACTIVE 且未过期）。
+     * 查询指定用户当前可展示、可召回的有效记忆（ACTIVE）。
+     *
+     * <p>偏好统一长期保存，不按过期时间过滤。</p>
      *
      * @param userId 用户内部编号
-     * @param now    当前时间
-     * @return 未过期有效记忆，最新写入的在前，最多 100 条
+     * @return 有效记忆，最新写入的在前，最多 100 条
      */
     @Select("SELECT " + COLUMNS + " FROM ai_user_memory "
-            + "WHERE user_id = #{userId} AND status = 'ACTIVE' AND expires_at > #{now} "
+            + "WHERE user_id = #{userId} AND status = 'ACTIVE' "
             + "ORDER BY created_at DESC, id DESC LIMIT 100")
-    List<AiUserMemoryDO> selectActiveByUserId(@Param("userId") long userId, @Param("now") LocalDateTime now);
+    List<AiUserMemoryDO> selectActiveByUserId(@Param("userId") long userId);
 
     /**
      * 插入待写向量台账行（状态 PENDING，doc_id 已预生成）。
@@ -96,10 +96,10 @@ public interface AiUserMemoryMapper {
     @Insert("""
             INSERT INTO ai_user_memory
             (user_id, memory_type, content, source, confidence, content_hash,
-             collection_name, doc_id, embedding_model, embedding_dimension, status, expires_at)
+             collection_name, doc_id, embedding_model, embedding_dimension, status)
             VALUES
             (#{userId}, #{memoryType}, #{content}, #{source}, #{confidence}, #{contentHash},
-             #{collectionName}, #{docId}, #{embeddingModel}, #{embeddingDimension}, #{status}, #{expiresAt})
+             #{collectionName}, #{docId}, #{embeddingModel}, #{embeddingDimension}, #{status})
             """)
     @Options(useGeneratedKeys = true, keyProperty = "id")
     int insert(AiUserMemoryDO row);
@@ -151,27 +151,6 @@ public interface AiUserMemoryMapper {
      */
     @Delete("DELETE FROM ai_user_memory WHERE user_id = #{userId}")
     int deleteByUserId(@Param("userId") long userId);
-
-    /**
-     * 查询一批已过期记忆（含 PENDING/ACTIVE/DELETING），供清理任务先删向量再删台账。
-     *
-     * @param now   当前时间
-     * @param limit 单批上限
-     * @return 已过期记忆行，按过期时间升序
-     */
-    @Select("SELECT " + COLUMNS + " FROM ai_user_memory WHERE expires_at <= #{now} "
-            + "ORDER BY expires_at ASC, id ASC LIMIT #{limit}")
-    List<AiUserMemoryDO> selectExpiredBatch(@Param("now") LocalDateTime now, @Param("limit") int limit);
-
-    /**
-     * 按主键批量删除台账行（过期清理使用）。
-     *
-     * @param ids 台账主键列表，调用方保证非空且数量受限
-     * @return 删除行数
-     */
-    @Delete("<script>DELETE FROM ai_user_memory WHERE id IN "
-            + "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
-    int deleteByIds(@Param("ids") List<Long> ids);
 
     /**
      * 查询仍有 DELETING 残留的用户编号，供删除重试任务逐用户重试。

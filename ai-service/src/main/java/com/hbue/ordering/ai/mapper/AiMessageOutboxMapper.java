@@ -113,6 +113,51 @@ public interface AiMessageOutboxMapper extends BaseMapper<AiMessageOutboxDO> {
                    @Param("lastError") String lastError);
 
     /**
+     * 查询某用户某场景最近一次会话标识。
+     *
+     * <p>助手历史按「用户 + 场景」分段：同一场景的连续提问复用同一 conversation_id，
+     * 不同场景各自独立。取最新一条记录即可拿到可续聊的会话标识；没有记录时返回 null。</p>
+     *
+     * @param userId 用户内部编号
+     * @param scene  AI 场景编码
+     * @return 最近一次会话标识，无记录时为 null
+     */
+    @Select("""
+            SELECT conversation_id
+            FROM ai_message_outbox
+            WHERE user_id = #{userId} AND ai_scene = #{scene}
+            ORDER BY id DESC
+            LIMIT 1
+            """)
+    String selectLatestConversationId(@Param("userId") long userId, @Param("scene") String scene);
+
+    /**
+     * 查询某会话最近若干轮展示记录，按主键倒序返回。
+     *
+     * <p>条件同时限定用户、场景与会话标识：即使会话标识被猜到，也只能读到本人本场景
+     * 的记录。调用方取回后自行翻转为时间升序。</p>
+     *
+     * @param userId         用户内部编号
+     * @param scene          AI 场景编码
+     * @param conversationId 会话标识
+     * @param limit          最多返回的轮数
+     * @return 最近若干轮投递记录
+     */
+    @Select("""
+            SELECT id, event_uuid, conversation_id, user_id, user_message_uuid, message_uuid,
+                   user_message, assistant_message, ai_scene, ai_model, input_tokens, output_tokens,
+                   attempts, next_attempt_at, delivered_at, last_error, created_at, updated_at
+            FROM ai_message_outbox
+            WHERE user_id = #{userId} AND ai_scene = #{scene} AND conversation_id = #{conversationId}
+            ORDER BY id DESC
+            LIMIT #{limit}
+            """)
+    List<AiMessageOutboxDO> selectRecentByConversation(@Param("userId") long userId,
+                                                       @Param("scene") String scene,
+                                                       @Param("conversationId") String conversationId,
+                                                       @Param("limit") int limit);
+
+    /**
      * 删除某用户的全部展示消息投递记录。
      *
      * <p>用户主动清空对话历史时调用：已投递与待投递记录都含对话正文，一并删除，

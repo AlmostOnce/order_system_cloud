@@ -91,7 +91,7 @@
 | 19 | P2-3 | S13 帮助中心 / 规则问答 RAG | 检索 | 部分实现（知识库上传/解析/切块/检索闭环、独立集合、`help_center` 与 `poetry` 场景已落地；语料治理与运行验证待补） | 规则问答 | 语料来源与切分策略准备成本高 |
 | 20 | P2-4 | S6 相似工单检索 | 检索 | 已实现并验证（独立集合 `ai_ticket_vectors_v1`、逐条范围复核的相似检索、人工分类与草稿闸门、双侧脱敏、提交后异步索引与 backfill；2026-12-25 网关实测回填 3 条、相似命中 0.97、草稿 DRAFT 不自动发送、学生越权 403；分类误判率评测待补） | 工单分流 | 已运行期验证；分类准确率评测需脱敏样本 |
 | 21 | P2-5 | 用户画像摘要 | 记忆 | 已实现并验证（V20 root 已执行核验；2026-12-25 修复订单中文状态与详情回查两处集成缺陷；真实用户画像生成窗口/口味/价格带并注入对话） | S2 个性化、S3 理由 | 已收口；显式忌口来源待业务提供 |
-| 22 | P2-6 | 跨会话长期偏好语义记忆 | 记忆 | 已实现并验证（2026-12-25 按推荐口径落地：V21 `ai_user_memory` 台账 + 独立集合 `ai_user_memory_v1`、白名单灰度默认关闭、显式/确认写入、防投毒、用户控制入口、固定 90 天 TTL、账号注销联动删除；真实网关 54/54 通过。**同日二次拍板**：清空历史与 L3 解耦、不再删长期偏好，学生端新增独立偏好管理入口） | 长期个性化、合规 | 已收口；默认关闭仅白名单灰度（本机 `.env` 未配开启时写入返回 `AI_503_11`，页面需按未开放态提示），详见 `AI_LONG_TERM_MEMORY_DECISIONS.md` §5 |
+| 22 | P2-6 | 跨会话长期偏好语义记忆 | 记忆 | 已实现并验证（2026-12-25 按推荐口径落地：V21 `ai_user_memory` 台账 + 独立集合 `ai_user_memory_v1`、白名单灰度默认关闭、显式/确认写入、防投毒、用户控制入口、账号注销联动删除；真实网关 54/54 通过。**同日二次拍板**：清空历史与 L3 解耦、不再删长期偏好，学生端新增独立偏好管理入口。**三次拍板**：偏好统一永久保存，取消固定 90 天 TTL，V22 移除 `expires_at`/`ttl-days`/过期清理任务） | 长期个性化、合规 | 已收口；默认关闭仅白名单灰度（本机 `.env` 未配开启时写入返回 `AI_503_11`，页面需按未开放态提示），详见 `AI_LONG_TERM_MEMORY_DECISIONS.md` §5、§6 |
 
 ## 3. P0 缺口：边界、上线与成本底线
 
@@ -397,7 +397,7 @@
 
 ### P2-6 跨会话长期偏好语义记忆
 
-> 2026-12-25 实现更新（已拍板并落地验证）：用户按推荐口径拍板后，V21 `ai_db/V21__create_ai_user_memory.sql` 已 root 执行核验（表 `ai_user_memory`、3 个 `CHECK`、去重唯一键与 DML 授权）；独立 Milvus 集合 `ai_user_memory_v1`（`AiUserMemoryVectorStoreConfig`，不跟随功能开关，关闭后仍可清理遗留向量）；`AiUserMemoryService(Impl)` 实现白名单灰度（`ai.memory.long-term.enabled=false` 默认关闭、`allowed-user-ids` 控制）、显式/确认写入（禁止 `MODEL_INFERRED`）、敏感信息与指令注入拦截、台账 `PENDING→ACTIVE` 与 Milvus 一致性补偿、强制 `userId` 过滤召回并二次核对 metadata 与台账、固定 90 天 TTL 过期物理清理、删除先删向量再删台账；用户接口 `GET/POST /api/ai/memory`、`POST /api/ai/memory/confirm`、`DELETE /api/ai/memory/{id}`、`DELETE /api/ai/memory`（仅 `CUSTOMER`）；~~`DELETE /api/ai/chat/history` 联动清空 L3~~（**2026-12-25 二次拍板已解耦**：清空历史只清对话会话/投递账本/通知侧展示消息，不再调用 `clearAll`，保留用户确认过的长期偏好；代码与 `AiChatHistoryServiceImplTest` 已更新，已重打包重启并经网关实测验证清历史保留 L3）；账号注销跨服务联动：`ai-service` 内部接口 `POST /internal/ai/users/{userId}/account-deletion/cleanup` 清理台账+向量+画像，`user-service` `AccountDeletionAiCleanupService` 在 `finalizeDueUser` 匿名化前调用且失败回滚重试；`AiChatServiceImpl` 仅 `assistant` 场景召回 topK≤3、阈值≥0.35、单条≤120 字并声明当轮表达优先。真实网关端到端 54/54 通过（双账号隔离、投毒 100% 拦截、删除/清空/注销后查 Milvus 无残留、冲突优先）。详见 [`AI_LONG_TERM_MEMORY_DECISIONS.md`](AI_LONG_TERM_MEMORY_DECISIONS.md) §5。
+> 2026-12-25 实现更新（已拍板并落地验证）：用户按推荐口径拍板后，V21 `ai_db/V21__create_ai_user_memory.sql` 已 root 执行核验（表 `ai_user_memory`、3 个 `CHECK`、去重唯一键与 DML 授权）；独立 Milvus 集合 `ai_user_memory_v1`（`AiUserMemoryVectorStoreConfig`，不跟随功能开关，关闭后仍可清理遗留向量）；`AiUserMemoryService(Impl)` 实现白名单灰度（`ai.memory.long-term.enabled=false` 默认关闭、`allowed-user-ids` 控制）、显式/确认写入（禁止 `MODEL_INFERRED`）、敏感信息与指令注入拦截、台账 `PENDING→ACTIVE` 与 Milvus 一致性补偿、强制 `userId` 过滤召回并二次核对 metadata 与台账、~~固定 90 天 TTL 过期物理清理~~（**2026-12-25 三次拍板改为统一永久保存**：V22 已执行移除 `expires_at`/过期索引，代码移除 `ttl-days`、过期过滤与清理任务，仅用户主动删除/清空与账号注销清理）、删除先删向量再删台账；用户接口 `GET/POST /api/ai/memory`、`POST /api/ai/memory/confirm`、`DELETE /api/ai/memory/{id}`、`DELETE /api/ai/memory`（仅 `CUSTOMER`）；~~`DELETE /api/ai/chat/history` 联动清空 L3~~（**2026-12-25 二次拍板已解耦**：清空历史只清对话会话/投递账本/通知侧展示消息，不再调用 `clearAll`，保留用户确认过的长期偏好；代码与 `AiChatHistoryServiceImplTest` 已更新，已重打包重启并经网关实测验证清历史保留 L3）；账号注销跨服务联动：`ai-service` 内部接口 `POST /internal/ai/users/{userId}/account-deletion/cleanup` 清理台账+向量+画像，`user-service` `AccountDeletionAiCleanupService` 在 `finalizeDueUser` 匿名化前调用且失败回滚重试；`AiChatServiceImpl` 仅 `assistant` 场景召回 topK≤3、阈值≥0.35、单条≤120 字并声明当轮表达优先。真实网关端到端 54/54 通过（双账号隔离、投毒 100% 拦截、删除/清空/注销后查 Milvus 无残留、冲突优先）。详见 [`AI_LONG_TERM_MEMORY_DECISIONS.md`](AI_LONG_TERM_MEMORY_DECISIONS.md) §5。
 >
 > 以下为原 12-21 设计现状（保留供回溯）：
 
@@ -420,10 +420,10 @@
 
 | 决策 | 阻塞缺口 | 本文件的建议 |
 |---|---|---|
-| D3 记忆分层 | P1-5、P2-5、P2-6、P1-3 | 设计方案见 [AI_MEMORY_PLAN.md](../../plans/ai/AI_MEMORY_PLAN.md)；**2026-12-25 已拍板并落地**（L3-C1 选 B 白名单灰度、C2 选 B、C3 仅显式偏好、C4/C5 先删除闭环后召回、C6 固定 90 天、D5 保持按需惰性重算），见 `AI_LONG_TERM_MEMORY_DECISIONS.md` §5 |
+| D3 记忆分层 | P1-5、P2-5、P2-6、P1-3 | 设计方案见 [AI_MEMORY_PLAN.md](../../plans/ai/AI_MEMORY_PLAN.md)；**2026-12-25 已拍板并落地**（L3-C1 选 B 白名单灰度、C2 选 B、C3 仅显式偏好、C4/C5 先删除闭环后召回、C6 统一永久保存（三次拍板修订，原固定 90 天 TTL 取消）、D5 保持按需惰性重算），见 `AI_LONG_TERM_MEMORY_DECISIONS.md` §5、§6 |
 | D2 向量落地范围与融合方式 | P1-8、P2-3、P2-4、P1-10 | 关键词与业务过滤留在 `search-service`，向量召回留在 `ai-service`，融合用 RRF 且先做 1:1 基线对比 |
 | D6 模型与预算 | P1-6、P0-3、P0-4 | 本地模型为默认，云端只做备用链与离线批量；预算以全平台日 token 兜底 |
-| D8 数据留存与合规 | P2-6、P1-3、P2-3 | 2026-12-24 已落地清理任务与删除入口；2026-12-25 补齐 L3：长期记忆固定 90 天 TTL 到期物理删除，账号注销联动删除台账+向量+画像（失败回滚重试）；**同日二次拍板解耦**：清空对话历史不再删 L3，L3 改由 `/ai/memory` 单独入口删除（代码已改，待重启生效） |
+| D8 数据留存与合规 | P2-6、P1-3、P2-3 | 2026-12-24 已落地清理任务与删除入口；2026-12-25 补齐 L3：长期记忆统一永久保存（三次拍板取消 90 天 TTL，V22 已移除过期字段，仅主动删除/清空与注销清理），账号注销联动删除台账+向量+画像（失败回滚重试）；**同日二次拍板解耦**：清空对话历史不再删 L3，L3 改由 `/ai/memory` 单独入口删除 |
 | D7 评测标准 | P1-7、P1-8、P2-2 | 2026-12-25 搜索侧 120 条评测集离线 + 网关复测完成；P2-4 工单分类误判率仍需脱敏样本 |
 
 ### 6.2 分批建议（与 §2 顺序一致）

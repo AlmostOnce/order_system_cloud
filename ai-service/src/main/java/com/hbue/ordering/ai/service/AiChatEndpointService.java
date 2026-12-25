@@ -1,5 +1,6 @@
 package com.hbue.ordering.ai.service;
 
+import com.hbue.ordering.ai.dto.AiChatHistoryResponse;
 import com.hbue.ordering.ai.dto.AiChatRequest;
 import com.hbue.ordering.ai.dto.AiChatResponse;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -26,6 +27,15 @@ public interface AiChatEndpointService {
      * @return SSE 事件流
      */
     SseEmitter stream(Jwt principal, AiChatRequest request);
+
+    /**
+     * 读取当前用户在指定场景下的最近会话历史。
+     *
+     * @param principal 当前登录主体
+     * @param scene     场景编码，可为空
+     * @return 会话标识与消息列表
+     */
+    AiChatHistoryResponse history(Jwt principal, String scene);
 
     /**
      * 清空当前用户的全部 AI 对话历史（模型上下文与展示消息，保留 L3 长期偏好）。

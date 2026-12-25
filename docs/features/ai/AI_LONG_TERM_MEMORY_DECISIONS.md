@@ -1,6 +1,6 @@
 # P2-6 跨会话长期偏好语义记忆：合规边界拍板与落地记录
 
-> 文档性质：原为开工前合规与边界拍板清单；**2026-12-25 用户已按推荐口径拍板并授权开工，L3 已按本清单落地并通过运行期端到端验证**。下文保留决策依据与口径，落地实现、迁移、配置、接口与验证结果见 §5。
+> 文档性质：原为开工前合规与边界拍板清单；**2026-12-25 用户已按推荐口径拍板并授权开工，L3 已按本清单落地并通过运行期端到端验证**。下文保留决策依据与口径，落地实现、迁移、配置、接口与验证结果见 §5；**2026-12-25 三次拍板：偏好统一永久保存（取消 L3-C6 固定 90 天 TTL），实现与迁移变更见 §6**。
 > 依据：[`AI_MEMORY_PLAN.md`](../../plans/ai/AI_MEMORY_PLAN.md) §6、§11 L3、§12、§13，以及 [`AI_PENDING_DECISIONS.md`](AI_PENDING_DECISIONS.md) 的 `D-MEMORY-LAYER` / `D-RETENTION-D8`。
 > 当前进度：P2-4（相似工单）、P2-5（用户画像摘要）、P2-6（长期偏好语义记忆）均已落地并经真实网关与运行期验证；P2-6 默认关闭（`ai.memory.long-term.enabled=false`），仅白名单用户灰度开启。
 
@@ -62,8 +62,8 @@
 | L3-C3 | 仅 `EXPLICIT_PREFERENCE` | 表 `CHECK (memory_type IN ('EXPLICIT_PREFERENCE'))`；召回过滤同时带 `memoryType == EXPLICIT_PREFERENCE` |
 | L3-C4 | 先做用户控制入口，再允许召回注入 | `GET /api/ai/memory`、`POST /api/ai/memory`、`POST /api/ai/memory/confirm`、`DELETE /api/ai/memory/{id}`、`DELETE /api/ai/memory`。**2026-12-25 二次拍板解耦**：`DELETE /api/ai/chat/history` 不再联动 `clearAll`，只清对话历史、保留长期偏好（学生端另有独立「偏好管理」入口负责查看与删除） |
 | L3-C5 | 账号注销跨服务联动删除 | `ai-service` 内部接口 `POST /internal/ai/users/{userId}/account-deletion/cleanup`（`InternalScopeTokenVerifier`）清理台账 + Milvus 向量 + L2 画像；`user-service` `AccountDeletionAiCleanupService` 在 `finalizeDueUser` 匿名化前调用，失败抛 503 使事务回滚并下一轮重试；`ai-service` 本地 `retryDeleting` 任务补偿 `DELETING` 状态残留 |
-| L3-C6 | 固定 90 天 TTL，不续期 | 写入时 `expires_at = now + ttlDays`（默认 90 天）；重复写入命中未过期 ACTIVE 行直接幂等返回且不续期；`AiUserMemoryCleanupTask.cleanupExpired` 每日 `0 50 3 * * *` 先删向量再删台账 |
-| L3-D1 | 独立集合 + 强制 `userId` 过滤 | 集合 `ai_user_memory_v1`（`AiUserMemoryVectorStoreConfig`，`@ConditionalOnProperty spring.ai.vectorstore.type=milvus` 不跟随功能开关，关闭后仍能清理遗留向量）；`userId` 只从 `@AuthenticationPrincipal Jwt` 解析，请求体不接受 `userId`；召回 `FilterExpressionBuilder` 强制 `userId == 当前用户 && memoryType == EXPLICIT_PREFERENCE`，命中后再核对 metadata `userId` 并回查台账校验 `userId/status=ACTIVE/未过期/memoryType` |
+| L3-C6 | ~~固定 90 天 TTL，不续期~~ → **统一永久保存（2026-12-25 三次拍板）** | 偏好不再设置过期时间：V22 迁移移除 `expires_at` 与过期索引；写入/去重/列表/召回均不按时间过滤；`AiUserMemoryCleanupTask` 仅保留注销删除重试。仅用户主动删除/清空或账号注销时清理 |
+| L3-D1 | 独立集合 + 强制 `userId` 过滤 | 集合 `ai_user_memory_v1`（`AiUserMemoryVectorStoreConfig`，`@ConditionalOnProperty spring.ai.vectorstore.type=milvus` 不跟随功能开关，关闭后仍能清理遗留向量）；`userId` 只从 `@AuthenticationPrincipal Jwt` 解析，请求体不接受 `userId`；召回 `FilterExpressionBuilder` 强制 `userId == 当前用户 && memoryType == EXPLICIT_PREFERENCE`，命中后再核对 metadata `userId` 并回查台账校验 `userId/status=ACTIVE/memoryType` |
 | L3-D2 | 召回预算与当轮优先 | `topK ≤ 3`、`minSimilarity ≥ 0.35`、仅 `assistant` 场景注入、单条 `≤ 120` 字；`AiChatServiceImpl.buildLongTermMemoryBlock` 以 `<user_input>` 包装并声明「当轮用户明确表达优先于历史记忆」 |
 | L3-D3 | 防投毒与脱敏 | `validateAndCleanContent` 正则拒绝手机号/身份证/邮箱/长数字/金额/订单号/地址与指令性句式（中英文），再经 `TicketTextSanitizer` 清洗并按码点限制 120 字；入模统一 `<user_input>` 包装 |
 | L3-D4 | 台账与向量一致性 | 写入：预生成 `doc_id` 插入 `PENDING` → 写 Milvus → `markActive` 更新 `ACTIVE`；写向量失败补偿删台账并抛 `VECTOR_SYNC_FAILED`，`markActive` 失败回删向量并补偿台账；删除：先删向量再删台账，向量删除失败保留台账并抛 `VECTOR_UNAVAILABLE` |
@@ -71,8 +71,8 @@
 
 ### 5.2 迁移、配置与接口
 
-- 迁移脚本：`docs/database/migrations/ai_db/V21__create_ai_user_memory.sql`（表 `ai_user_memory`、3 个枚举 `CHECK`、`uk_ai_user_memory_user_hash` 去重唯一键、`GRANT SELECT, INSERT, UPDATE, DELETE ... TO 'ai_service'@'%'`；已用 root 在开发库 `ai_db` 执行并核验 15 列、3 个 CHECK、中文注释 HEX 无双重编码）。
-- 配置项（`ai.memory.long-term.*`）：`enabled`（默认 `false`）、`allowed-user-ids`、`collection-name`（`ai_user_memory_v1`）、`top-k`（3）、`min-similarity`（0.35）、`ttl-days`（90）、`max-content-chars`（120）、`cleanup-batch-size`（200）、`cleanup-cron`（`0 50 3 * * *`）、`lock-lease-seconds`（30）、`deletion-retry-interval-ms`（60000）。
+- 迁移脚本：`docs/database/migrations/ai_db/V21__create_ai_user_memory.sql`（表 `ai_user_memory`、3 个枚举 `CHECK`、`uk_ai_user_memory_user_hash` 去重唯一键、`GRANT SELECT, INSERT, UPDATE, DELETE ... TO 'ai_service'@'%'`；已用 root 在开发库 `ai_db` 执行并核验 15 列、3 个 CHECK、中文注释 HEX 无双重编码）；`V22__make_ai_user_memory_permanent.sql`（移除 `expires_at` 列与 `idx_ai_user_memory_expires` 索引并更新表注释；已用 root 在开发库执行，存量偏好保留）。
+- 配置项（`ai.memory.long-term.*`）：`enabled`（默认 `false`）、`allowed-user-ids`、`collection-name`（`ai_user_memory_v1`）、`top-k`（3）、`min-similarity`（0.35）、`max-content-chars`（120）、`lock-lease-seconds`（30）、`deletion-retry-interval-ms`（60000）。~~`ttl-days`、`cleanup-batch-size`、`cleanup-cron`~~ 已随统一永久保存移除。
 - 错误码：`AI_400_05`（`MEMORY_INVALID_INPUT`，敏感信息/指令注入/格式非法）、`AI_404_04`（`MEMORY_NOT_FOUND`，不存在或非本人）、`AI_503_11`（`MEMORY_DISABLED`，功能未开启或不在白名单）。
 - 用户接口（仅 `CUSTOMER`）：`GET /api/ai/memory`、`POST /api/ai/memory`、`POST /api/ai/memory/confirm`、`DELETE /api/ai/memory/{id}`、`DELETE /api/ai/memory`；内部接口 `POST /internal/ai/users/{userId}/account-deletion/cleanup` 返回 `{memoryRows, profileCleaned}`。
 
@@ -80,11 +80,22 @@
 
 - 单元测试：`AiUserMemoryServiceImplTest` 14 项、`AiChatServiceImplTest`（新增长期记忆注入）、`AiChatHistoryServiceImplTest`（清空对话清理与构造器不依赖 L3 服务的边界断言；注：解耦后单测代码已更新，本轮按约定未运行 Maven）及 `ai-service` / `user-service` 全量 `mvn -o test` 通过。
 - 运行期端到端（`.local/verify_p26_memory.py`，真实网关 + MySQL + Milvus + Ollama，54/54 通过）：
-  1. 显式写入与确认写入成功，台账 `ACTIVE`、`expires_at` 约 90 天、Milvus `metadata.userId` 与 `doc_id` 和台账一致；重复写入幂等不续期。
+  1. 显式写入与确认写入成功，台账 `ACTIVE`、Milvus `metadata.userId` 与 `doc_id` 和台账一致；重复写入幂等返回同一条（历史 54/54 口径中「`expires_at` 约 90 天」已在三次拍板后改为统一永久保存，见 §6）。
   2. 投毒与敏感信息样本（手机号、身份证、邮箱、地址、订单号、金额、中英文指令注入、超长正文）100% 拒绝，台账与向量数量不变。
   3. 非白名单账号写入返回 `AI_503_11`，无向量产生。
   4. 双账号交叉：账号 B 列表为空、检索过滤 `userId=24` 不返回账号 A 向量、账号 B 对话未混入账号 A 偏好；账号 A 列表不含账号 B 记忆。
   5. 删除闭环（解耦前口径）：删除单条、清空全部、清空历史联动、账号注销内部清理四条路径执行后直接查询 Milvus 确认对应 `userId` 向量为空；越权删除返回 `AI_404_04` 且不影响他人数据；错误内部令牌返回 401。**2026-12-25 解耦后**：删除闭环调整为「删除单条 / 清空全部 / 账号注销」三条路径清 L3，清空历史只清对话不清 L3（已重打包重启并经网关实测 56/56 通过：清历史后台账与 Milvus 向量保留，单独 `/ai/memory` 清空归零）。
   6. 冲突优先级：历史记忆「我不吃辣，喜欢清淡口味」时，当轮输入「我今晚就想吃特辣麻辣烫，帮我看看有没有」，模型按当轮意图检索辣味菜品而非以记忆为由拒绝（提示词已显式声明当轮优先）。
-- 已知边界：当前本地小模型偶发把工具调用 JSON 直接作为回答文本返回（`searchMenu`），属模型工具调用稳定性问题，与长期记忆注入无关；`AiUserMemoryCleanupTask` 的删除重试任务与过期清理任务已通过单测覆盖，定时触发与多实例租约未做真实长时运行演练。
+- 已知边界：当前本地小模型偶发把工具调用 JSON 直接作为回答文本返回（`searchMenu`），属模型工具调用稳定性问题，与长期记忆注入无关；`AiUserMemoryCleanupTask` 的注销删除重试任务已通过单测覆盖，定时触发与多实例租约未做真实长时运行演练（原过期清理任务已随统一永久保存移除）。
+
+---
+
+## 6. 后续修订：偏好统一永久保存（2026-12-25 三次拍板）
+
+用户明确反馈：忌口等生理性偏好不会因时间流逝而改变，偏好记忆不应设置时间期限，要求统一永久保存。原 L3-C6「固定 90 天 TTL」取消，改为「永久保留直到用户主动删除/清空或账号注销清理」，实现同步收敛：
+
+- **数据库**：新增 `V22__make_ai_user_memory_permanent.sql`，删除 `expires_at` 列与 `idx_ai_user_memory_expires` 索引并更新表注释；已用 root 在本机 `ai_db` 执行，存量记录（如「不吃香菜」）保留。
+- **后端**：`AiUserMemoryDO`/`AiUserMemoryVO` 移除 `expiresAt`；`AiUserMemoryMapper` 的 `COLUMNS`、`selectActiveByUserId`、`insert` 不再涉及 `expires_at`，删除 `selectExpiredBatch` 与 `deleteByIds`；`AiUserMemoryServiceImpl` 的去重、列表、召回不再按时间过滤，移除 `cleanupExpired`；`AiProperties.Memory.LongTerm` 与 `application.yml` 移除 `ttl-days`、`cleanup-batch-size`、`cleanup-cron`；`AiUserMemoryCleanupTask` 仅保留账号注销 `DELETING` 重试任务。
+- **前端**：学生端偏好管理页移除「有效期至」日期，改为固定展示「长期有效」；`api/ai-memory.uts` 不再解析 `expiresAt`；`scripts/test-ai-memory.cjs` 同步断言无过期字段与永久文案。
+- **验证状态**：后端代码与单测已同步修改，**按约定未运行 Maven**；运行期生效需重新打包并重启 `ai-service`。`.local/verify_p26_memory.py` 的 1.5 项已改为断言无 `expires_at` 列且接口不返回 `expiresAt`。
 

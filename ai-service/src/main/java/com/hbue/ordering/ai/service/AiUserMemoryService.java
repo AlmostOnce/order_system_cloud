@@ -18,11 +18,11 @@ import java.util.Set;
  *   <li><b>投毒与敏感信息拦截</b>：手机号、证件号、地址、订单号、金额与指令性句式
  *       一律拒绝入库，清洗后正文不超过 120 字；</li>
  *   <li><b>用户隔离</b>：独立集合 {@code ai_user_memory_v1} + 强制 {@code userId} 过滤，
- *       召回命中后还要回查台账确认归属、状态与有效期；</li>
- *   <li><b>可控删除</b>：用户可查看列表、删除单条、清空全部；清空对话历史联动清空记忆；
+ *       召回命中后还要回查台账确认归属与状态；</li>
+ *   <li><b>可控删除</b>：用户可查看列表、删除单条、清空全部；清空对话历史不联动清空记忆；
  *       账号注销清理台账 + 向量 + L2 画像，删除失败保留 DELETING 标记供重试；</li>
- *   <li><b>固定留存</b>：写入后固定 90 天过期（不随召回续期），到期由定时任务物理删除
- *       向量与台账。</li>
+ *   <li><b>长期保存</b>：偏好统一永久保存，不设过期时间，仅由用户主动删除/清空或
+ *       账号注销清理。</li>
  * </ul>
  *
  * <p>召回与定时任务异常都静默降级，不阻断对话主链路；用户主动写入/删除失败返回可重试错误。</p>
@@ -51,7 +51,7 @@ public interface AiUserMemoryService {
      * 写入一条显式偏好记忆。
      *
      * <p>顺序固定为「台账 PENDING（预生成 docId）→ Milvus 写入 → 台账 ACTIVE」；
-     * 同一用户相同正文且未过期时幂等返回已有条目且不续期；功能未开启或不在白名单内
+     * 同一用户相同正文已存在 ACTIVE 条目时幂等返回已有条目；功能未开启或不在白名单内
      * 抛出 {@code AI_503_11}；敏感信息或指令性句式抛出 {@code AI_400_05}。</p>
      *
      * @param userId  当前登录用户内部编号（服务端从 JWT 注入）
@@ -62,7 +62,7 @@ public interface AiUserMemoryService {
     AiUserMemoryVO remember(long userId, String content, String source);
 
     /**
-     * 查询当前用户未过期的有效记忆列表（按创建时间倒序，最多 100 条）。
+     * 查询当前用户的有效记忆列表（按创建时间倒序，最多 100 条）。
      *
      * @param userId 当前登录用户内部编号
      * @return 记忆列表；无数据返回空列表
@@ -90,7 +90,7 @@ public interface AiUserMemoryService {
     /**
      * 按当前对话问题召回该用户最相关的长期偏好正文（topK ≤ 3、阈值 ≥ 0.35）。
      *
-     * <p>只返回仍为 ACTIVE 且未过期的条目正文；功能未开启、不在白名单、向量库不可用、
+     * <p>只返回仍为 ACTIVE 的条目正文；功能未开启、不在白名单、向量库不可用、
      * 台账查询异常等任何失败均静默返回空列表，不阻断对话。</p>
      *
      * @param userId 当前登录用户内部编号
@@ -98,13 +98,6 @@ public interface AiUserMemoryService {
      * @return 召回正文列表，按相似度排序；无命中或降级时返回空列表
      */
     List<String> recall(long userId, String query);
-
-    /**
-     * 清理已过期的长期记忆：逐批先删向量再删台账。
-     *
-     * @return 本次清理删除的台账行数；异常时返回已清理行数并记录日志
-     */
-    int cleanupExpired();
 
     /**
      * 重试账号注销遗留的 DELETING 记忆清理（删向量、删 L2 画像、删台账）。
