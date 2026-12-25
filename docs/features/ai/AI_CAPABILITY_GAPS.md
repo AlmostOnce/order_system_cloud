@@ -6,7 +6,8 @@
 > **验证边界**：本轮未运行 Maven 构建、未启动 Spring 上下文、未做真实模型调用与网关联调（项目约定禁止擅自运行 Maven）。因此下文所有「未实现」结论来自源码事实，所有「已具备」结论仅代表代码路径存在，不代表运行期已验证。
 > 关联文档：场景目录 [AI_SCENARIO_CATALOG.md](AI_SCENARIO_CATALOG.md)、接入设计 [SPRING_AI_INTEGRATION.md](SPRING_AI_INTEGRATION.md)、服务说明 [ai-service/README.md](../../../ai-service/README.md)、向量选型 [ADR-0001](../../architecture/decisions/ADR-0001-milvus-vector-store.md)、**记忆分层方案 [AI_MEMORY_PLAN.md](../../plans/ai/AI_MEMORY_PLAN.md)**（P1-3 / P1-5 / P2-5 / P2-6 的设计方案与待拍板项 D3-1 ~ D3-6）、**待决策项归档 [AI_PENDING_DECISIONS.md](AI_PENDING_DECISIONS.md)**（需用户拍板/外部资源的阻塞项集中清单）、**现状快照 [AI_GAP_STATUS_2026-12-23.md](AI_GAP_STATUS_2026-12-23.md)**（含 2026-12-24 复核更新）。
 >
-> **状态更新（2026-12-24）**：本台账正文部分章节仍保留 12-21 基线的「现状」描述，最新状态以 §2.2 总览表、各节顶部 `2026-12-24 更新` 标注、§9 验证补充与 [`AI_GAP_STATUS_2026-12-23.md`](AI_GAP_STATUS_2026-12-23.md) 为准。当日变化：P1-7 单轮查询理解落地（`POST /ai/search/understand`、Prompt v3 / V17、原句价格与编号校正、意图缓存与降级，多轮改写与评测集仍缺）；P1-8 RRF 混合检索在 `search-service` 落地并经网关实测；P0-1 消费方接入收口；P1-6 流式、P1-9 事件驱动同步、P2-3 知识库 RAG 已落地（见 12-23 快照）；`D-SEARCH-CONSUME` 已由实现收口；`taste-filter-enabled` 已按固定口味建模开启并重建索引；`D-CHAT-ROLE` 已拍板收紧为仅 `CUSTOMER` 并落地；P1-3 / `D-RETENTION-D8` 清理任务与清空入口落地；P1-2 / P2-1 场景级参数下沉（V18）与管理端 `AiConfigView.vue` 落地，`D-ADMIN-UI` 收口。
+> **状态更新（2026-12-24）**：本台账正文部分章节仍保留 12-21 基线的「现状」描述，最新状态以 §2.2 总览表、各节顶部 `2026-12-24 更新` 标注、§9 验证补充与 [`AI_GAP_STATUS_2026-12-23.md`](AI_GAP_STATUS_2026-12-23.md) 为准。当日变化：P1-7 单轮查询理解与多轮追问改写落地（`POST /ai/search/understand` 支持可选 `context`，Prompt v3 / V17 + 代码侧多轮规则与 `SearchContextSlotMerger` 确定性槽位合并，意图缓存键纳入上下文摘要；评测集见 D-EVAL）；P1-8 RRF 混合检索在 `search-service` 落地并经网关实测；P0-1 消费方接入收口；P1-6 流式、P1-9 事件驱动同步、P2-3 知识库 RAG 已落地（见 12-23 快照）；`D-SEARCH-CONSUME` 已由实现收口；`taste-filter-enabled` 已按固定口味建模开启并重建索引；`D-CHAT-ROLE` 已拍板收紧为仅 `CUSTOMER` 并落地；P1-3 / `D-RETENTION-D8` 清理任务与清空入口落地；P1-2 / P2-1 场景级参数下沉（V18）与管理端 `AiConfigView.vue` 落地，`D-ADMIN-UI` 收口。
+> **状态更新（2026-12-25）**：用户授权后完成运行期端到端验证与 P2-6 开工——V20/V21 迁移均由 root 执行核验；P2-6 长期偏好语义记忆按推荐口径落地（独立集合 `ai_user_memory_v1`、白名单灰度、防投毒、控制入口、清空历史与注销联动删除，真实网关 54/54 通过）；P2-5 画像修复订单中文状态与详情回查两处集成缺陷并验证入模；P2-4 相似工单与草稿闸门、P1-7 多轮改写均经网关验证；D-EVAL 三项改进落地并完成离线重跑与网关 120 条复测（详见 `AI_EVAL_BASELINE_REPORT_2026-12-25.md`）。
 
 ## 1. 读法与编号约定
 
@@ -75,22 +76,22 @@
 | 4 | P0-4 | 配额维度与并发控制 | 治理 | 已实现（2026-12-21 真实记账 + 并发压测验证） | 成本可控性 | 预检与回写非原子、无场景维度、无并发上限 |
 | 5 | P0-5 | 权限与角色细化 | 治理 | 已实现（2026-12-21 角色 401/403 运行验证；2026-12-24 对话入口收紧为仅 `CUSTOMER`） | 数据范围 | 管理端 AI 入口的前置条件，边界接错纠正成本高 |
 | 6 | P1-1 | 测试覆盖 | 治理 | 部分实现（已补齐向量同步/会话压缩/反馈/模板校验/查询理解与归一化单测，定向测试通过，覆盖率待量化） | 回归能力 | 后续每项改动都靠它兜底，低成本高收益，先立回归网 |
-| 7 | P1-2 | 场景与 Prompt 体系扩展 | 编排 | 部分实现（场景参数化、模板变量白名单校验、短 TTL 缓存与事务提交后失效、V18 场景级超时/并发/每日配额/思考开关落库并接入运行时；灰度与思考开关模型层接入未做） | 全部场景 | 所有新场景的登记与模板校验前提 |
+| 7 | P1-2 | 场景与 Prompt 体系扩展 | 编排 | 部分实现（场景参数化、模板变量白名单校验、短 TTL 缓存与事务提交后失效、V18 场景级超时/并发/每日配额/思考开关落库并接入运行时；2026-12-25 思考开关模型层已按拍板接 DashScope 推理模型；剩余 Prompt 灰度发布） | 全部场景 | 所有新场景的登记与模板校验前提 |
 | 8 | P1-3 | AI 消息留存与前端聊天通道接入 | 记忆 | 已实现（2026-12-21 学生投递验证；2026-12-24 清理任务与清空入口落地，定向单测通过） | S2 前端零改造目标 | 会话落点与前端接入的共同前提，也是 P1-5 的存储基础 |
 | 9 | P1-4 | 业务只读工具（`@Tool`） | 编排 | 已实现（2026-12-21 五工具运行验证；参数语义受小模型能力限制） | S2 实时数据、S13 检索 | S2 价值核心：无工具则模型给不了任何实时事实 |
 | 10 | P1-5 | 近 N 轮对话上下文 | 记忆 | 已实现（2026-12-21 多轮记忆运行验证） | S2 多轮体验 | 依赖 P1-3；决定「刚才那个」这类指代能否被理解 |
 | 11 | P1-6 | 流式输出（SSE / WebSocket，含思考增量） | 编排 | 已实现（SSE 端点、学生端分片与 Nginx 配置已落地；真实部署与断连计费未验证） | S2 首字延迟 | 体验项，等 P1-4、P1-5 打通后收益最大 |
-| 12 | P1-7 | S1-A 查询理解与多轮追问改写 | 编排 | 部分实现（单轮查询理解已落地：`POST /ai/search/understand`、V15–V17、意图缓存与降级；多轮追问改写与评测集待补） | S1 搜索命中率 | 不依赖向量库、成本低、收益直接，可与助手链路并行 |
-| 13 | P1-8 | BM25 + 向量混合检索（RRF） | 检索 | 已实现（`search-service` 侧 ES + 向量 RRF 融合与当前页实时回查，2026-12-24 网关实测通过；评测集与权重调参待补） | S1-B 召回质量 | 召回质量项，需先有 P1-1 评测基线与 P0-1 结果口径 |
+| 12 | P1-7 | S1-A 查询理解与多轮追问改写 | 编排 | 已实现并验证（单轮 + 多轮 `context` ≤3 轮、`SearchContextSlotMerger` 槽位合并与降级继承、`rewrittenQuery`、缓存键含上下文摘要；2026-12-25 网关实测 M007 窗口改口与 M001 价格继承通过） | S1 搜索命中率 | 不依赖向量库、成本低、收益直接，可与助手链路并行 |
+| 13 | P1-8 | BM25 + 向量混合检索（RRF） | 检索 | 已实现并验证（`search-service` 侧 ES + 向量 RRF 融合与当前页实时回查；2026-12-25 落地无覆盖标签维度软过滤与先过滤后切片，离线/网关评测见 D-EVAL） | S1-B 召回质量 | 召回质量项，需先有 P1-1 评测基线与 P0-1 结果口径 |
 | 14 | P1-9 | 商品变更事件驱动向量重算 | 检索 | 已实现（`ProductVectorRefreshConsumer` 事件驱动增量刷新 + 每日对账；时效 SLA 指标与事件丢失演练待补） | 向量新鲜度 | 新鲜度暂由每日对账兜底；跨服务改造排在融合之后 |
-| 15 | P1-10 | 向量集合隔离与重建方案 | 检索 | 部分实现（旧 v1 登记 76 行已清理；2026-12-24 补建重建/回滚 runbook；多域独立集合待按后续规划建立） | P2-6、合规 | P2-6 的前置，也是换 embedding 模型的安全网 |
+| 15 | P1-10 | 向量集合隔离与重建方案 | 检索 | 部分实现（旧 v1 登记 76 行已清理；2026-12-24 补建重建/回滚 runbook；工单集合 `ai_ticket_vectors_v1` 与用户长期记忆集合 `ai_user_memory_v1` 已建；一键脚本/CI 门禁与双集合回滚演练待补） | P2-6、合规 | P2-6 的前置，也是换 embedding 模型的安全网 |
 | 16 | P1-11 | 可观测指标与告警 | 治理 | 已实现指标（`/actuator/metrics` 已对 `SYSTEM_ADMIN` 放行暴露 14 个 `ai.*` 指标）；2026-12-24 补 11 条告警规则与看板方案文档，未做运行期验证 | 故障发现 | 排查效率项，随前面各项顺带接入成本最低 |
 | 17 | P2-1 | Prompt / 场景管理接口 | 治理 | 已实现管理接口与 Vue 管理端页面（反馈看板、知识库页、`AiConfigView.vue` 场景与 Prompt 管理）；灰度未做 | 运营效率 | 已提供管理端界面，灰度仍待拍板 |
 | 18 | P2-2 | 反馈接口与汇总 | 治理 | 已实现（服务端 + 学生端赞踩 + 管理端看板已接；端到端真实部署联调待验证） | 质量迭代 | 质量闭环要有真实调用量才有意义 |
 | 19 | P2-3 | S13 帮助中心 / 规则问答 RAG | 检索 | 部分实现（知识库上传/解析/切块/检索闭环、独立集合、`help_center` 与 `poetry` 场景已落地；语料治理与运行验证待补） | 规则问答 | 语料来源与切分策略准备成本高 |
-| 20 | P2-4 | S6 相似工单检索 | 检索 | 未实现 | 工单分流 | 依赖 P2-3 框架与 P1-10 隔离，工单语料要先脱敏 |
-| 21 | P2-5 | 用户画像摘要 | 记忆 | 未实现 | S2 个性化、S3 理由 | 依赖 P1-3 采集行为 + 派生规则定义 |
-| 22 | P2-6 | 跨会话长期偏好语义记忆 | 记忆 | 未实现（仅设计） | 长期个性化、合规 | 依赖 D3 决策与 P1-10 隔离；合规风险最高，必须独立集合 |
+| 20 | P2-4 | S6 相似工单检索 | 检索 | 已实现并验证（独立集合 `ai_ticket_vectors_v1`、逐条范围复核的相似检索、人工分类与草稿闸门、双侧脱敏、提交后异步索引与 backfill；2026-12-25 网关实测回填 3 条、相似命中 0.97、草稿 DRAFT 不自动发送、学生越权 403；分类误判率评测待补） | 工单分流 | 已运行期验证；分类准确率评测需脱敏样本 |
+| 21 | P2-5 | 用户画像摘要 | 记忆 | 已实现并验证（V20 root 已执行核验；2026-12-25 修复订单中文状态与详情回查两处集成缺陷；真实用户画像生成窗口/口味/价格带并注入对话） | S2 个性化、S3 理由 | 已收口；显式忌口来源待业务提供 |
+| 22 | P2-6 | 跨会话长期偏好语义记忆 | 记忆 | 已实现并验证（2026-12-25 按推荐口径落地：V21 `ai_user_memory` 台账 + 独立集合 `ai_user_memory_v1`、白名单灰度默认关闭、显式/确认写入、防投毒、用户控制入口、固定 90 天 TTL、账号注销联动删除；真实网关 54/54 通过。**同日二次拍板**：清空历史与 L3 解耦、不再删长期偏好，学生端新增独立偏好管理入口） | 长期个性化、合规 | 已收口；默认关闭仅白名单灰度（本机 `.env` 未配开启时写入返回 `AI_503_11`，页面需按未开放态提示），详见 `AI_LONG_TERM_MEMORY_DECISIONS.md` §5 |
 
 ## 3. P0 缺口：边界、上线与成本底线
 
@@ -179,17 +180,18 @@
 
 ### P1-2 场景与 Prompt 体系扩展
 
-> 2026-12-24 更新：已登记场景扩为 `assistant` / `help_center` / `poetry` / `search_intent`；模板变量白名单校验、Prompt 30s 短 TTL 缓存与事务提交后失效已落地；V18 将场景级 `timeout_ms` / `max_user_concurrency` / `scene_daily_tokens` / `thinking_enabled` 下沉到 `ai_scene_config`（数值列 NULL 沿用全局默认）并接入配额、限流与网关超时，管理接口改为 `PUT /ai/admin/scenes/{sceneCode}` 整行更新，Vue 管理端 `AiConfigView.vue` 已接入；**剩余**：Prompt 灰度发布与 `thinking_enabled` 的模型层接入（D-PROMPT-GRAY）。
+> 2026-12-25 更新：已登记场景扩为 `assistant` / `help_center` / `poetry` / `search_intent`；模板变量白名单校验、Prompt 30s 短 TTL 缓存与事务提交后失效已落地；V18 将场景级 `timeout_ms` / `max_user_concurrency` / `scene_daily_tokens` / `thinking_enabled` 下沉到 `ai_scene_config`（数值列 NULL 沿用全局默认）并接入配额、限流与网关超时，管理接口改为 `PUT /ai/admin/scenes/{sceneCode}` 整行更新，Vue 管理端 `AiConfigView.vue` 已接入；`thinking_enabled` 模型层已按用户拍板接 DashScope 推理模型落地（`ai.thinking.*` + 网关按场景动态选思考跳，思考 token 计入现有用量/配额/审计，默认关闭）；**剩余**：Prompt 灰度发布（D-PROMPT-GRAY）与思考模型真实云端调用的运行验证。
 
 - **现状**：2026-12-18 已将对话入口场景化：`AiChatRequest.scene` 可选（默认 `assistant`），`AiScene.fromCode` 忽略大小写解析，未知编码返回 `AI_400_01`，已知但关闭返回 `AI_503_02`；Prompt、配额、审计、会话与指标全部按解析后的稳定编码工作。`AiScene` 枚举目前仍只有 `ASSISTANT`，`ai_scene_config` 与 `ai_prompt_template` 各只有一条种子行；每次请求仍读一次场景表与一次 Prompt 表，无缓存。
-- **缺口（2026-12-24 更新）**：新场景仍需「新增枚举 + 新增种子行」；Prompt 缺少灰度发布；场景级超时、并发与每日配额已下沉并接入运行时，思考开关已落库与展示但模型层尚未消费（本地 `qwen2.5:1.5b` 不支持思考模式），无法让某个场景单独承担思考延迟与成本。
+- **缺口（2026-12-25 更新）**：新场景仍需「新增枚举 + 新增种子行」；Prompt 缺少灰度发布。思考开关模型层已于 2026-12-25 按用户拍板「接 DashScope 推理模型」落地：`ai.thinking.*` 配置 + 网关按场景 `thinking_enabled` 动态把思考跳放在降级链首位（`enable_thinking=true`，思考 token 计入现有用量/配额/审计，失败回落主/备模型），默认关闭、密钥只从环境变量注入，真正让开启思考的场景单独承担思考延迟与成本；真实云端思考调用待配 `AI_THINKING_API_KEY` / `AI_THINKING_MODEL` 后运行验证（本轮 220 项单测与配置校验通过）。
 - **影响**：新增场景不再需要修改助手对话流程，只需登记枚举与配置；但模板变量写错仍只能在运行期暴露（取不到即 `AI_503_03`），场景级成本、超时与思考行为也无法按场景差异化。
 - **建议方案（落地情况）**：
   1. 已实现基础参数化：对话入口接受场景编码并统一走场景开关、配额、Prompt、审计与会话；新场景按「新增枚举 + 新增种子行」登记，不需要改既有场景代码路径。
   2. 待办：Prompt 变量占位符校验，模板声明变量与实际传入集合不一致时在调用模型前失败。
   3. 待办：场景表与 Prompt 表短 TTL 本地缓存，版本号变化即失效。
   4. 已实现：V18 给 `ai_scene_config` 新增 `timeout_ms` / `max_user_concurrency` / `scene_daily_tokens` / `thinking_enabled`（数值列 NULL 沿用全局默认，默认关闭思考），分别接入配额 Lua 场景上限、并发限流用户上限与网关总时长预算；`PUT /ai/admin/scenes/{sceneCode}` 整行更新并按全局配置校验，Vue 管理端 `AiConfigView.vue` 提供编辑入口。
-  5. 待办：Prompt 灰度发布，以及 `thinking_enabled` 的模型层接入（Ollama `think` 等，需支持思考的模型与 token 计费口径，D-PROMPT-GRAY）。
+  5. 已落地（2026-12-25）：`thinking_enabled` 模型层接入 DashScope 推理模型（`ai.thinking.*` + 网关按场景动态选思考跳，`enable_thinking=true`，思考 token 计入现有用量/配额/审计，默认关闭，失败回落主/备模型）。
+  6. 待办：Prompt 灰度发布（D-PROMPT-GRAY），以及思考模型真实云端调用的运行验证（需配置 `AI_THINKING_API_KEY` / `AI_THINKING_MODEL`）。
 - **验收标准**：新增场景不需要修改既有场景代码路径（对话入口已满足）；Prompt 变量不匹配时在调用模型前失败（待做）；场景关闭后不查 Prompt、不调用模型（现有行为保持）；场景可按需开启思考，未开启的场景不产生思考延迟与思考 token（待做）。
 
 ### P1-3 AI 消息留存与前端聊天通道接入
@@ -252,7 +254,7 @@
 
 ### P1-7 S1-A 查询理解与多轮追问改写
 
-> 2026-12-24 更新（部分实现）：单轮查询理解已落地——`POST /ai/search/understand`（仅 `CUSTOMER`）、`AiScene.SEARCH_INTENT`、`SearchIntent` + `SearchIntentNormalizer`（词表归一化 + 按原句确定性校正价格区间/上限与窗口/分类编号）、Prompt v3（V17 已在本机 `ai_db` 激活）、Redis 意图缓存（24h、带词表版本）与失败降级为空意图；`search-service` 侧 Feign 超时默认 20s。多轮追问改写仍未实现（请求仅接收单句 `query`）；评测集（D-EVAL）未建；本地 `qwen2.5:1.5b` 冷调用 3–12s，Ollama 闲置卸载后首个请求可能降级。
+> 2026-12-25 更新（代码已落地，多轮运行期联调待重启验证）：单轮查询理解已落地——`POST /ai/search/understand`（仅 `CUSTOMER`）、`AiScene.SEARCH_INTENT`、`SearchIntent` + `SearchIntentNormalizer`、Prompt v3（V17 已在本机 `ai_db` 激活）、Redis 意图缓存与降级；**多轮追问改写已补齐**：`AiSearchIntentRequest` 新增可选 `context`（最多 3 轮 `{query, intent}`，`SearchContextTurn` 与合并器 `SearchContextSlotMerger` 放 `product-api` 共享），模型合并 + 确定性槽位继承/覆盖（价格本轮有金额则覆盖、未提则继承；口味按 SPICE/SUGAR/TEMP/FLAVOR 维度替换；窗口/分类支持显式编号覆盖与「不限」清空；关键词剔除纯修饰词并移除明确否定项）+ 历史上下文清洗脱敏；`AiSearchIntentResponse` 新增 `rewrittenQuery` 供向量路召回；`GET /search/products` 新增可选 `context` JSON 参数，缓存键纳入上下文摘要，降级时继承历史已确认槽位。全模块 Maven 单测通过（ai-service 196、search-service 35、product-api 17 等）；本地 `qwen2.5:1.5b` 冷调用 3–12s，Ollama 闲置卸载后首个请求可能降级。
 
 - **现状（12-21 基线，已部分过时）**：`ai-service` 无查询理解接口、无结构化抽取实现、无抽取结果缓存、无改写逻辑。
 - **缺口**：自然语言 → `SearchIntent { keywords, maxPrice, minPrice, tasteTags, excludeTasteTags, windowId, categoryId }` 的抽取、校验、缓存、降级四件套全部缺失；多轮追问的指代改写同样缺失。
@@ -367,8 +369,12 @@
 
 ### P2-4 S6 相似工单检索
 
-- **现状**：无。工单摘要索引、相似检索接口、分类与回复草稿均未实现。
-- **缺口**：工单文本的向量化与索引、相似度阈值、分类标签体系、回复草稿的人工闸门流程都未落地。
+> 2026-12-24 实现更新：`ai-service` 新增独立工单集合 `ai_ticket_vectors_v1`（HNSW/COSINE）与内部接口 `/internal/ai/tickets/{index,similar,delete,draft}`（`X-Internal-Token` 鉴权，网关未暴露），复用 `ai_vector_document` 台账（`source_type='support_ticket'`）做内容哈希幂等；新增场景 `ticket_assist`（V19 迁移已执行）与 `AiPromptTemplateRenderer`。`support-service` 新增 `SupportTicketAiService`（相似候选批量回查并逐条 `SupportScopeService.requireAccessible` 复核权限，越权候选直接剔除；草稿只落 `support_db.support_ticket_ai_draft` 绝不自动发送；分类需人工确认调 `POST /{ticketId}/category` 才生效）与 5 个管理端端点，V4 建表已执行；事务提交后经守护有界线程池自动异步索引，另有 `POST /ai-index/backfill` 手动补索引。`common-core` 新增共享 `TicketTextSanitizer`（手机号/身份证/邮箱/长编号/伪造标签清洗与代理对安全截断）。Vue 管理端 `TicketsView.vue` 详情弹窗新增「AI 辅助参考」区（相似列表、生成/重生成草稿、填入回复框、采纳/修改分类）。已通过离线 `javac` 全量编译、67 项 JUnit 单测与管理端 Vitest 8 项、vue-tsc、eslint；**未运行 Maven、未重启服务，运行期联调待授权后补**；分类误判率仍需 D-EVAL 评测集量化。下述原始方案要点已按此落地。
+>
+> 2026-12-25 运行期验证更新：启动 `support-service`、`ai-service`、`order-service`、`product-service`、`user-service`、`search-service`、`notification-service`、`gateway-service` 后经网关实测：学生创建 2 条软件工单、SYSTEM_ADMIN 调 backfill（扫描 3、变更 2、失败 0，Milvus `ai_ticket_vectors_v1` 3 条）、相似检索命中另一条相似工单（相似度 0.97、不含自身）、学生访问管理端相似接口 403、AI 草稿生成成功且 `status=DRAFT`、草稿可回读、工单消息数前后一致未自动发送。剩余：分类误判率/采纳率需脱敏工单样本评测。
+
+- **原现状（已过时）**：无。工单摘要索引、相似检索接口、分类与回复草稿均未实现。
+- **剩余缺口**：真实模型推理与 Milvus 读写运行期联调、端到端草稿采纳/发送验证、分类误判率评测数据。
 - **影响**：客服分流与回复草稿（S6）无法开始；工单重复问题识别缺失。
 - **建议方案**：
   1. 工单索引与菜单知识库**分开集合**，避免工单内容（含用户投诉原文）污染公共检索域。
@@ -380,8 +386,10 @@
 
 ### P2-5 用户画像摘要
 
-- **现状**：无任何画像相关表与服务；Prompt 里没有任何画像占位符（`ai_prompt_template` 仅有 `assistant` v1 一条种子）。
-- **缺口**：常点窗口、常点口味、价格带、忌口这类偏好既没有采集入口，也没有结构化存储，更没有脱敏与有效期策略。
+> 2026-12-24 实现更新：已新增 `AiUserProfileService` / `AiUserProfileServiceImpl`、`AiUserProfileMapper`（纯 MyBatis 注解 SQL、`#{}` 参数绑定）、`AiUserProfileDO`、`AiUserProfileProperties`（`ai.profile.*`）与 `AiUserProfileCleanupTask`（Redis 租约单实例批量清理过期行）；V20 迁移 `ai_db/V20__create_ai_user_profile.sql`（首条 `SET NAMES utf8mb4;`、含 DML `GRANT`）已写入。**未在本机执行**：运行时 `ai_service` 仅有 SELECT/INSERT/UPDATE/DELETE 无 DDL 权限，root 凭据不可用，须由用户用 root 执行 V20。派生来源为透传用户 Bearer Token 调 `/orders/list` 取本人近 90 天有效已支付/履约订单（排除待支付/取消/整单退款及已退款份数）：窗口按订单频次 Top3 名称入摘要（Top5 ID 入库）、价格带按 `payableAmount` 分桶众数、口味只按明细 `specificationText` 的「组名：选项名」经 `TasteTagVocabulary.normalize` 映射到受控编码再转中文标签（不用商品 `tasteTags` 可选全集，也不输出英文编码）；无显式忌口事实源故 `avoid_tags` 恒为空。TTL 7 天过期即不入模并重算；冷启动（有效订单 <3）不写空行、用 30 分钟内存负缓存防抖；表不存在或订单服务异常均静默降级不阻断对话。`AiChatServiceImpl` 仅在 `ASSISTANT` 场景注入：支持模板 `{{profile}}`/`{profile}` 字面量原位替换（无画像自动清空占位符），未声明占位符则附在系统指令末尾，并做二次脱敏与 200 字兜底；`AiPromptTemplateValidator` 白名单已含 `profile`。75 项离线 JUnit 通过；运行期联调与注销跨服务事件钩子待补（当前注销后靠 ≤7 天 TTL 或调 `deleteProfile` 清理）。
+
+- **原现状（已过时）**：无任何画像相关表与服务；Prompt 里没有任何画像占位符。
+- **2026-12-25 运行期收口**：V20 已由 root 执行核验；真实网关对话验证画像生成并注入回答（`常点窗口：家常小炒、麻辣香锅；常选口味：微辣、少糖；常点价格带：10–20元。`）；联调中修复两处集成缺陷：① `VALID_STATUSES` 由英文枚举名改为订单库/接口使用的中文标签（`已支付`/`制作中`/`待取货`/`已完成`），否则有效订单恒为 0；② 订单列表 `items` 为 `null`，新增 `AiOrderReadClient.getMyOrderDetail` 在 `ai.profile.detail-max-orders`（默认 20）预算内回查详情读取 `specificationText`，详情失败只跳过该单口味。剩余：显式忌口设置来源待业务提供后再填 `avoid_tags`；注销主动清理钩子已随 P2-6 落地（`AiUserProfileService.deleteProfile` 由长期记忆清理链路调用）。
 - **影响**：S2 只能给通用建议；S3 推荐理由生成缺少「为什么适合你」的依据来源。
 - **建议方案**：画像以**结构化摘要**形式存储（窗口 / 口味标签 / 价格带 / 忌口 / 更新时间），来源只能是既有业务事实（订单与收藏行为），不采信模型自述；敏感字段不进画像；画像按 `user_id` 隔离并设刷新与失效规则；入模时只放摘要文本，不放原始订单明细。
 - **验收标准**：画像可从既有业务数据重新生成且不依赖人工填写；画像入模内容不含手机号、地址、完整订单号；画像过期后自动失效而不是长期沿用旧偏好。
@@ -389,7 +397,11 @@
 
 ### P2-6 跨会话长期偏好语义记忆
 
-- **现状**：仅设计说明（[AI_SCENARIO_CATALOG.md](AI_SCENARIO_CATALOG.md) §9 与 §12 D3）。Milvus 已落地但只有 `ai_menu_vectors_v2` 集合，无用户维度的集合或索引。
+> 2026-12-25 实现更新（已拍板并落地验证）：用户按推荐口径拍板后，V21 `ai_db/V21__create_ai_user_memory.sql` 已 root 执行核验（表 `ai_user_memory`、3 个 `CHECK`、去重唯一键与 DML 授权）；独立 Milvus 集合 `ai_user_memory_v1`（`AiUserMemoryVectorStoreConfig`，不跟随功能开关，关闭后仍可清理遗留向量）；`AiUserMemoryService(Impl)` 实现白名单灰度（`ai.memory.long-term.enabled=false` 默认关闭、`allowed-user-ids` 控制）、显式/确认写入（禁止 `MODEL_INFERRED`）、敏感信息与指令注入拦截、台账 `PENDING→ACTIVE` 与 Milvus 一致性补偿、强制 `userId` 过滤召回并二次核对 metadata 与台账、固定 90 天 TTL 过期物理清理、删除先删向量再删台账；用户接口 `GET/POST /api/ai/memory`、`POST /api/ai/memory/confirm`、`DELETE /api/ai/memory/{id}`、`DELETE /api/ai/memory`（仅 `CUSTOMER`）；~~`DELETE /api/ai/chat/history` 联动清空 L3~~（**2026-12-25 二次拍板已解耦**：清空历史只清对话会话/投递账本/通知侧展示消息，不再调用 `clearAll`，保留用户确认过的长期偏好；代码与 `AiChatHistoryServiceImplTest` 已更新，已重打包重启并经网关实测验证清历史保留 L3）；账号注销跨服务联动：`ai-service` 内部接口 `POST /internal/ai/users/{userId}/account-deletion/cleanup` 清理台账+向量+画像，`user-service` `AccountDeletionAiCleanupService` 在 `finalizeDueUser` 匿名化前调用且失败回滚重试；`AiChatServiceImpl` 仅 `assistant` 场景召回 topK≤3、阈值≥0.35、单条≤120 字并声明当轮表达优先。真实网关端到端 54/54 通过（双账号隔离、投毒 100% 拦截、删除/清空/注销后查 Milvus 无残留、冲突优先）。详见 [`AI_LONG_TERM_MEMORY_DECISIONS.md`](AI_LONG_TERM_MEMORY_DECISIONS.md) §5。
+>
+> 以下为原 12-21 设计现状（保留供回溯）：
+
+- **原现状**：仅设计说明（[AI_SCENARIO_CATALOG.md](AI_SCENARIO_CATALOG.md) §9 与 §12 D3）。Milvus 已落地但只有 `ai_menu_vectors_v2` 集合，无用户维度的集合或索引。
 - **缺口**：没有按 `user_id` 强隔离的向量索引、没有记忆写入/召回策略、没有「哪些内容允许成为长期记忆」的白名单、没有删除与撤回路径。
 - **影响**：一旦与菜品公共索引混用，会出现跨用户召回与合规问题——这类问题在测试环境不易暴露，生产环境无法回溯。
 - **建议方案**：
@@ -408,11 +420,11 @@
 
 | 决策 | 阻塞缺口 | 本文件的建议 |
 |---|---|---|
-| D3 记忆分层 | P1-5、P2-5、P2-6、P1-3 | 近 N 轮按会话状态存 `notification_db` 聊天消息表（与 P1-3 同批落库）；画像存 `ai_db` 结构化摘要表；长期偏好才用独立用户隔离集合。设计方案已成文，见 [AI_MEMORY_PLAN.md](../../plans/ai/AI_MEMORY_PLAN.md)，待拍板项为该文档 §13 的 D3-1 ~ D3-6 |
+| D3 记忆分层 | P1-5、P2-5、P2-6、P1-3 | 设计方案见 [AI_MEMORY_PLAN.md](../../plans/ai/AI_MEMORY_PLAN.md)；**2026-12-25 已拍板并落地**（L3-C1 选 B 白名单灰度、C2 选 B、C3 仅显式偏好、C4/C5 先删除闭环后召回、C6 固定 90 天、D5 保持按需惰性重算），见 `AI_LONG_TERM_MEMORY_DECISIONS.md` §5 |
 | D2 向量落地范围与融合方式 | P1-8、P2-3、P2-4、P1-10 | 关键词与业务过滤留在 `search-service`，向量召回留在 `ai-service`，融合用 RRF 且先做 1:1 基线对比 |
 | D6 模型与预算 | P1-6、P0-3、P0-4 | 本地模型为默认，云端只做备用链与离线批量；预算以全平台日 token 兜底 |
-| D8 数据留存与合规 | P2-6、P1-3、P2-3 | 2026-12-24 已落地清理任务与删除入口（`AiSessionCleanupTask`、`AiChatRetentionTask`、`DELETE /ai/chat/history`）；剩余账号注销联动与长期偏好合规 |
-| D7 评测标准 | P1-7、P1-8、P2-2 | 每个新场景上线前备小规模评测集与通过标准 |
+| D8 数据留存与合规 | P2-6、P1-3、P2-3 | 2026-12-24 已落地清理任务与删除入口；2026-12-25 补齐 L3：长期记忆固定 90 天 TTL 到期物理删除，账号注销联动删除台账+向量+画像（失败回滚重试）；**同日二次拍板解耦**：清空对话历史不再删 L3，L3 改由 `/ai/memory` 单独入口删除（代码已改，待重启生效） |
+| D7 评测标准 | P1-7、P1-8、P2-2 | 2026-12-25 搜索侧 120 条评测集离线 + 网关复测完成；P2-4 工单分类误判率仍需脱敏样本 |
 
 ### 6.2 分批建议（与 §2 顺序一致）
 
@@ -514,10 +526,11 @@
 
 ### 查询理解与混合检索联调补充（2026-12-24）
 
-- P1-7：`POST /ai/search/understand`（仅 `CUSTOMER`）、`AiScene.SEARCH_INTENT`、V15/V16/V17 Prompt（v3 已在本机 `ai_db` 激活）、`SearchIntentNormalizer` 原句价格/编号校正；`search-service` 侧意图 Redis 缓存（24h、词表版本校验）、Feign 超时 20s、降级为空意图。单轮可用，多轮追问改写未做。
+- P1-7：`POST /ai/search/understand`（仅 `CUSTOMER`）、`AiScene.SEARCH_INTENT`、V15/V16/V17 Prompt（v3 已在本机 `ai_db` 激活）、`SearchIntentNormalizer` 原句价格/编号校正；多轮追问改写已落地（`context` ≤3 轮、`SearchContextSlotMerger` 合并、`rewrittenQuery` 向量改写句、`GET /search/products` `context` 参数与上下文隔离缓存键、降级继承历史槽位），Maven 单测通过，运行期端到端联调待服务重启。
 - P1-8 / P0-1：`search-service` 新增 `ProductHybridSearchServiceImpl`、`RrfFusion`、`RealtimeProductLookup`，`GET /search/products` 支持 `naturalQuery` 并返回 `searchMode` / `degraded`；ES 关键词与向量双路召回、RRF 融合、当前页实时回查；`SemanticProductSearchService` 改为复用同一回查口径。
 - 验证：Maven 定向测试 41 例全过（`SearchIntentNormalizerTest` 10、`search-service` 25、`AiSearchIntentServiceImplTest` 6）；以新 fat jar 重启 `ai-service` 与 `search-service` 后经网关实测：纯 `q` 走 `KEYWORD`；`15块以内不辣的鸡肉` 走 `HYBRID`、`degraded=false`，首屏 6.36s、缓存命中 0.26s，两页价格均 ≤15 元；`windowId=1` 范围查询仅返回该窗口菜品；`清淡不油腻的面食` 走 `HYBRID`。
-- 未完成：评测集与基线（D-EVAL）、多轮追问改写、Prompt 灰度发布、场景级 `thinking_enabled` 模型层接入、学生端 HBuilderX 编译与真机验证；口味硬过滤已按固定口味建模开启并重建索引；本地 `qwen2.5:1.5b` 冷调用 3–12s，Ollama 闲置卸载后首个请求可能短暂降级。
+- 未完成：2026-12-25 已落地 D-EVAL 三项改进（无覆盖标签维度降级软过滤、`sliceRecheck` 先过滤后切片、多轮窗口改口继承）并完成离线重跑与真实网关 120 条评测复测（见 `AI_EVAL_BASELINE_REPORT_2026-12-25.md`），并拍板云端备用模型日预算 ¥20/天、落地 `thinking_enabled` 接 DashScope 推理模型（默认关闭，220 项单测通过）；P2-4 工单分类脱敏样本评测、Prompt 灰度发布、思考模型真实云端调用运行验证、学生端 HBuilderX 编译与真机验证仍待做；本地 `qwen2.5:1.5b` 冷调用 3–12s（2026-12-25 实测冷启动 16.04s、单流热态 1.42s），Ollama 闲置卸载后首个请求可能短暂降级。
+- 2026-12-25 运行期端到端验证补充：P2-6 长期记忆真实网关 54/54 通过；P2-5 修复订单中文状态与详情回查后画像生成并注入对话；P2-4 相似工单与草稿闸门网关验证通过；P1-7 多轮改写网关验证通过；D-EVAL 改进项与网关评测完成。
 - 文档回填：`ai-service/README.md`、`AI_GAP_STATUS_2026-12-23.md`（12-24 复核更新）、`AI_PENDING_DECISIONS.md`、`AI_SCENARIO_CATALOG.md`；P1-10/P1-11 运维文档见 `docs/operations/ai/AI_VECTOR_REBUILD_ROLLBACK.md` 与 `AI_METRICS_ALERTING.md`。
 
 ## 10. 变更记录
@@ -546,3 +559,5 @@
 | 2026-12-24 | P1-2 / P2-1 / `D-ADMIN-UI` 收口：V18 迁移给 `ai_scene_config` 增 `timeout_ms` / `max_user_concurrency` / `scene_daily_tokens` / `thinking_enabled`（本机 `ai_db` 已执行并验证幂等），后端接入配额/限流/网关超时与 `PUT /ai/admin/scenes/{sceneCode}` 整行更新；Vue 管理端新增 `ai-config.ts`、`AiConfigView.vue`、路由与权限；后端 56 项与管理端 92 项测试、类型检查通过；`D-PROMPT-GRAY` 仅剩灰度与思考开关模型层接入 |
 | 2026-12-24 | P1-10 / P1-11 运维文档：新增 `docs/operations/ai/AI_VECTOR_REBUILD_ROLLBACK.md`（换 embedding 模型重建/校验/切流/回滚 runbook）与 `AI_METRICS_ALERTING.md`（11 条 Prometheus 告警规则 + Grafana 看板口径）；均为文档/脚本方案，未经真实 Prometheus/Grafana 与双集合回滚演练 |
 | 2026-12-24 | 运行期验证收口：重打包并重启 `ai-service`/`notification-service`，经网关实测 V18 场景参数 `GET/PUT`、清空历史链路与角色 403、`/actuator/metrics`；发现开发库 `notification_service` 缺 `DELETE` 权限导致清空 503，补 `notification_db/V15__grant_service_delete.sql` 幂等授权并本机执行 |
+| 2026-12-25 | 口味/忌口与 L3 体验收口（按用户拍板）：① 清历史与 L3 解耦，`AiChatHistoryServiceImpl` 不再删长期偏好（单测已更新并经授权跑 Maven 通过）；② 学生端新增 `pages/assistant/memory.uvue` 偏好管理页与 `api/ai-memory.uts`（本地 harness 测试通过），处理 `AI_503_11` 灰度未开放降级；③ 补齐管理端 `WindowCatalogView.vue` 规格弹窗（后端规格 PUT 接口原本未接前端）及 `TasteTagVocabulary` 词表提示，管理端 103 项测试与 `type-check` 通过；④ 本地 `.env` 开启 L3 灰度白名单 `11,20,24`，`.local/verify_p26_memory.py` 改为断言清历史保留 L3。经用户授权完成 Maven 定向 36 项测试与打包，重启 `ai-service`（PID 35580）后网关复测 56/56 与 `verify_tail.py` 全部通过 |
+| 2026-12-25 | 运行期端到端收口：V20/V21 root 执行核验；P2-6 长期记忆按拍板口径落地并经网关 54/54 验证；P2-5 修复订单中文状态与详情回查两处集成缺陷并验证入模；P2-4 相似工单/草稿闸门与 P1-7 多轮改写网关验证；D-EVAL 三项改进落地并完成离线重跑与网关 120 条复测 |
