@@ -83,15 +83,18 @@
 
 ## CORS 与 WebSocket
 
-- CORS 仅注册到 `/api/**`：来源白名单可经环境变量覆盖（部署时替换为真实域名，不用通配符）；方法含 PATCH；允许头为 Authorization / Content-Type / Idempotency-Key；凭证模式关闭；预检缓存 1 小时。HTTP 与 WebSocket 共用同一来源校验。
-- WebSocket：网关只负责升级转发与放行；鉴权完全由通知服务的 30 秒一次性票据完成。
+- CORS 仅注册到 `/api/**`：来源白名单可经环境变量覆盖（部署时替换为真实域名，不用通配符）；方法含 PATCH；允许头为 Authorization / Content-Type / Idempotency-Key；凭证模式关闭；预检缓存 1 小时。
+- WebSocket：网关负责升级转发与来源放行；鉴权完全由通知服务的 30 秒一次性票据完成。
+  - Gateway 5.x 的 `WebsocketRoutingFilter` 另有一套来源校验，读取 `spring.cloud.gateway.server.webflux.websocket.allowed-origins`，默认只允许同源握手，不会读取 `gateway.cors.allowed-origins`。两项必须配置同一份白名单（本仓库默认值均复用 `GATEWAY_CORS_ALLOWED_ORIGINS`），否则经代理（Host 被改写）或跨源访问的浏览器握手会被直接拒绝为 403 空响应。
+  - 通知服务握手阶段仍会再次核对 `notification.websocket.allowed-origins`，三处白名单需保持一致。
 
 ## 配置项清单
 
 | 配置 | 默认 | 说明 |
 |---|---|---|
 | `server.port` | 9090 | 网关端口 |
-| `gateway.cors.allowed-origins` | 本地开发来源 | CORS 白名单 |
+| `gateway.cors.allowed-origins` | 本地开发来源 | HTTP CORS 白名单 |
+| `spring.cloud.gateway.server.webflux.websocket.allowed-origins` | 同上（复用 `GATEWAY_CORS_ALLOWED_ORIGINS`） | WebSocket 握手来源白名单，Gateway 5.x 独立校验 |
 | `gateway.rate-limit.login.replenish-rate / burst-capacity / requested-tokens` | 1 / 50 / 10 | 登录限流 |
 | `security.jwt.issuer / public-key-location / blacklist-key-prefix` | 见上文 | 验签与黑名单 |
 | `spring.config.import` | `optional:nacos:gateway-service.yaml` | 路由来源 |

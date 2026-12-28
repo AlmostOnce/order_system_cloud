@@ -31,6 +31,15 @@ spring:
             # 并不使用内置 RequestRateLimiter 过滤器。保持开启会导致网关启动时报 RateLimiter 不唯一。
             request-rate-limiter:
               enabled: false
+          websocket:
+            # Gateway 5.x 的 WebsocketRoutingFilter 自带独立的来源校验
+            # （spring.cloud.gateway.server.webflux.websocket.allowed-origins），默认只放行同源握手，
+            # 与 gateway.cors.allowed-origins 不是同一份配置。管理端经 Vite 代理转发时 changeOrigin
+            # 会把 Host 改写成网关地址，浏览器 Origin 仍是 http://localhost:5173 等前端来源，
+            # 网关据此判定为跨源握手并直接返回 403 空响应，前端只能每 30 秒重连一次且收不到推送。
+            # 这里显式复用同一份来源白名单（部署时同样通过 GATEWAY_CORS_ALLOWED_ORIGINS 覆盖），
+            # 避免只配置 CORS 白名单而漏掉 WebSocket 升级校验。
+            allowed-origins: ${GATEWAY_CORS_ALLOWED_ORIGINS:http://localhost:8088,http://127.0.0.1:8088,http://localhost:5173,http://127.0.0.1:5173,http://192.168.0.14:5173,http://192.168.0.14:8088,http://localhost}
 
     nacos:
       username: ${NACOS_USERNAME:nacos}
@@ -49,14 +58,15 @@ spring:
 
 gateway:
   cors:
-    # HTTP与WebSocket共用来源校验；Android原生Socket实测Origin为http://localhost（无端口）。
+    # HTTP CORS 与 WebSocket 握手使用同一份来源白名单（WebSocket 由上方独立属性读取，需同步修改）；
+    # Android原生Socket实测Origin为http://localhost（无端口）。
     # 同时保留局域网开发入口，地址变化时同步修改。
     # 部署时覆盖为实际前端域名，不使用通配来源。
     # 端口分工固定：学生端对外走 Nginx 的 8088，管理端 Vite 开发服务器独占 5173。
     # 两个来源都必须列出，否则浏览器发出的 POST（带 Origin）会被 CORS 处理器直接拒绝为 403 空响应体，
     # 前端只能退化成「当前账号没有执行此操作的权限」这类无法定位的提示。
     # 开发端口已由各自的 strictPort 钉死，不再出现自动顺延的 5174，故白名单里去掉该来源。
-    allowed-origins: ${GATEWAY_CORS_ALLOWED_ORIGINS:http://localhost:8088,http://127.0.0.1:8088,http://localhost:5173,http://127.0.0.1:5173,http://192.168.0.14:8088,http://localhost}
+    allowed-origins: ${GATEWAY_CORS_ALLOWED_ORIGINS:http://localhost:8088,http://127.0.0.1:8088,http://localhost:5173,http://127.0.0.1:5173,http://192.168.0.14:5173,http://192.168.0.14:8088,http://localhost}
   rate-limit:
     login:
       # 每秒向令牌桶补充 1 个令牌。

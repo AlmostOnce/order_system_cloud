@@ -11,7 +11,7 @@ notification:
   websocket:
     # 网关放行后握手仍核对来源；Android原生Socket实测Origin为http://localhost（无端口）。
     # 保留局域网和Web开发来源，不取消一次性票据鉴权。
-    allowed-origins: ${NOTIFICATION_WEBSOCKET_ALLOWED_ORIGINS:http://localhost:8088,http://127.0.0.1:8088,http://localhost:5173,http://127.0.0.1:5173,http://192.168.0.14:8088,http://localhost}
+    allowed-origins: ${NOTIFICATION_WEBSOCKET_ALLOWED_ORIGINS:http://localhost:8088,http://127.0.0.1:8088,http://localhost:5173,http://127.0.0.1:5173,http://192.168.0.14:5173,http://192.168.0.14:8088,http://localhost}
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
