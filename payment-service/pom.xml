@@ -89,10 +89,16 @@
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-starter-openfeign</artifactId>
         </dependency>
-        <!-- Feign 底层客户端换成 OkHttp，默认的 HttpURLConnection 不支持 PATCH 方法。 -->
+        <!--
+            Feign 底层客户端改用 Apache HttpClient 5：默认的 HttpURLConnection（DefaultClient）
+            不支持 PATCH，调用订单服务 /internal/orders/{orderId}/paid 会在本地抛 ProtocolException。
+            当前 Spring Cloud 2026.0.0（OpenFeign 5.1.0）已移除 OkHttp 客户端支持，
+            feign-okhttp 与 spring.cloud.openfeign.okhttp.enabled 不再生效，
+            必须引入 feign-hc5 并在配置中开启 httpclient.hc5.enabled。
+        -->
         <dependency>
             <groupId>io.github.openfeign</groupId>
-            <artifactId>feign-okhttp</artifactId>
+            <artifactId>feign-hc5</artifactId>
         </dependency>
         <!-- 按服务名调用订单服务所需的客户端负载均衡。 -->
         <dependency>

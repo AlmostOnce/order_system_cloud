@@ -55,9 +55,19 @@ spring:
         password: ${NACOS_PASSWORD:root}
 
     openfeign:
-      # 默认的 HttpURLConnection 不支持 PATCH，改用 OkHttp 作为底层客户端。
-      okhttp:
-        enabled: true
+      httpclient:
+        # 默认的 HttpURLConnection 不支持 PATCH，改用 Apache HttpClient 5 作为底层客户端。
+        # 该开关在 OpenFeign 5.1.0 中默认 true，但只有 classpath 存在 feign-hc5 时才生效，这里显式声明。
+        hc5:
+          enabled: true
+          # 等待响应数据的超时（毫秒）；默认单位是秒，不显式写单位会把 3000 当成 3000 秒。
+          socket-timeout: 3000
+          socket-timeout-unit: milliseconds
+          # 从连接池取连接的等待超时（毫秒）；默认单位是分钟，同样必须显式指定。
+          connection-request-timeout: 2000
+          connection-request-timeout-unit: milliseconds
+        # 建立 TCP 连接的超时（毫秒），对订单服务内部调用的约束。
+        connection-timeout: 2000
       client:
         config:
           default:
