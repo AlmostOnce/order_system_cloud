@@ -77,7 +77,10 @@ public class AiChatController {
     @PreAuthorize("hasRole('CUSTOMER')")
     @AuditCoverageExempt("AI 历史读取仅返回本人展示记录，不进入管理操作审计")
     public ApiResponse<AiChatHistoryResponse> history(@AuthenticationPrincipal Jwt principal,
-                                                      @RequestParam(required = false) String scene) {
+                                                      // 必须显式写出 value = "scene"：IDEA 直接增量编译到 target/classes 时默认不带
+                                                      // -parameters（字节码无 MethodParameters），省略 value 会导致 Spring 反射取不到参数名，
+                                                      // 请求 /ai/chat/history 直接抛 IllegalArgumentException 返回 500。
+                                                      @RequestParam(value = "scene", required = false) String scene) {
         return ApiResponse.success(chatEndpointService.history(principal, scene));
     }
 
