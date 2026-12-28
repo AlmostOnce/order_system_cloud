@@ -11,7 +11,11 @@ spring:
     import: classpath:audit-mq.yml
   profiles:
     # 本机默认启用销量、通知、订单超时收发和优惠券核销发布。
-    default: order-timeout
+    # 必须写在 active 而不是 default：Spring Boot 只有在 active 与 include 都为空时才回退到 default，
+    # 本文件下方 include 了 coupon-mq，会让 default: order-timeout 永远不生效，
+    # 导致 ranking-mq/order-timeout-mq 未加载、订单通知与销量 outbox 发布器全部不装配。
+    # 显式设置环境变量 SPRING_PROFILES_ACTIVE 时仍会覆盖此处的 active。
+    active: order-timeout
     # 显式启用 prod 等环境 profile 时，优惠券核销发布仍须保持启用。
     include:
       - coupon-mq
