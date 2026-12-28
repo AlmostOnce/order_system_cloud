@@ -10,7 +10,7 @@
 |---|---|---|
 | 独立 Maven 模块与启动入口 | ✅ | 端口 `9116`，注册 Nacos 服务名 `ai-service` |
 | 无状态 JWT 资源服务器 | ✅ | 复用 `auth-service` 的 RSA 公钥、Redis 注销黑名单与 `JwtUserIdentity` 内部身份解析 |
-| 三模型通路装配 | ✅ | Ollama（默认）/ SAA DashScope / OpenAI 兼容协议，由 `AI_CHAT_PROVIDER` 单选项切换 |
+| 三模型通路装配 | ✅ | Ollama / SAA DashScope / OpenAI 兼容协议，由 `AI_CHAT_PROVIDER` 单选项切换；默认首选为 `openai` 通路（指向百炼兼容端点），模型 `qwen4-35b-a3b` |
 | `POST /api/ai/chat` 对话（仅 `CUSTOMER`） | ✅ | 输入防护 → 场景开关 → 配额原子预留 → Prompt 版本 → 并发槽位 → 模型网关（熔断/重试/备用链）→ 按实际用量结算 → 调用审计与指标；非 `CUSTOMER` 角色返回 403 |
 | 会话上下文（L1 会话记忆） | ✅ | 会话表 `AI_SESSION` / `AI_SESSION_INDEX` / `AI_SESSION_EVENT` 已建；Spring AI Session 栈由本服务显式装配；请求带 `conversationId` 即按轮数与 token 预算装载历史。会话不可用时降级为无上下文，不影响回答 |
 | 会话压缩与摘要 | ✅ | 轮数超 `context-turns` 或 token 超 `context-max-tokens` 即触发：窗口内保留最近 `summary-keep-turns` 轮原文，更早的对话由模型折成会话内合成摘要。压缩在回答返回后异步执行，不计入用户配额，按 `assistant_compact` 场景码单独记审计 |
@@ -399,12 +399,12 @@ DELETE /api/ai/memory           // 清空本人全部（先删全部向量再删
 |---|---|---|
 | `AI_SERVER_PORT` | `9116` | 服务端口（`9115` 已被 `audit-service` 占用） |
 | `AI_DB_URL` / `AI_DB_USERNAME` / `AI_DB_PASSWORD` | 本地 `ai_db` / `ai_service` / 开发密码 | 仅能访问 `ai_db` |
-| `AI_CHAT_PROVIDER` | `ollama` | `ollama` / `dashscope` / `openai`，同一时间只装配一个 ChatModel |
+| `AI_CHAT_PROVIDER` | `openai` | `ollama` / `dashscope` / `openai`，同一时间只装配一个 ChatModel；默认 `openai` 指向百炼兼容端点 |
 | `AI_OLLAMA_BASE_URL` | `http://localhost:11434` | 本地 Ollama 地址 |
-| `AI_OLLAMA_CHAT_MODEL` | `qwen2.5:1.5b` | 默认对话模型（本机已安装并实测） |
+| `AI_OLLAMA_CHAT_MODEL` | `qwen2.5:1.5b` | Ollama 通路对话模型（本机已安装并实测） |
 | `AI_OLLAMA_EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | 菜单向量使用的 embedding 模型，固定本地 Ollama、1024 维 |
-| `AI_DASHSCOPE_API_KEY` / `AI_DASHSCOPE_CHAT_MODEL` | 空 / `qwen-plus` | DashScope 原生通路 |
-| `AI_OPENAI_API_KEY` / `AI_OPENAI_BASE_URL` / `AI_OPENAI_MODEL` | 空 / 百炼兼容前缀 / `qwen-plus` | OpenAI 兼容通路；`base-url` 需带 `/v1` 版本段 |
+| `AI_DASHSCOPE_API_KEY` / `AI_DASHSCOPE_CHAT_MODEL` | 空 / `glm-5.4` | DashScope 原生通路；密钥未配置时 SAA 会在启动装配阶段校验失败 |
+| `AI_OPENAI_API_KEY` / `AI_OPENAI_BASE_URL` / `AI_OPENAI_MODEL` | 空（未设时回落 `AI_DASHSCOPE_API_KEY`）/ 百炼兼容前缀 / `qwen4-35b-a3b` | OpenAI 兼容通路（默认首选通路，指向百炼）；`base-url` 需带 `/v1` 版本段 |
 | `AI_CONNECT_TIMEOUT` / `AI_CHAT_TIMEOUT` | `3s` / `60s` | HTTP 连接与读取超时；超时统一转 503 |
 | `AI_MAX_INPUT_CHARS` / `AI_MASK_PHONE` | `500` / `true` | 输入防护 |
 | `AI_USER_DAILY_TOKENS` / `AI_GLOBAL_DAILY_TOKENS` | `20000` / `5000000` | 每日 token 配额（用户总量 / 全平台） |
@@ -479,9 +479,10 @@ DELETE /api/ai/memory           // 清空本人全部（先删全部向量再删
 
 ### 3.2 模型提供方切换
 
-- 默认 `AI_CHAT_PROVIDER=ollama`（`application.yml`）。
-- 云端 DashScope：设置 `AI_CHAT_PROVIDER=dashscope` 与 `AI_DASHSCOPE_API_KEY`，或启动参数 `--spring.profiles.active=dashscope` 使用 `application-dashscope.yml`。
-- 云端 OpenAI 兼容：设置 `AI_CHAT_PROVIDER=openai` 与 `AI_OPENAI_*`，或使用 `application-openai.yml`（同样需要 profile）。
+- 默认首选模型（2026-12-28 起）：百炼 `qwen4-35b-a3b`（已实测 OpenAI 兼容端点返回 200），走 `AI_CHAT_PROVIDER=openai` + 默认 `base-url`（`https://dashscope.aliyuncs.com/compatible-mode/v1`）。启动前必须在环境变量中设置非空的 `AI_OPENAI_API_KEY` 或 `AI_DASHSCOPE_API_KEY`（两者设其一即可，前者优先）；模型 ID 可通过 `AI_OPENAI_MODEL` 覆盖。注意百炼的 `decision-model` 是 TypeSafe System One 决策模型（`/compatible-mode/v1/systemone`，仅返回 choice/noul/score，不生成文本），不能作为本对话主模型。
+- 本地 Ollama：设置 `AI_CHAT_PROVIDER=ollama`（默认模型 `qwen2.5:1.5b`，可用 `AI_OLLAMA_CHAT_MODEL` 覆盖）；Embedding 始终固定走本地 Ollama，不随对话模型切换。
+- 云端 DashScope 原生协议：设置 `AI_CHAT_PROVIDER=dashscope` 与 `AI_DASHSCOPE_API_KEY`（模型默认 `glm-5.4`，可用 `AI_DASHSCOPE_CHAT_MODEL` 覆盖），或启动参数 `--spring.profiles.active=dashscope` 使用 `application-dashscope.yml`。
+- OpenAI 兼容 profile：`application-openai.yml`（`--spring.profiles.active=openai`）显式设置 `chat: openai`，与主配置默认选择器一致。
 
 Spring AI 2.1.0 的实际选择器属性是 `spring.ai.model.chat`，取值 `ollama` / `dashscope` / `openai`（OpenAI 兼容通路的默认协议是 `openai` 对应的 Chat Completions，而非 `responses`）。配置里同时把 SAA 的 TTS、ASR、图像、视频、rerank、多模态与文本 embedding、OpenAI 的 embedding、image、audio、moderation、decision 全部设为 `none`：这些自动配置默认 `matchIfMissing=true`，在未设 `none` 时会在缺少云端 Key 的情况下装配失败。Embedding 选择器保留 `ollama`，为后续固定本地 embedding 预留，但当前无任何调用。
 

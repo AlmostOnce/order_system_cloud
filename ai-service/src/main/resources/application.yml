@@ -109,8 +109,15 @@ spring:
 
   ai:
     # Spring AI 2.1.0 的唯一提供方选择器；同一时间只装配一个 ChatModel。
+    # 默认首选模型走百炼（阿里云 DashScope）的 OpenAI 兼容端点：选择器为 openai，
+    # 具体模型 ID 由下方 spring.ai.openai.chat.model（默认 qwen4-35b-a3b）指定。
+    # 选择百炼 OpenAI 兼容通路而非 SAA DashScope 原生协议的原因：该协议对所有百炼上架大语言模型
+    # 通用支持，且备用跳已在百炼真实验证；需要切回本地 Ollama 时设置环境变量 AI_CHAT_PROVIDER=ollama，
+    # 需要 SAA DashScope 原生协议时设置 AI_CHAT_PROVIDER=dashscope。
+    # 注意：不要把百炼的 decision-model 配到这里，decision-model 是 TypeSafe System One 决策模型，
+    # 只返回 choice/noul/score 判定结果、不生成文本，且接口路径为专用 /systemone，不能当聊天模型使用。
     model:
-      chat: ${AI_CHAT_PROVIDER:ollama}
+      chat: ${AI_CHAT_PROVIDER:openai}
       # Embedding 固定走本地 Ollama，不随对话模型切换，保证后续向量空间稳定。
       embedding: ollama
       # 以下能力当前骨架不使用；类路径上同时存在 SAA 与 OpenAI starter 时，它们默认
@@ -163,12 +170,17 @@ spring:
       # Spring AI 2.1.0 使用 OpenAI Java SDK，base-url 需要包含版本段；
       # 百炼/DashScope 兼容端点的完整前缀是 /compatible-mode/v1。
       base-url: ${AI_OPENAI_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
-      api-key: ${AI_OPENAI_API_KEY:}
+      # 密钥只从环境变量注入，仓库不落真实密钥：优先 AI_OPENAI_API_KEY，未配置时回落 AI_DASHSCOPE_API_KEY，
+      # 因此两个环境变量只需在 IDEA 运行配置里设置其中一个非空值即可（首选模型切到百炼后必须设置，
+      # 否则 OpenAI 客户端装配/调用会因空密钥失败）。
+      api-key: ${AI_OPENAI_API_KEY:${AI_DASHSCOPE_API_KEY:}}
       # SDK 自身重试次数；0 表示不重试，避免失败请求重复计费。
       max-retries: 0
       timeout: ${AI_CHAT_TIMEOUT:60s}
       chat:
-        model: ${AI_OPENAI_MODEL:glm-5.4}
+        # 默认首选模型：百炼 qwen4-35b-a3b（已于 2026-12-28 经 /compatible-mode/v1/chat/completions 实测返回 200），
+        # 可通过环境变量 AI_OPENAI_MODEL 覆盖为其它百炼对话模型 ID。
+        model: ${AI_OPENAI_MODEL:qwen4-35b-a3b}
 
     # 会话记忆：Spring AI 2.1.0 Session 栈。ai-service 自持会话表（ai_db），
     # 承担模型上下文事实源；用户可见消息仍写 notification_db 的聊天通道。
