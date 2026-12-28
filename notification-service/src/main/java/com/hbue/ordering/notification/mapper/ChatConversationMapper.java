@@ -37,6 +37,8 @@ public interface ChatConversationMapper extends BaseMapper<ChatConversationDO> {
 
     /**
      * 插入订单会话，订单唯一键冲突时保留原行，不覆盖原会话UUID、顾客或窗口。
+     * 唯一键边界：订单会话只受 uk_chat_order(order_id) 约束；同一顾客可有多笔订单会话，
+     * AI 会话才受生成列唯一索引 uk_chat_ai_customer(ai_customer_id) 约束（ORDER 会话该列恒为 NULL）。
      */
     @Insert("""
             INSERT INTO chat_conversations(conversation_uuid,conversation_type,order_id,order_no,window_id,window_name,customer_id)

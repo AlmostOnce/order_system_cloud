@@ -195,4 +195,17 @@ class ChatServiceTest {
         assertEquals(CHAT, service.open(7, 8).conversationUuid());
         verify(c).byOrderCurrent(8);
     }
+
+    @Test
+    void missingSavedConversationAfterInsertReturnsConflictNotNpe() {
+        // 回归测试：插入被非订单唯一键静默吸收导致当前读为空时，必须返回业务冲突而不是 NullPointerException。
+        when(a.actor(7)).thenReturn(new ChatAccessService.Actor(7, KEY, "顾客", "CUSTOMER", List.of()));
+        when(a.order(8)).thenReturn(new OrderChatContextVO(8L, "O8", 7L, 3L, "店铺", "已支付", null));
+        when(a.canSend(any())).thenReturn(true);
+        when(c.byOrder(8)).thenReturn(null);
+        when(c.byOrderCurrent(8)).thenReturn(null);
+        var error = assertThrows(BusinessException.class, () -> service.open(7, 8));
+        assertEquals("COMMON_409", error.getErrorCode().code());
+        verify(o, never()).insert(any(ChatOutboxDO.class));
+    }
 }

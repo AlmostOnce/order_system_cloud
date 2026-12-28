@@ -166,9 +166,17 @@ public class ChatServiceImpl extends ServiceImpl<ChatConversationMapper, ChatCon
         c.setCustomerId(order.customerId());
         c.setWindowId(order.windowId());
         c.setWindowName(order.windowName() == null ? "店铺" : order.windowName());
-        // 并发插入由订单唯一键兜底，随后必须当前读，不能沿用之前的快照。
+        // 并发插入由订单唯一键 uk_chat_order 兜底，随后必须当前读，不能沿用之前的快照。
+        // 前置条件：chat_conversations 不得存在 (conversation_type, customer_id) 这种覆盖 ORDER 会话的唯一索引，
+        // 否则顾客已有其它订单会话时插入会静默冲突（ON DUPLICATE KEY UPDATE order_id=order_id 只改旧行），
+        // 随后按本订单当前读查不到行（详见迁移 V16__scope_chat_unique_to_ai.sql）。
         conversations.create(c);
         var saved = conversations.byOrderCurrent(orderId);
+        if (saved == null) {
+            // 正常路径下 uk_chat_order 必能读到本订单会话；为空说明命中了非订单键的意外冲突，
+            // 按业务冲突（409）返回，不能把空指针以系统内部异常（500）暴露给前端。
+            throw new BusinessException(CommonErrorCode.CONFLICT, "会话创建冲突，请稍后重试");
+        }
         event(saved.getConversationUuid());
         return view(uid, saved, true, false, chatReminderEnabled);
     }

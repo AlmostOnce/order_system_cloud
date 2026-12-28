@@ -105,14 +105,15 @@
 | window_id | BIGINT | 可空，默认 NULL | idx_chat_window | 窗口内部编号，AI 会话为空 |
 | window_name | VARCHAR(120) | NOT NULL | — | 店铺名称快照 |
 | customer_id | BIGINT | NOT NULL | idx_chat_customer | 下单顾客内部编号；AI 会话为归属顾客 |
-| conversation_type | VARCHAR(16) | NOT NULL，默认 ORDER | uk_chat_type_customer | 会话类型：ORDER 订单聊天 / AI 助手会话 |
+| conversation_type | VARCHAR(16) | NOT NULL，默认 ORDER | — | 会话类型：ORDER 订单聊天 / AI 助手会话 |
+| ai_customer_id | BIGINT | 生成列：AI 会话取 customer_id，否则 NULL | uk_chat_ai_customer | 仅用于 AI 会话按顾客去重（V16 新增） |
 | last_seq | BIGINT | NOT NULL，默认 0 | — | 会话内已提交消息最大序号 |
 | last_content | VARCHAR(500) | NOT NULL，默认 '' | — | 最后消息摘要 |
 | last_message_at | DATETIME(3) | 可空，默认 NULL | — | 最近消息时间 |
 | created_at | DATETIME(3) | NOT NULL，默认当前时间 | — | 创建时间 |
 
-- 唯一键：`uk_chat_order(order_id)`、`uk_chat_uuid(conversation_uuid)`、`uk_chat_type_customer(conversation_type, customer_id)`；普通索引：`idx_chat_customer(customer_id, id)`、`idx_chat_window(window_id, id)`。
-- `uk_chat_type_customer` 保证同一顾客只有一条 AI 会话，并发创建时靠唯一键兜底。
+- 唯一键：`uk_chat_order(order_id)`、`uk_chat_uuid(conversation_uuid)`、`uk_chat_ai_customer(ai_customer_id)`；普通索引：`idx_chat_customer(customer_id, id)`、`idx_chat_window(window_id, id)`。
+- `ai_customer_id` 仅 AI 会话非 NULL（MySQL 唯一索引允许多个 NULL），因此它只保证同一顾客只有一条 AI 会话；同一顾客可以拥有多笔订单会话（V16 修复了旧索引 `uk_chat_type_customer` 误把 ORDER 会话也按顾客唯一导致下单聊天创建 NPE 的问题）。
 
 ### chat_messages（会话消息）
 
