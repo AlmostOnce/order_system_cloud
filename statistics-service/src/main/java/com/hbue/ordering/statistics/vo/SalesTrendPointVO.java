@@ -9,11 +9,12 @@ import java.math.BigDecimal;
  * ISO 周粒度形如 {@code 2026-W49}，月粒度形如 {@code 2026-11}。前端只负责展示，
  * 不重新聚合金额。</p>
  *
- * @param period     时间粒度标签
- * @param orderCount 该时间点内已支付订单数
- * @param grossAmount 该时间点内应付金额合计
+ * @param period       时间粒度标签
+ * @param grossAmount  该时间点内应付金额合计
+ * @param orderCount   该时间点内已支付订单数
+ * @param paidQuantity 该时间点内菜品原始购买份数；退款不冲减
  * @author order-system
  * @date 2026-11-30
  */
-public record SalesTrendPointVO(String period, BigDecimal grossAmount, long orderCount) {
+public record SalesTrendPointVO(String period, BigDecimal grossAmount, long orderCount, long paidQuantity) {
 }

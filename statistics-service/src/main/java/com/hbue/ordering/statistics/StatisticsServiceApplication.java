@@ -13,7 +13,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  *
  * <p>本服务只扫描统计模块与公共能力，订单读取通过受令牌保护的 order-api 契约完成；
  * 经营报表额外使用 user-api 的范围契约与 product-api 的餐厅/档口契约解析数据范围。
- * 定时任务仅用于从本地 MySQL 汇总修复可重建的 Redis 排名缓存。</p>
+ * 定时任务用于从本地 MySQL 汇总修复可重建的 Redis 排名缓存，以及管理端报表日/月预聚合的
+ * 历史回填、按日增量、近端重建与事实对账（见 {@code StatisticsPreAggregationJobs}）。</p>
  */
 @SpringBootApplication(scanBasePackages = {"com.hbue.ordering.statistics", "com.hbue.ordering.common"})
 @EnableFeignClients(clients = {

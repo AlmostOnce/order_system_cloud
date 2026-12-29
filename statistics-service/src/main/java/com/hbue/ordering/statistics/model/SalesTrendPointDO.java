@@ -31,4 +31,9 @@ public class SalesTrendPointDO {
      * 该粒度内应付金额合计。
      */
     private BigDecimal grossAmount;
+
+    /**
+     * 该粒度内菜品原始购买份数；仅份数趋势查询填充，金额趋势查询不读取此列。
+     */
+    private Long paidQuantity;
 }

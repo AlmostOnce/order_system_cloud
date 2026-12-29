@@ -1,5 +1,8 @@
 package com.hbue.ordering.statistics.mapper;
 
+import com.hbue.ordering.statistics.model.ChannelSalesAggregate;
+import com.hbue.ordering.statistics.model.HourlySalesAggregate;
+import com.hbue.ordering.statistics.model.RefundSalesAggregate;
 import com.hbue.ordering.statistics.model.SalesTrendPointDO;
 import com.hbue.ordering.statistics.model.WindowSalesAggregate;
 import org.apache.ibatis.annotations.Mapper;
@@ -124,5 +127,235 @@ public interface AdminSalesReportMapper {
             @Param("to") LocalDateTime to,
             @Param("windowIds") List<Long> windowIds,
             @Param("pattern") String pattern
+    );
+
+    /**
+     * 按时间粒度聚合区间内已支付订单的菜品原始购买份数。
+     *
+     * <p>必须与金额趋势查询分开执行：事件头与明细连接会让 {@code COUNT(*)} 与
+     * {@code SUM(payable_amount)} 按明细行翻倍。{@code pattern} 同样只来自服务层白名单。</p>
+     *
+     * @param from      统计区间起点（含）
+     * @param to        统计区间终点（不含）
+     * @param windowIds 允许统计的档口集合；null 表示全平台
+     * @param pattern   MySQL DATE_FORMAT 格式，仅来自服务层白名单
+     * @return 每个时间粒度的份数，按时间升序
+     */
+    @Select("""
+            <script>
+            SELECT DATE_FORMAT(e.paid_at, #{pattern}) AS period,
+                   COALESCE(SUM(i.quantity), 0) AS paidQuantity
+            FROM statistics_sales_events e
+            JOIN statistics_sales_event_items i ON i.event_id = e.event_id
+            WHERE e.paid_at &gt;= #{from}
+              AND e.paid_at &lt; #{to}
+            <if test="windowIds != null">
+              AND e.window_id IN
+              <foreach collection="windowIds" item="windowId" open="(" separator="," close=")">#{windowId}</foreach>
+            </if>
+            GROUP BY period
+            ORDER BY period ASC
+            </script>
+            """)
+    List<SalesTrendPointDO> selectQuantityTrend(
+            @Param("from") LocalDateTime from,
+            @Param("to") LocalDateTime to,
+            @Param("windowIds") List<Long> windowIds,
+            @Param("pattern") String pattern
+    );
+
+    /**
+     * 按支付时间所在小时聚合区间内已支付订单数与应付金额。
+     *
+     * <p>小时按会话时区（UTC+8）解释；只返回有成交的小时，服务层补齐 0-23 的完整序列。
+     * 金额口径与经营报表一致：首次支付归属，退款不冲减。</p>
+     *
+     * @param from      统计区间起点（含）
+     * @param to        统计区间终点（不含）
+     * @param windowIds 允许统计的档口集合；null 表示全平台
+     * @return 每小时订单数与金额
+     */
+    @Select("""
+            <script>
+            SELECT HOUR(e.paid_at) AS hour,
+                   COUNT(*) AS orderCount,
+                   COALESCE(SUM(e.payable_amount), 0) AS grossAmount
+            FROM statistics_sales_events e
+            WHERE e.paid_at &gt;= #{from}
+              AND e.paid_at &lt; #{to}
+            <if test="windowIds != null">
+              AND e.window_id IN
+              <foreach collection="windowIds" item="windowId" open="(" separator="," close=")">#{windowId}</foreach>
+            </if>
+            GROUP BY HOUR(e.paid_at)
+            ORDER BY hour ASC
+            </script>
+            """)
+    List<HourlySalesAggregate> selectSalesByHour(
+            @Param("from") LocalDateTime from,
+            @Param("to") LocalDateTime to,
+            @Param("windowIds") List<Long> windowIds
+    );
+
+    /**
+     * 按支付时间所在小时聚合区间内已支付订单的菜品原始购买份数。
+     *
+     * <p>与小时金额查询分开执行，避免事件头与明细连接造成金额与订单数翻倍。</p>
+     *
+     * @param from      统计区间起点（含）
+     * @param to        统计区间终点（不含）
+     * @param windowIds 允许统计的档口集合；null 表示全平台
+     * @return 每小时份数
+     */
+    @Select("""
+            <script>
+            SELECT HOUR(e.paid_at) AS hour,
+                   COALESCE(SUM(i.quantity), 0) AS paidQuantity
+            FROM statistics_sales_events e
+            JOIN statistics_sales_event_items i ON i.event_id = e.event_id
+            WHERE e.paid_at &gt;= #{from}
+              AND e.paid_at &lt; #{to}
+            <if test="windowIds != null">
+              AND e.window_id IN
+              <foreach collection="windowIds" item="windowId" open="(" separator="," close=")">#{windowId}</foreach>
+            </if>
+            GROUP BY HOUR(e.paid_at)
+            ORDER BY hour ASC
+            </script>
+            """)
+    List<HourlySalesAggregate> selectQuantityByHour(
+            @Param("from") LocalDateTime from,
+            @Param("to") LocalDateTime to,
+            @Param("windowIds") List<Long> windowIds
+    );
+
+    /**
+     * 按档口聚合区间内完成退款的金额与退款订单数。
+     *
+     * <p>退款按 {@code refunded_at}（退款完成时间）落入区间，不冲减原支付区间的销售额；
+     * 退款订单数按 {@code order_id} 去重，同一订单多笔退款只计一次。金额与订单数来自同一张
+     * 退款事实表，不存在事件头与明细连接导致的重复累计问题。</p>
+     *
+     * @param from      统计区间起点（含）
+     * @param to        统计区间终点（不含）
+     * @param windowIds 允许统计的档口集合；null 表示全平台
+     * @return 每个档口的退款金额与退款订单数
+     */
+    @Select("""
+            <script>
+            SELECT r.window_id AS windowId,
+                   COALESCE(SUM(r.amount), 0) AS refundAmount,
+                   COUNT(DISTINCT r.order_id) AS refundOrderCount
+            FROM statistics_refund_events r
+            WHERE r.refunded_at &gt;= #{from}
+              AND r.refunded_at &lt; #{to}
+            <if test="windowIds != null">
+              AND r.window_id IN
+              <foreach collection="windowIds" item="windowId" open="(" separator="," close=")">#{windowId}</foreach>
+            </if>
+            GROUP BY r.window_id
+            </script>
+            """)
+    List<RefundSalesAggregate> selectRefundByWindow(
+            @Param("from") LocalDateTime from,
+            @Param("to") LocalDateTime to,
+            @Param("windowIds") List<Long> windowIds
+    );
+
+    /**
+     * 按支付渠道聚合区间内的已支付订单数与应付金额。
+     *
+     * <p>无渠道或渠道为空的历史记录统一归入 {@code UNKNOWN}，不丢弃也不猜测渠道；
+     * 金额口径与经营报表一致：首次支付归属，退款不冲减。</p>
+     *
+     * @param from      统计区间起点（含）
+     * @param to        统计区间终点（不含）
+     * @param windowIds 允许统计的档口集合；null 表示全平台
+     * @return 每个渠道的订单数与金额，按金额降序
+     */
+    @Select("""
+            <script>
+            SELECT CASE WHEN e.channel_code IS NULL OR TRIM(e.channel_code) = '' THEN 'UNKNOWN'
+                        ELSE TRIM(e.channel_code) END AS channelCode,
+                   COUNT(*) AS orderCount,
+                   COALESCE(SUM(e.payable_amount), 0) AS grossAmount
+            FROM statistics_sales_events e
+            WHERE e.paid_at &gt;= #{from}
+              AND e.paid_at &lt; #{to}
+            <if test="windowIds != null">
+              AND e.window_id IN
+              <foreach collection="windowIds" item="windowId" open="(" separator="," close=")">#{windowId}</foreach>
+            </if>
+            GROUP BY channelCode
+            ORDER BY grossAmount DESC, channelCode ASC
+            </script>
+            """)
+    List<ChannelSalesAggregate> selectChannelSales(
+            @Param("from") LocalDateTime from,
+            @Param("to") LocalDateTime to,
+            @Param("windowIds") List<Long> windowIds
+    );
+
+    /**
+     * 按支付渠道聚合区间内已支付订单的菜品原始购买份数。
+     *
+     * <p>必须与渠道金额查询分开执行，避免事件头与明细连接导致订单数与金额按明细行翻倍；
+     * 渠道归并规则与 {@link #selectChannelSales} 完全一致。</p>
+     *
+     * @param from      统计区间起点（含）
+     * @param to        统计区间终点（不含）
+     * @param windowIds 允许统计的档口集合；null 表示全平台
+     * @return 每个渠道的原始购买份数
+     */
+    @Select("""
+            <script>
+            SELECT CASE WHEN e.channel_code IS NULL OR TRIM(e.channel_code) = '' THEN 'UNKNOWN'
+                        ELSE TRIM(e.channel_code) END AS channelCode,
+                   COALESCE(SUM(i.quantity), 0) AS paidQuantity
+            FROM statistics_sales_events e
+            JOIN statistics_sales_event_items i ON i.event_id = e.event_id
+            WHERE e.paid_at &gt;= #{from}
+              AND e.paid_at &lt; #{to}
+            <if test="windowIds != null">
+              AND e.window_id IN
+              <foreach collection="windowIds" item="windowId" open="(" separator="," close=")">#{windowId}</foreach>
+            </if>
+            GROUP BY channelCode
+            </script>
+            """)
+    List<ChannelSalesAggregate> selectChannelQuantity(
+            @Param("from") LocalDateTime from,
+            @Param("to") LocalDateTime to,
+            @Param("windowIds") List<Long> windowIds
+    );
+
+    /**
+     * 统计区间内发生退款的订单数（按订单去重）。
+     *
+     * <p>用于预聚合路径下的区间退款订单数：预聚合按周期存储的退款订单数只在周期内去重，
+     * 同一订单跨周期多笔退款时直接累加会重复计数，因此这里回到退款事实表按整个区间重新去重。
+     * 退款事实表按 {@code (refunded_at, window_id)} 建有索引，该查询只扫描区间内的退款记录。</p>
+     *
+     * @param from      统计区间起点（含）
+     * @param to        统计区间终点（不含）
+     * @param windowIds 允许统计的档口集合；null 表示全平台
+     * @return 区间内发生退款的订单数
+     */
+    @Select("""
+            <script>
+            SELECT COUNT(DISTINCT r.order_id)
+            FROM statistics_refund_events r
+            WHERE r.refunded_at &gt;= #{from}
+              AND r.refunded_at &lt; #{to}
+            <if test="windowIds != null">
+              AND r.window_id IN
+              <foreach collection="windowIds" item="windowId" open="(" separator="," close=")">#{windowId}</foreach>
+            </if>
+            </script>
+            """)
+    Long selectRefundOrderCount(
+            @Param("from") LocalDateTime from,
+            @Param("to") LocalDateTime to,
+            @Param("windowIds") List<Long> windowIds
     );
 }
