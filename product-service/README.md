@@ -236,6 +236,7 @@
 | GET | `/internal/products/search/**` | 搜索文档快照（窗口/整窗/单品） |
 | GET/POST | `/internal/products/recommendations/**` | 推荐快照与候选复核 |
 | GET | `/internal/windows/{windowId}`、`/internal/restaurants/{id}`、`/internal/windows/names` | 档口/餐厅查询与批量窗口名 |
+| GET | `/internal/restaurants/names?restaurantIds=` | 批量餐厅名称（1-100 个正数主键），供统计服务食堂归组补全展示名称 |
 
 业务失败统一 HTTP 200 + ApiResponse 业务码。
 

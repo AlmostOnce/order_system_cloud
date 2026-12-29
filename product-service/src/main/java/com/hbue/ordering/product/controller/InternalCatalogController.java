@@ -1,5 +1,7 @@
 package com.hbue.ordering.product.controller;
 
+import com.hbue.ordering.common.core.error.CommonErrorCode;
+import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.common.web.security.InternalScopeTokenVerifier;
 import com.hbue.ordering.product.api.vo.RestaurantInfoVO;
@@ -154,6 +156,38 @@ public class InternalCatalogController {
                 .restaurantId(window.getRestaurantId())
                 .status(window.getStatus())
                 .build());
+    }
+
+    /**
+     * 批量读取餐厅名称。
+     *
+     * <p>经营统计服务把档口流水归组到食堂后需要展示食堂名称，但管理端角色不一定拥有餐厅
+     * 管理接口权限，因此由内部契约提供只读名称映射。只接受 1-100 个正数主键，避免无界
+     * 查询与非法 SQL；已删除或缺失的餐厅不返回，由调用方按编号兜底展示。</p>
+     *
+     * @param restaurantIds 餐厅 ID 集合
+     * @param token         服务间共享密钥
+     * @return 餐厅 ID 到名称的映射
+     */
+    @GetMapping("/restaurants/names")
+    public ApiResponse<Map<Long, String>> restaurantNames(
+            @RequestParam("restaurantIds") java.util.List<Long> restaurantIds,
+            @RequestHeader(value = "X-Internal-Token", required = false) String token
+    ) {
+        // 内部调用必须携带正确的共享密钥，失败时统一返回 401。
+        internalScopeTokenVerifier.verify(token);
+        if (restaurantIds == null || restaurantIds.isEmpty() || restaurantIds.size() > 100
+                || restaurantIds.stream().anyMatch(id -> id == null || id <= 0)) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "食堂查询参数不正确");
+        }
+        Map<Long, String> names = new LinkedHashMap<>();
+        for (RestaurantDO restaurant : restaurantMapper.selectNamesByIds(
+                restaurantIds.stream().distinct().toList())) {
+            if (restaurant.getRestaurantId() != null && restaurant.getRestaurantName() != null) {
+                names.put(restaurant.getRestaurantId(), restaurant.getRestaurantName());
+            }
+        }
+        return ApiResponse.success(names);
     }
 
     /**

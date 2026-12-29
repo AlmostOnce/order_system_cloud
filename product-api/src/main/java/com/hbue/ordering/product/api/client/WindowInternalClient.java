@@ -35,6 +35,21 @@ public interface WindowInternalClient {
             @RequestHeader("X-Internal-Token") String internalToken);
 
     /**
+     * 批量读取餐厅名称。
+     *
+     * <p>经营统计按食堂归组流水后需要补全食堂名称；只返回主键到名称的映射，
+     * 不包含联系方式、公告等管理字段。调用方需保证主键为正数且单批不超过 100 个。</p>
+     *
+     * @param restaurantIds 餐厅 ID 集合
+     * @param internalToken 服务间共享密钥
+     * @return 餐厅 ID 到名称的映射；远程不可用时返回服务不可用响应
+     */
+    @GetMapping("/internal/restaurants/names")
+    ApiResponse<java.util.Map<Long, String>> getRestaurantNames(
+            @org.springframework.web.bind.annotation.RequestParam("restaurantIds") java.util.List<Long> restaurantIds,
+            @RequestHeader("X-Internal-Token") String internalToken);
+
+    /**
      * 按餐厅批量查询档口 ID。
      *
      * <p>user-service 用于把餐厅经理的餐厅范围展开成档口集合，从而把候选账号
