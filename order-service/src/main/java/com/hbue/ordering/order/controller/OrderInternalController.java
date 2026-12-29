@@ -121,7 +121,8 @@ public class OrderInternalController {
         verifyInternalToken(token);
         if (request == null || request.paidAt() == null)
             throw new BusinessException(CommonErrorCode.BAD_REQUEST, "缺少支付成功时间");
-        return ApiResponse.success(orderService.markOrderPaid(orderId, request.paidAt()));
+        // 渠道允许为空以兼容旧支付服务；非空时由订单服务规范化并在首次支付 CAS 时写入快照。
+        return ApiResponse.success(orderService.markOrderPaid(orderId, request.paidAt(), request.channelCode()));
     }
 
     /**

@@ -19,6 +19,7 @@ import com.hbue.ordering.order.model.OrderRefundDO;
 import com.hbue.ordering.order.model.RefundActionDO;
 import com.hbue.ordering.order.notification.OrderNotificationEvent;
 import com.hbue.ordering.order.notification.OrderNotificationOutboxWriter;
+import com.hbue.ordering.order.refund.RefundOutboxWriter;
 import com.hbue.ordering.order.service.MerchantNotificationPublisher;
 import com.hbue.ordering.order.service.OrderRefundService;
 import com.hbue.ordering.order.service.RecommendationPurchaseOutboxWriter;
@@ -74,6 +75,11 @@ public class OrderRefundServiceImpl extends ServiceImpl<OrderRefundMapper, Order
     private final MerchantNotificationPublisher merchantNotifications;
 
     /**
+     * 退款完成事件 Outbox 写入器：与退款置 SUCCESS 在同一本地事务内落库，供统计服务按退款完成时间统计。
+     */
+    private final RefundOutboxWriter refundOutbox;
+
+    /**
      * 注入订单本地事实、远程退款能力及Outbox；推荐写入失败会回滚本次订单确认，资金由原退款号幂等核对。
      *
      * @param manager 平台事务管理器，用于构造只在加锁阶段生效的显式事务模板
@@ -82,7 +88,7 @@ public class OrderRefundServiceImpl extends ServiceImpl<OrderRefundMapper, Order
                                   DataScopeService scopes, PaymentRefundClient payments, OrderNotificationOutboxWriter notifications,
                                   @Value("${internal.scope.token:}") String token, @Value("${notification.order-events.enabled:false}") boolean notifyEnabled,
                                   RecommendationPurchaseOutboxWriter recommendationOutbox, PlatformTransactionManager manager,
-                                  MerchantNotificationPublisher merchantNotifications) {
+                                  MerchantNotificationPublisher merchantNotifications, RefundOutboxWriter refundOutbox) {
         this.orders = orders;
         this.items = items;
         this.refunds = refunds;
@@ -95,6 +101,7 @@ public class OrderRefundServiceImpl extends ServiceImpl<OrderRefundMapper, Order
         this.recommendationOutbox = recommendationOutbox;
         this.transactions = new TransactionTemplate(manager);
         this.merchantNotifications = merchantNotifications;
+        this.refundOutbox = refundOutbox;
     }
 
     /**
@@ -352,6 +359,8 @@ public class OrderRefundServiceImpl extends ServiceImpl<OrderRefundMapper, Order
             requireOne(orders.bumpRefundVersion(order.getOrderId()));
         // 必须在成功份数和源版本更新后写全订单快照；若落盘失败，本地SUCCESS和计数一起回滚供幂等重试。
         recommendationOutbox.recordCurrent(order.getOrderId());
+        // 退款完成事件与 SUCCESS 状态同事务写入 outbox：写失败时本次退款确认整体回滚，等待幂等重试。
+        refundOutbox.record(row, order);
         audit(row, null, "SUCCESS", "资金及所需库存步骤已确认");
         signal(order.getOrderId(), "退款成功");
     }

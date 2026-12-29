@@ -851,6 +851,32 @@ public class OrderServiceImpl
      */
     @Override
     public OrderStatusVO markOrderPaid(Long orderId, java.time.LocalDateTime paidAt) {
+        // 未携带渠道时沿用原路径，保持旧调用方与既有测试的调用契约不变。
+        return doMarkOrderPaid(orderId, paidAt, null);
+    }
+
+    /**
+     * 携带支付渠道快照的支付确认入口。
+     *
+     * <p>渠道为空或空白时直接回到两参数版本，避免无渠道的旧调用产生额外分支；
+     * 渠道只写入订单快照列，不改变状态机、幂等或并发处理逻辑。</p>
+     */
+    @Override
+    public OrderStatusVO markOrderPaid(Long orderId, java.time.LocalDateTime paidAt, String channelCode) {
+        if (paidAt == null) throw new BusinessException(CommonErrorCode.BAD_REQUEST, "缺少支付服务确认的支付成功时间");
+        String normalized = normalizePayChannel(channelCode);
+        return doMarkOrderPaid(orderId, paidAt, normalized);
+    }
+
+    /**
+     * 支付确认的公共流程：状态机校验、条件更新、并发输家幂等回读。
+     *
+     * @param orderId   订单 ID
+     * @param paidAt    支付服务确认的支付成功时间
+     * @param payChannel 规范化后的渠道编码；null 表示调用方未提供
+     * @return 订单状态变更结果
+     */
+    private OrderStatusVO doMarkOrderPaid(Long orderId, java.time.LocalDateTime paidAt, String payChannel) {
         if (paidAt == null) throw new BusinessException(CommonErrorCode.BAD_REQUEST, "缺少支付服务确认的支付成功时间");
         // 支付通知可能重放或并发到达，先读取状态并按状态机判定是否允许推进。
         OrderDO orderDO = getOrderForStatusChange(orderId);
@@ -871,7 +897,7 @@ public class OrderServiceImpl
 
         try {
             // 状态与版本号条件更新用于竞争唯一写入权，防止重复通知重复推进订单。
-            return persistPaidTransition(orderDO, paidAt);
+            return persistPaidTransition(orderDO, paidAt, payChannel);
         } catch (BusinessException conflictException) {
             // 并发回调竞争失败时回读订单：已被推进为已支付则幂等成功。
             OrderDO latestOrder = getById(orderId);
@@ -884,6 +910,22 @@ public class OrderServiceImpl
             }
             throw conflictException;
         }
+    }
+
+    /**
+     * 规范化支付渠道编码：去空白并转大写，空值返回 null，超过 32 个字符拒绝。
+     *
+     * @param channelCode 原始渠道编码
+     * @return 规范化后的编码或 null
+     */
+    private static String normalizePayChannel(String channelCode) {
+        if (channelCode == null) return null;
+        String normalized = channelCode.trim().toUpperCase(java.util.Locale.ROOT);
+        if (normalized.isEmpty()) return null;
+        if (normalized.length() > 32) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "支付渠道编码过长");
+        }
+        return normalized;
     }
 
     /**
@@ -908,10 +950,10 @@ public class OrderServiceImpl
         }
         List<OrderPaidSalesSnapshotVO.Item> items = orderItems.stream()
                 .map(item -> new OrderPaidSalesSnapshotVO.Item(item.getItemId(), item.getProductId(),
-                        item.getProductNameSnapshot(), item.getQuantity()))
+                        item.getProductNameSnapshot(), item.getQuantity(), item.getLineAmount()))
                 .toList();
         return new OrderPaidSalesSnapshotVO(order.getOrderId(), order.getPaidAt(), order.getWindowId(),
-                order.getPayableAmount(), items);
+                order.getPayableAmount(), order.getPayChannel(), items);
     }
 
     /**
@@ -985,8 +1027,12 @@ public class OrderServiceImpl
     /**
      * 通过支付专用 CAS 写入 paid_at；失败的并发请求由调用方回读状态并按原规则幂等处理。
      */
-    private OrderStatusVO persistPaidTransition(OrderDO order, java.time.LocalDateTime paidAt) {
-        boolean updated = orderPersistenceService.markPaidIfUnchanged(order.getOrderId(), order.getVersion(), paidAt);
+    private OrderStatusVO persistPaidTransition(OrderDO order, java.time.LocalDateTime paidAt, String payChannel) {
+        // 无渠道时走原三参数持久化，保持旧调用链路的 SQL 与测试桩完全一致；
+        // 有渠道时走带 pay_channel 的 CAS，渠道与支付时间在同一事务中固化。
+        boolean updated = payChannel == null
+                ? orderPersistenceService.markPaidIfUnchanged(order.getOrderId(), order.getVersion(), paidAt)
+                : orderPersistenceService.markPaidIfUnchanged(order.getOrderId(), order.getVersion(), paidAt, payChannel);
         if (!updated) throw invalidStatusTransition();
         // 只有条件更新赢家才发布商家待办；重复回调与并发输家不再通知。
         merchantNotifications.newOrder(order);

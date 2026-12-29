@@ -20,7 +20,8 @@
 | 二维码 | ZXing 3.5.3 服务端渲染取餐码 PNG（Base64），不依赖客户端 QR 库 |
 
 - profile 组 `order-timeout = ranking-mq + order-timeout-mq + coupon-mq`；Feign connect 2000 / read 3000。
-- 三个事件发布器默认每 1 秒扫描 Outbox，同步发送 3 秒超时；各事件域均有独立开关（关闭时 Outbox 照常记录，恢复后补发）。
+- 事件发布器默认每 1 秒扫描 Outbox，同步发送 3 秒超时；各事件域均有独立开关（关闭时 Outbox 照常记录，恢复后补发）。
+- 退款完成事件发布器开关 `refund.messaging.enabled`（默认开），绑定 `refunded-out-0` → `order-refunded-v1`（生产组 `order-refund-outbox-v1`）。
 - 双共享令牌：`payment.internal.order-token`（支付服务）与 `internal.scope.token`（用户/优惠券/商品等）。
 
 ## 代码结构与分层
@@ -36,6 +37,7 @@
 | `OrderPickupServiceImpl` / `PickupQrCodeRenderer` | 取餐码生成、限流、常量时间比较、核销；取餐码静态二维码渲染 |
 | `OrderTimeoutOutboxService` / `OrderTimeoutMessaging` / `OrderTimeoutService` | 超时事件记录、发布、消费取消 |
 | `SalesOutboxWriter/Publisher`、`OrderNotificationOutboxWriter/Publisher`、`CouponConsumeOutboxWriter/Publisher`、`RecommendationPurchaseOutboxWriter/Publisher` | 四类事件 Outbox 与发布 |
+| `RefundOutboxWriter` / `RefundOutboxPublisher` / `RefundOutboxMapper` / `OrderRefundedEvent` | 退款完成事件（`order-refunded-v1`）Outbox 写入、租约发布与事件契约；与退款置 SUCCESS 同事务落库 |
 | `CancellationNotificationTcc(Impl/Transactions)` | 取消通知 Seata TCC 分支 |
 | `SalesRankingService` / `SalesRankingMessaging` / `SalesRankingJobs` | 自消费销量事件的排行投影与对账 |
 | `OrderAccountDeletionService` | 注销阻断计数（未完成订单） |
@@ -45,7 +47,7 @@
 
 ## 领域模型与数据表
 
-迁移脚本：`docs/database/migrations/order_db/`（V1–V11，含两个并列 V10）。
+迁移脚本：`docs/database/migrations/order_db/`（V1–V13，含两个并列 V10；V13 新增 `orders.pay_channel` 与 `order_refund_outbox`，未执行）。
 
 ### orders（订单表）
 
@@ -63,6 +65,7 @@
 | request_hash | CHAR(64) | 可空 | — | 请求内容哈希，同键不同内容拒绝 |
 | active_pickup_code | VARCHAR(32) | VIRTUAL 生成列，终态自动为 NULL | uk_order_active_pickup_code | 活跃订单取餐码，自动随终态释放，仅用于唯一约束与核销定位 |
 | paid_at | DATETIME | 可空 | — | 支付首次成功时间，来源于支付服务 success_time，UTC+8 |
+| pay_channel | VARCHAR(32) | 可空 | — | 首次支付成功时的支付渠道编码快照（V13）；只写一次不回写，历史订单为空；销量事件 V4 从该列读取 |
 | expires_at | DATETIME | 可空 | — | 创建时固定的支付截止时间 |
 | completed_at | DATETIME | 可空 | — | 首次取餐完成时间，售后 72 小时期限依据 |
 | user_coupon_id | BIGINT UNSIGNED | 可空 | — | 下单锁定的用户券 ID，不建跨库外键 |
@@ -152,6 +155,8 @@
 **order_coupon_consume_outbox（券核销事件）**：主键 `event_id`；`order_no` 唯一键（一订单一条）；`user_coupon_id`；`payload` MEDIUMTEXT；`status` PENDING/PUBLISHED/CONFIRMED；`published_at`（进 Broker 时间）与 `confirmed_at`（券服务核销确认时间）分离；重试字段；待发布索引 `(status, next_attempt_at, event_id)`。
 
 **recommendation_purchase_outbox（推荐购买快照）**：主键 `event_id`（recommendation-purchase:订单ID:源版本）；`order_id + order_version` 唯一键（一版订单最多一份不可变快照）+ 外键；`payload` JSON 含全部规格明细与退款份数；重试字段；待发布索引 `(published_at, next_attempt_at)`。
+
+**order_refund_outbox（退款完成事件，V13）**：主键 `event_id`（`order-refunded:{refundId}`）；`refund_id` 唯一键；`payload` JSON；`attempts`、`next_attempt_at`、`published_at`、`last_error`、`created_at`；待发布索引 `(published_at, next_attempt_at)`。与退款单置 SUCCESS 同事务写入，发布器租约 30 秒、指数退避上限 300 秒。
 
 ### undo_log（Seata AT 回滚日志）
 

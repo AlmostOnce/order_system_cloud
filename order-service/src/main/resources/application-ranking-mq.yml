@@ -2,6 +2,10 @@
 ranking:
   messaging:
     enabled: true
+# 退款完成事件与销量事件共用 RocketMQ Broker；关闭时退款 Outbox 仍随退款事务落库，恢复后补发。
+refund:
+  messaging:
+    enabled: ${REFUND_MESSAGING_ENABLED:true}
 # 推荐仅复用现有Broker，不复用销量契约；关停派发时本地Outbox仍持续记录，恢复后补发。
 recommendation:
   messaging:
@@ -18,7 +22,7 @@ spring:
         size: 2
   cloud:
     stream:
-      output-bindings: salesPaid-out-0;recommendationPurchase-out-0
+      output-bindings: salesPaid-out-0;recommendationPurchase-out-0;refunded-out-0
       bindings:
         recommendationPurchase-out-0:
           destination: recommendation-purchase-snapshot-v1
@@ -32,6 +36,12 @@ spring:
             error-channel-enabled: false
         orderNotification-out-0:
           destination: order-status-notification-v1
+          content-type: application/json
+          producer:
+            error-channel-enabled: false
+        # 退款完成事件：统计服务按 refund_id 幂等落库，事件体不含用户与支付单号等敏感字段。
+        refunded-out-0:
+          destination: order-refunded-v1
           content-type: application/json
           producer:
             error-channel-enabled: false
@@ -52,5 +62,10 @@ spring:
           orderNotification-out-0:
             producer:
               group: order-notification-outbox-v1
+              send-type: Sync
+              send-msg-timeout: 3000
+          refunded-out-0:
+            producer:
+              group: order-refund-outbox-v1
               send-type: Sync
               send-msg-timeout: 3000

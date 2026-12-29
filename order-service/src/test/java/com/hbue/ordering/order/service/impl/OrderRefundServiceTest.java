@@ -36,7 +36,9 @@ class OrderRefundServiceTest {
     private final DataScopeService scopes = mock(DataScopeService.class);
     private final PaymentRefundClient payments = mock(PaymentRefundClient.class);
     private final OrderRefundServiceImpl service = new OrderRefundServiceImpl(orders, items, refunds, actions, scopes, payments, mock(OrderNotificationOutboxWriter.class), "internal-test", false, mock(RecommendationPurchaseOutboxWriter.class), mock(PlatformTransactionManager.class),
-            mock(com.hbue.ordering.order.service.MerchantNotificationPublisher.class));
+            mock(com.hbue.ordering.order.service.MerchantNotificationPublisher.class),
+            // 退款完成事件 outbox 写入器：complete() 会与 SUCCESS 状态同事务写事件，测试中只验证编排不落库。
+            mock(com.hbue.ordering.order.refund.RefundOutboxWriter.class));
     private final RefundApplyRequest request = new RefundApplyRequest(12L, 1, "少一份");
 
     /**

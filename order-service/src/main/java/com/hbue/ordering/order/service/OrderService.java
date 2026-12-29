@@ -107,6 +107,20 @@ public interface OrderService extends IService<OrderDO> {
     OrderStatusVO markOrderPaid(Long orderId, java.time.LocalDateTime paidAt);
 
     /**
+     * 支付回调驱动的内部订单推进（携带支付渠道快照）。
+     *
+     * <p>支付服务在回调确认成功时一并传入持久化的渠道编码；订单服务只在首次支付 CAS 时
+     * 写入 {@code pay_channel}，供销量事件 V4 与渠道分布统计使用。渠道为空时行为与两参数
+     * 版本完全一致，重复通知仍按幂等成功处理。</p>
+     *
+     * @param orderId     订单 ID
+     * @param paidAt      支付服务确认的支付成功时间
+     * @param channelCode 支付渠道编码，可为空；非空时长度不超过 32
+     * @return 订单状态变更结果
+     */
+    OrderStatusVO markOrderPaid(Long orderId, java.time.LocalDateTime paidAt, String channelCode);
+
+    /**
      * 读取受内部令牌保护的销量事实快照，供异步统计消费者兼容旧版仅含订单号的消息。
      */
     com.hbue.ordering.order.api.vo.OrderPaidSalesSnapshotVO getPaidSalesSnapshot(Long orderId);

@@ -208,6 +208,38 @@ public interface OrderMapper extends BaseMapper<OrderDO> {
     );
 
     /**
+     * 首次支付确认并同时写入支付渠道快照。
+     *
+     * <p>与三参数版本相比多写入 {@code pay_channel}，其余条件完全一致：只有待支付、版本匹配
+     * 且 {@code paid_at} 为空时才更新，因此重复回调或并发输家不会覆盖原始渠道与支付时间。
+     * 渠道允许为 null（兼容未升级的支付服务），由统计侧归入未知渠道。</p>
+     *
+     * @param orderId         订单主键
+     * @param expectedVersion 已读取的订单版本
+     * @param paidAt          支付库已记录的 success_time
+     * @param payChannel      支付渠道编码快照，可为 null
+     * @return 更新行数；只有状态、版本和时间约束均匹配时为 1
+     */
+    @Update("""
+            UPDATE orders
+            SET status = '已支付',
+                paid_at = #{paidAt},
+                pay_channel = #{payChannel},
+                updated_at = CURRENT_TIMESTAMP,
+                version = version + 1
+            WHERE order_id = #{orderId}
+              AND status = '待支付'
+              AND version = #{expectedVersion}
+              AND paid_at IS NULL
+            """)
+    int markPaidIfVersionMatchesWithChannel(
+            @Param("orderId") Long orderId,
+            @Param("expectedVersion") Integer expectedVersion,
+            @Param("paidAt") java.time.LocalDateTime paidAt,
+            @Param("payChannel") String payChannel
+    );
+
+    /**
      * 仅允许待支付且尚未绑定优惠券的订单写入一次金额快照；SQL 再次核对原价、优惠与应付关系。
      * 条件不符时返回零行，调用方回滚券锁定，避免重复或越界的优惠结果覆盖订单事实。
      */

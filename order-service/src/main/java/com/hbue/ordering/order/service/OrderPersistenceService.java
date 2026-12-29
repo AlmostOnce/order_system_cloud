@@ -67,4 +67,20 @@ public interface OrderPersistenceService extends IService<OrderDO> {
      * @return 只有待支付状态和版本匹配的请求返回 true
      */
     boolean markPaidIfUnchanged(Long orderId, Integer expectedVersion, java.time.LocalDateTime paidAt);
+
+    /**
+     * 支付确认专用事务（携带支付渠道快照）。
+     *
+     * <p>与三参数版本行为一致，额外把支付服务持久化的渠道编码写入订单快照列
+     * {@code pay_channel}，供销量事件 V4 与渠道分布统计使用。渠道只做规范化与长度校验，
+     * 不参与状态机判断；任一后续 outbox 写入失败时与状态更新一起回滚。</p>
+     *
+     * @param orderId         订单主键
+     * @param expectedVersion 支付服务回调前读取的订单版本
+     * @param paidAt          支付数据库确认的真实成功时间
+     * @param channelCode     支付渠道编码快照，可为空；非空时长度不超过 32
+     * @return 只有待支付状态和版本匹配的请求返回 true
+     */
+    boolean markPaidIfUnchanged(Long orderId, Integer expectedVersion, java.time.LocalDateTime paidAt,
+                                String channelCode);
 }

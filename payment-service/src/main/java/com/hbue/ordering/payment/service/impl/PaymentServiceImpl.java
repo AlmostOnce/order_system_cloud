@@ -585,8 +585,11 @@ public class PaymentServiceImpl
                 log.error("无法读取已确认支付的成功时间，paymentNo={}，orderId={}", paymentDO.getPaymentNo(), paymentDO.getOrderId());
                 return;
             }
+            // 一并传入支付单上持久化的渠道编码快照，供订单服务写 pay_channel 与统计渠道分布；
+            // 渠道字段在 OrderPaidCommand 中允许为空，旧版订单服务会忽略多余字段。
             ApiResponse<Void> response = orderInternalClient.markPaid(
-                    confirmed.getOrderId(), new OrderPaidCommand(confirmed.getSuccessTime()));
+                    confirmed.getOrderId(),
+                    new OrderPaidCommand(confirmed.getSuccessTime(), confirmed.getChannelCode()));
             if (response == null
                     || !SUCCESS_CODE.equals(response.getCode())) {
                 // 不回滚已记录的支付成功事实；将无法推进的订单留给告警和人工核查。

@@ -264,4 +264,48 @@ public class OrderPersistenceServiceImpl extends ServiceImpl<OrderMapper, OrderD
         recordStatusNotification(orderId, expectedVersion, OrderStatus.PAID.getLabel());
         return true;
     }
+
+    /**
+     * 支付确认专用事务（携带渠道快照）：与三参数版本相同的事务边界，额外写入 pay_channel。
+     *
+     * <p>渠道先做规范化：去首尾空白并转大写，空串视为 null；超过 32 个字符直接拒绝，
+     * 避免异常渠道值进入统计渠道分布。写入失败与 outbox 失败都会随本地事务一起回滚。</p>
+     */
+    @Override
+    @Transactional
+    public boolean markPaidIfUnchanged(Long orderId, Integer expectedVersion, java.time.LocalDateTime paidAt,
+                                       String channelCode) {
+        if (orderId == null || orderId <= 0 || expectedVersion == null || paidAt == null) {
+            throw new IllegalArgumentException("支付确认缺少订单版本或支付成功时间");
+        }
+        String normalizedChannel = normalizePayChannel(channelCode);
+        // paid_at、pay_channel、状态及乐观锁版本由同一条 CAS SQL 固定，后续回调不会覆盖原始渠道。
+        boolean changed = orderMapper.markPaidIfVersionMatchesWithChannel(
+                orderId, expectedVersion, paidAt, normalizedChannel) == 1;
+        if (!changed) return false;
+
+        // 销量事件在支付事实落库后读取订单行构建；V4 会携带 pay_channel 与明细行金额。
+        salesOutbox.recordPaid(orderId, paidAt);
+        recommendationOutbox.recordCurrent(orderId);
+        couponConsumeOutbox.recordPaid(orderId);
+        recordStatusNotification(orderId, expectedVersion, OrderStatus.PAID.getLabel());
+        return true;
+    }
+
+    /**
+     * 规范化支付渠道编码。
+     *
+     * @param channelCode 支付服务传入的原始渠道编码
+     * @return 去空白并转大写后的编码；空值返回 null
+     * @throws BusinessException 编码超过 32 个字符时抛出 400
+     */
+    private static String normalizePayChannel(String channelCode) {
+        if (channelCode == null) return null;
+        String normalized = channelCode.trim().toUpperCase(java.util.Locale.ROOT);
+        if (normalized.isEmpty()) return null;
+        if (normalized.length() > 32) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "支付渠道编码过长");
+        }
+        return normalized;
+    }
 }

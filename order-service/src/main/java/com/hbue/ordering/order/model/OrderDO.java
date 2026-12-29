@@ -117,6 +117,15 @@ public class OrderDO {
     private LocalDateTime paidAt;
 
     /**
+     * 首次支付渠道编码快照（如 BALANCE、MOCK），由支付服务回调携带并在首次支付 CAS 时写入。
+     *
+     * <p>仅用于经营统计的渠道分布，不参与订单状态判断；历史订单或旧版回调未携带时为 null，
+     * 统计侧归入未知渠道。后续状态变化与退款不得改写该快照。</p>
+     */
+    @TableField("pay_channel")
+    private String payChannel;
+
+    /**
      * 创建时固定的支付截止时间，使用数据库UTC+8时间。
      */
     private LocalDateTime expiresAt;
