@@ -2,6 +2,8 @@ package com.hbue.ordering.statistics.model;
 
 import lombok.Data;
 
+import java.time.LocalDateTime;
+
 /**
  * 单个周期、窗口和菜品的 MySQL 汇总行，也是 Redis 排名丢失后的权威重建数据。
  */
@@ -35,4 +37,9 @@ public class SalesProductTotalDO {
      * 已支付的原始购买份数。
      */
     private Long paidQuantity;
+    /**
+     * 该汇总行最近一次变更的数据库时间，仅供月榜响应回传更新时间；
+     * 既有查询未选择该列时为 null，调用方必须容忍空值。
+     */
+    private LocalDateTime updatedAt;
 }

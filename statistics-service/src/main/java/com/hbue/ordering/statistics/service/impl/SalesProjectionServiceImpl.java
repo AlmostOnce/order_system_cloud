@@ -16,6 +16,12 @@ import com.hbue.ordering.statistics.vo.WindowProductMonthlySalesVO;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.hbue.ordering.statistics.vo.SalesRankingVO;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.temporal.IsoFields;
+import java.util.Locale;
 import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -50,6 +56,16 @@ public class SalesProjectionServiceImpl
      * 累计（全时段）汇总的周期键，与 ALL_PERIOD 配对使用。
      */
     private static final String ALL_KEY = "ALLTIME";
+
+    /**
+     * 自然月汇总周期类型，与现有月售读模型共用。
+     */
+    private static final String MONTH_PERIOD = "MONTH";
+
+    /**
+     * ISO 自然周汇总周期类型，供学生端周榜读取；周一至周日为一个自然周。
+     */
+    private static final String WEEK_PERIOD = "WEEK";
 
     /**
      * Redis 整数字符串可精确表示的上限；超过该值再累加会丢精度，必须在写入前拒绝。
@@ -94,6 +110,8 @@ public class SalesProjectionServiceImpl
     public long record(SalesPaidEvent event, OrderPaidSalesSnapshotVO snapshot) {
         validateSnapshot(event, snapshot);
         String monthKey = YearMonth.from(snapshot.paidAt()).toString();
+        // 周汇总按支付时间的 ISO 自然周归属，与月汇总共用同一本地事务写入。
+        String weekKey = weekKey(snapshot.paidAt());
         SalesEventDO header = new SalesEventDO();
         header.setEventId(event.eventId());
         header.setOrderId(snapshot.orderId());
@@ -108,7 +126,7 @@ public class SalesProjectionServiceImpl
             if (mapper.insertEventItems(details) != details.size()) {
                 throw new IllegalStateException("销量事件明细未完整保存，事务必须回滚");
             }
-            addTotals(snapshot.windowId(), monthKey, details);
+            addTotals(snapshot.windowId(), monthKey, weekKey, details);
             if (mapper.incrementProjectionVersion() != 1) {
                 throw new IllegalStateException("销量投影版本行缺失，事务必须回滚");
             }
@@ -162,10 +180,74 @@ public class SalesProjectionServiceImpl
     }
 
     /**
+     * 读取当前自然月全站菜品销量榜（月榜）。
+     */
+    @Override
+    public SalesRankingVO listMonthlyRanking(int limit) {
+        return listPeriodRanking(MONTH_PERIOD, currentMonthKey(), limit);
+    }
+
+    /**
+     * 读取当前 ISO 自然周全站菜品销量榜（周榜，周一至周日）。
+     */
+    @Override
+    public SalesRankingVO listWeeklyRanking(int limit) {
+        return listPeriodRanking(WEEK_PERIOD, currentWeekKey(), limit);
+    }
+
+    /**
+     * 周期榜单通用读取：月榜和周榜共用同一套 MySQL 汇总表与排序规则。
+     *
+     * <p>直接读 MySQL 权威周期汇总而不读 Redis：汇总表按 (period_type, period_key) 建有索引，
+     * 只扫描当期行，且支付事实事务提交后立即可见，跨月/跨周时按服务端计算的当期键自动切换，
+     * 不需要维护额外的周期 ZSet 缓存与重建链路。周期归属固定为 Asia/Shanghai，客户端不能指定历史周期。</p>
+     *
+     * <p>名次按查询顺序从 1 连续编号；份数相同时 Mapper 已按菜品、窗口编号兜底排序，保证同名次
+     * 顺序稳定。updatedAt 取本次返回行中最晚的汇总更新时间，空榜时使用当前时间，保证字段非空。</p>
+     */
+    private SalesRankingVO listPeriodRanking(String periodType, String periodKey, int limit) {
+        List<SalesProductTotalDO> rows = mapper.selectPeriodRankedProductTotals(periodType, periodKey, limit);
+        List<SalesRankingVO.Item> items = new ArrayList<>();
+        LocalDateTime latest = null;
+        if (rows != null) {
+            for (SalesProductTotalDO row : rows) {
+                // 防御性跳过无效行：查询已过滤零销量，这里避免脏数据或空值进入榜单造成名次断层。
+                if (row == null || row.getPaidQuantity() == null || row.getPaidQuantity() <= 0) continue;
+                items.add(new SalesRankingVO.Item(items.size() + 1, row.getProductId(), row.getWindowId(),
+                        row.getProductName(), row.getPaidQuantity()));
+                if (row.getUpdatedAt() != null && (latest == null || row.getUpdatedAt().isAfter(latest))) {
+                    latest = row.getUpdatedAt();
+                }
+            }
+        }
+        // 汇总时间按业务时区转换为 UTC ISO 字符串，与累计总榜 Redis 中记录的 updatedAt 格式保持一致。
+        String updatedAt = latest == null ? Instant.now().toString()
+                : latest.atZone(BUSINESS_ZONE).toInstant().toString();
+        return new SalesRankingVO(updatedAt, items);
+    }
+
+    /**
      * 当前月份由部署时区明确固定为 Asia/Shanghai，避免服务主机默认时区变化导致跨月错位。
      */
     private String currentMonthKey() {
         return YearMonth.now(BUSINESS_ZONE).toString();
+    }
+
+    /**
+     * 当前 ISO 自然周键（格式 YYYY-Www），跨年周由 IsoFields 自动取所属周的年份，例如 2027-01-01 归属 2026-W53。
+     * 与迁移脚本中的 MySQL YEARWEEK(paid_at, 3) 口径一一对应。
+     */
+    private String currentWeekKey() {
+        return weekKey(LocalDate.now(BUSINESS_ZONE).atStartOfDay());
+    }
+
+    /**
+     * 计算指定支付时间所属 ISO 自然周键。
+     */
+    private String weekKey(LocalDateTime paidAt) {
+        int weekBasedYear = paidAt.get(IsoFields.WEEK_BASED_YEAR);
+        int week = paidAt.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR);
+        return String.format(Locale.ROOT, "%04d-W%02d", weekBasedYear, week);
     }
 
     /**
@@ -186,9 +268,11 @@ public class SalesProjectionServiceImpl
     }
 
     /**
-     * 在同一本地事务中增加 ALL 与支付自然月两套窗口和菜品汇总。
+     * 在同一本地事务中增加 ALL、支付自然月、ISO 自然周三套窗口和菜品汇总。
+     *
+     * <p>任一周期汇总写入失败都会触发整个事务回滚，保证明细事实与三套汇总同步落库，不会只更新月汇总漏掉周汇总。</p>
      */
-    private void addTotals(Long windowId, String monthKey, List<SalesEventItemDO> rows) {
+    private void addTotals(Long windowId, String monthKey, String weekKey, List<SalesEventItemDO> rows) {
         Map<Long, ProductGroup> products = new HashMap<>();
         long orderQuantity = 0;
         for (SalesEventItemDO row : rows) {
@@ -201,14 +285,16 @@ public class SalesProjectionServiceImpl
             throw new BusinessException(CommonErrorCode.BAD_REQUEST, "订单销量超出可统计范围");
         }
         mapper.addWindowTotal(ALL_PERIOD, ALL_KEY, windowId, orderQuantity);
-        mapper.addWindowTotal("MONTH", monthKey, windowId, orderQuantity);
+        mapper.addWindowTotal(MONTH_PERIOD, monthKey, windowId, orderQuantity);
+        mapper.addWindowTotal(WEEK_PERIOD, weekKey, windowId, orderQuantity);
         for (Map.Entry<Long, ProductGroup> entry : products.entrySet()) {
             ProductGroup group = entry.getValue();
             if (group.quantity > MAX_EXACT_REDIS_INTEGER)
                 throw new BusinessException(CommonErrorCode.BAD_REQUEST, "菜品销量超出可统计范围");
             SalesEventItemDO latest = group.latest;
             mapper.addProductTotal(ALL_PERIOD, ALL_KEY, windowId, entry.getKey(), latest.getProductName(), latest.getItemId(), group.quantity);
-            mapper.addProductTotal("MONTH", monthKey, windowId, entry.getKey(), latest.getProductName(), latest.getItemId(), group.quantity);
+            mapper.addProductTotal(MONTH_PERIOD, monthKey, windowId, entry.getKey(), latest.getProductName(), latest.getItemId(), group.quantity);
+            mapper.addProductTotal(WEEK_PERIOD, weekKey, windowId, entry.getKey(), latest.getProductName(), latest.getItemId(), group.quantity);
         }
     }
 

@@ -138,4 +138,27 @@ public interface SalesProjectionMapper extends BaseMapper<SalesEventDO> {
             """)
     List<SalesProductTotalDO> selectMonthlyProductTotals(@Param("periodKey") String periodKey,
                                                          @Param("windowId") Long windowId);
-}
+
+    /**
+     * 按周期查询全站菜品销量榜，供学生端月榜（MONTH）和周榜（WEEK）共用。
+     *
+     * <p>只读 MySQL 权威周期汇总：同一菜品在不同窗口分别成行，份数降序排列；份数相同时再按
+     * 菜品编号、窗口编号升序兜底，保证相同数据每次返回的名次顺序稳定。结果限定为调用方给定的
+     * period_type 与 period_key 且排除零销量行；periodType/periodKey/limit 均通过预编译参数绑定，
+     * 不拼接业务值。</p>
+     *
+     * @param periodType 汇总周期：MONTH 自然月或 WEEK 自然周
+     * @param periodKey  周期键：YYYY-MM 或 YYYY-Www，由服务端按 Asia/Shanghai 计算
+     * @param limit      返回条数上限，调用方已保证在 1 到 100 之间
+     * @return 按已支付份数降序排列的菜品周期汇总行
+     */
+    @Select("""
+            SELECT window_id, product_id, product_name, latest_item_id, paid_quantity, updated_at
+            FROM statistics_sales_product_totals
+            WHERE period_type=#{periodType} AND period_key=#{periodKey} AND paid_quantity > 0
+            ORDER BY paid_quantity DESC, product_id ASC, window_id ASC
+            LIMIT #{limit}
+            """)
+    List<SalesProductTotalDO> selectPeriodRankedProductTotals(@Param("periodType") String periodType,
+                                                             @Param("periodKey") String periodKey,
+                                                             @Param("limit") int limit);}

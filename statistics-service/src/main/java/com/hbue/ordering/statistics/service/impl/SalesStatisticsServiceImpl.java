@@ -1,6 +1,7 @@
 package com.hbue.ordering.statistics.service.impl;
 
 import com.hbue.ordering.common.core.error.CommonErrorCode;
+import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.order.api.client.OrderSalesInternalClient;
 import com.hbue.ordering.order.api.vo.OrderPaidSalesSnapshotVO;
@@ -14,6 +15,8 @@ import com.hbue.ordering.statistics.vo.WindowProductMonthlySalesVO;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.util.Locale;
+
 /**
  * 统计业务编排实现。
  *
@@ -25,6 +28,31 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class SalesStatisticsServiceImpl implements SalesStatisticsService {
+
+    /**
+     * 累计总榜的周期标识，对应 period_type='ALL' 的 Redis 累计 ZSet。
+     */
+    private static final String PERIOD_ALL = "ALL";
+
+    /**
+     * 当前自然月月榜的周期标识，对应 period_type='MONTH' 的 MySQL 月汇总。
+     */
+    private static final String PERIOD_MONTH = "MONTH";
+
+    /**
+     * 当前自然周周榜的周期标识，对应 period_type='WEEK' 的 MySQL 周汇总。
+     */
+    private static final String PERIOD_WEEK = "WEEK";
+
+    /**
+     * 榜单条数下限，与缓存服务、Mapper LIMIT 的取值范围保持一致。
+     */
+    private static final int MIN_RANKING_LIMIT = 1;
+
+    /**
+     * 榜单条数上限，防止单次请求拉取过多行或放大 Redis Lua 读取结果。
+     */
+    private static final int MAX_RANKING_LIMIT = 100;
 
     /**
      * 销量投影读写服务。
@@ -60,11 +88,31 @@ public class SalesStatisticsServiceImpl implements SalesStatisticsService {
     }
 
     /**
-     * 查询累计榜，limit 的范围由缓存服务层再做一次边界校验。
+     * 查询销量榜：先统一校验条数范围与周期，再按周期路由到累计缓存或月汇总读取。
+     *
+     * <p>周期为空时按总榜处理，兼容不传 period 的旧客户端；大小写与首尾空白在此归一化，
+     * 非法周期直接返回 400，不静默降级为总榜，避免前端选错榜单却拿到另一份数据。</p>
      */
     @Override
-    public SalesRankingVO listRanking(int limit) {
-        return rankingCache.list(limit);
+    public SalesRankingVO listRanking(int limit, String period) {
+        if (limit < MIN_RANKING_LIMIT || limit > MAX_RANKING_LIMIT) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "榜单数量应在 1 到 100 之间");
+        }
+        String normalized = period == null || period.isBlank()
+                ? PERIOD_ALL : period.trim().toUpperCase(Locale.ROOT);
+        if (PERIOD_ALL.equals(normalized)) {
+            // 总榜读 Redis 累计 ZSet；缓存缺失或版本落后时由缓存服务在锁内从 MySQL 重建。
+            return rankingCache.list(limit);
+        }
+        if (PERIOD_MONTH.equals(normalized)) {
+            // 月榜直接读 MySQL 当前自然月汇总，月份由投影服务按 Asia/Shanghai 计算，不接受客户端指定。
+            return projectionService.listMonthlyRanking(limit);
+        }
+        if (PERIOD_WEEK.equals(normalized)) {
+            // 周榜直接读 MySQL 当前 ISO 自然周汇总（周一至周日），跨周由服务端计算的周期键自动隔离。
+            return projectionService.listWeeklyRanking(limit);
+        }
+        throw new BusinessException(CommonErrorCode.BAD_REQUEST, "榜单周期仅支持 ALL、MONTH 或 WEEK");
     }
 
     /**

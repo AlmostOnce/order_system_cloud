@@ -17,12 +17,17 @@ import com.hbue.ordering.statistics.vo.WindowProductMonthlySalesVO;
 public interface SalesStatisticsService {
 
     /**
-     * 查询累计菜品销量榜。
+     * 查询菜品销量榜，支持累计总榜、当前自然月月榜与当前自然周周榜。
      *
-     * @param limit 榜单数量，范围校验由缓存服务完成
-     * @return 按销量降序的榜单
+     * <p>总榜读 Redis 累计 ZSet 缓存，月榜与周榜直接读 MySQL 对应周期汇总；周期参数由本层统一
+     * 归一化并校验，未知周期直接拒绝，避免调用方拿到含义不明的数据。limit 与周期的边界校验均在
+     * 本层完成，供控制器和内部接口共用同一套规则。</p>
+     *
+     * @param limit  榜单数量，范围 1 到 100
+     * @param period 榜单周期：ALL 累计总榜（默认）、MONTH 当前自然月月榜、WEEK 当前 ISO 自然周周榜
+     * @return 按销量降序排列的榜单，结构在各周期下保持一致
      */
-    SalesRankingVO listRanking(int limit);
+    SalesRankingVO listRanking(int limit, String period);
 
     /**
      * 消费已支付订单事件并更新统计投影与榜单缓存。

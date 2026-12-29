@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.spring.service.IService;
 import com.hbue.ordering.statistics.model.SalesEventDO;
 import com.hbue.ordering.order.api.vo.OrderPaidSalesSnapshotVO;
 import com.hbue.ordering.statistics.messaging.SalesPaidEvent;
+import com.hbue.ordering.statistics.vo.SalesRankingVO;
 import com.hbue.ordering.statistics.vo.WindowMonthlySalesVO;
 import com.hbue.ordering.statistics.vo.WindowProductMonthlySalesVO;
 
@@ -59,4 +60,27 @@ public interface SalesProjectionService extends IService<SalesEventDO> {
      * @return 窗口与菜品月销量视图
      */
     WindowProductMonthlySalesVO getWindowMonthlySales(Long windowId);
+
+    /**
+     * 查询当前自然月全站菜品销量榜（月榜）。
+     *
+     * <p>月榜与累计总榜共用 {@link SalesRankingVO} 响应结构，但数据来源不同：总榜读 Redis ZSet
+     * 缓存，月榜直接读 MySQL 的 MONTH 权威汇总，避免为每月榜单额外维护一份易失真的缓存。
+     * 月份固定按 Asia/Shanghai 计算，跨月后旧月份数据自然不再进入榜单。</p>
+     *
+     * @param limit 返回条数上限，调用方已保证在 1 到 100 之间
+     * @return 按当月已支付份数降序排列的榜单；当月无销量时 items 为空列表
+     */
+    SalesRankingVO listMonthlyRanking(int limit);
+
+    /**
+     * 查询当前 ISO 自然周全站菜品销量榜（周榜，周一至周日）。
+     *
+     * <p>与月榜一致直接读 MySQL 的 WEEK 权威汇总，周期归属按支付时间计算，时区固定为 Asia/Shanghai，
+     * 跨周后旧周数据自动退出榜单；不要求客户端传起止日期，避免不同客户端时区造成周期不一致。</p>
+     *
+     * @param limit 返回条数上限，调用方已保证在 1 到 100 之间
+     * @return 按当周已支付份数降序排列的榜单；当周无销量时 items 为空列表
+     */
+    SalesRankingVO listWeeklyRanking(int limit);
 }

@@ -25,13 +25,13 @@ public class SalesStatisticsInternalController {
     }
 
     /**
-     * 只返回聚合商品销量，不提供订单、用户或支付明细。
+     * 只返回累计总榜的聚合商品销量，不提供订单、用户或支付明细；推荐服务固定读 ALL 周期。
      */
     @GetMapping("/rankings/sales")
     public ApiResponse<SalesRankingVO> ranking(
             @RequestHeader(value = "X-Internal-Token", required = false) String token,
             @RequestParam(name = "limit", defaultValue = "50") int limit) {
         verifier.verify(token);
-        return ApiResponse.success(statistics.listRanking(limit));
+        return ApiResponse.success(statistics.listRanking(limit, "ALL"));
     }
 }

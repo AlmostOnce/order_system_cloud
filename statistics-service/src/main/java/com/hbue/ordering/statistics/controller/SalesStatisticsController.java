@@ -26,12 +26,16 @@ public class SalesStatisticsController {
     }
 
     /**
-     * 查询累计已支付菜品排行榜；服务端将榜单长度限制为1至100。
+     * 查询菜品销量榜；period 缺省为 ALL 累计总榜，MONTH 为当前自然月月榜，WEEK 为当前 ISO 自然周周榜。
+     *
+     * <p>服务端将榜单长度限制为 1 至 100，周期只接受 ALL/MONTH/WEEK，其他取值返回 400。
+     * 三种榜单响应结构一致，前端只需切换请求周期并复用同一列表渲染。</p>
      */
     @GetMapping("/rankings/sales")
     @PreAuthorize("hasRole('CUSTOMER')")
-    public ApiResponse<SalesRankingVO> ranking(@RequestParam(name = "limit", defaultValue = "50") int limit) {
-        return ApiResponse.success(statistics.listRanking(limit));
+    public ApiResponse<SalesRankingVO> ranking(@RequestParam(name = "limit", defaultValue = "50") int limit,
+                                               @RequestParam(name = "period", defaultValue = "ALL") String period) {
+        return ApiResponse.success(statistics.listRanking(limit, period));
     }
 
     /**
