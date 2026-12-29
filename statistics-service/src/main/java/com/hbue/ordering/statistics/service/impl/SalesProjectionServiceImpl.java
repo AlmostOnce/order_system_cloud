@@ -11,23 +11,23 @@ import com.hbue.ordering.statistics.model.SalesEventItemDO;
 import com.hbue.ordering.statistics.model.SalesProductTotalDO;
 import com.hbue.ordering.statistics.model.SalesWindowTotalDO;
 import com.hbue.ordering.statistics.service.SalesProjectionService;
+import com.hbue.ordering.statistics.vo.SalesRankingVO;
 import com.hbue.ordering.statistics.vo.WindowMonthlySalesVO;
 import com.hbue.ordering.statistics.vo.WindowProductMonthlySalesVO;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.hbue.ordering.statistics.vo.SalesRankingVO;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.temporal.IsoFields;
-import java.util.Locale;
 import java.time.YearMonth;
 import java.time.ZoneId;
+import java.time.temporal.IsoFields;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -83,12 +83,19 @@ public class SalesProjectionServiceImpl
     private final SalesProjectionMapper mapper;
 
     /**
+     * 管理端报表短时缓存，用于在支付事实提交后使报表缓存失效。
+     */
+    private final AdminReportCacheService reportCache;
+
+    /**
      * 注入只负责本地 MySQL 的 Mapper；Redis 更新由榜单缓存服务在事务提交后执行。
      *
-     * @param mapper 销量事实与汇总的数据访问对象
+     * @param mapper      销量事实与汇总的数据访问对象
+     * @param reportCache 管理端报表短时缓存
      */
-    public SalesProjectionServiceImpl(SalesProjectionMapper mapper) {
+    public SalesProjectionServiceImpl(SalesProjectionMapper mapper, AdminReportCacheService reportCache) {
         this.mapper = mapper;
+        this.reportCache = reportCache;
     }
 
     /**
@@ -120,6 +127,8 @@ public class SalesProjectionServiceImpl
         header.setEventVersion(event.version());
         // 金额与支付时间同源写入，保证报表销售额不依赖消费侧的二次推断。
         header.setPayableAmount(snapshot.payableAmount());
+        // 渠道快照来自 V4 事件；历史 V3 事件为空，迁移回填后历史行可能已有值，校验时按兼容规则处理。
+        header.setChannelCode(snapshot.channelCode());
 
         if (mapper.insertEventIfAbsent(header) == 1) {
             List<SalesEventItemDO> details = toRows(event.eventId(), snapshot.items());
@@ -137,6 +146,8 @@ public class SalesProjectionServiceImpl
 
         Long version = mapper.selectProjectionVersion();
         if (version == null || version < 0) throw new IllegalStateException("销量投影版本不可读取");
+        // 支付事实变化后让管理端报表缓存失效；注册在事务提交后执行，避免提交前旧数据写入新版本键。
+        reportCache.invalidateAfterCommit();
         return version;
     }
 
@@ -262,6 +273,8 @@ public class SalesProjectionServiceImpl
             row.setProductId(item.productId());
             row.setProductName(item.productName());
             row.setQuantity(item.quantity());
+            // 行金额仅 V4 事件携带；历史事件保持 null，由迁移脚本从订单库回填。
+            row.setLineAmount(item.lineAmount());
             rows.add(row);
         }
         return rows;
@@ -310,6 +323,12 @@ public class SalesProjectionServiceImpl
                 || stored.getPayableAmount().compareTo(incoming.getPayableAmount()) != 0) {
             throw new IllegalStateException("同一销量事件键对应了不同支付事实");
         }
+        // 渠道兼容规则：旧消息不携带渠道（incoming 为 null）时跳过比较，避免迁移回填后的历史行
+        // 与旧消息重放被误判为冲突；新消息携带渠道时必须与已存值一致。
+        if (incoming.getChannelCode() != null
+                && !incoming.getChannelCode().equals(stored.getChannelCode())) {
+            throw new IllegalStateException("同一销量事件键对应了不同支付渠道");
+        }
         List<SalesEventItemDO> storedItems = mapper.selectEventItems(incoming.getEventId());
         incomingItems.sort(Comparator.comparing(SalesEventItemDO::getItemId));
         if (storedItems.size() != incomingItems.size())
@@ -320,6 +339,12 @@ public class SalesProjectionServiceImpl
             if (!left.getItemId().equals(right.getItemId()) || !left.getProductId().equals(right.getProductId())
                     || !left.getProductName().equals(right.getProductName()) || !left.getQuantity().equals(right.getQuantity())) {
                 throw new IllegalStateException("重复销量消息的菜品快照不一致");
+            }
+            // 行金额同样按「旧消息缺省跳过、新消息必须一致」处理，金额用数值比较忽略标度差异。
+            if (right.getLineAmount() != null
+                    && (left.getLineAmount() == null
+                    || left.getLineAmount().compareTo(right.getLineAmount()) != 0)) {
+                throw new IllegalStateException("重复销量消息的明细行金额不一致");
             }
         }
     }
@@ -335,11 +360,19 @@ public class SalesProjectionServiceImpl
                 || snapshot.items() == null || snapshot.items().isEmpty()) {
             throw new BusinessException(CommonErrorCode.BAD_REQUEST, "已支付销量快照不完整");
         }
+        if (snapshot.channelCode() != null
+                && (snapshot.channelCode().isBlank() || snapshot.channelCode().length() > 32)) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "已支付快照的支付渠道格式不正确");
+        }
         for (OrderPaidSalesSnapshotVO.Item item : snapshot.items()) {
             if (item == null || item.itemId() == null || item.itemId() <= 0 || item.productId() == null || item.productId() <= 0
                     || item.productName() == null || item.productName().isBlank() || item.productName().length() > 255
                     || item.quantity() == null || item.quantity() <= 0) {
                 throw new BusinessException(CommonErrorCode.BAD_REQUEST, "已支付菜品快照格式不正确");
+            }
+            // 行金额允许缺失（历史事件），但一旦携带就必须为非负金额，负数属于上游事实错误。
+            if (item.lineAmount() != null && item.lineAmount().signum() < 0) {
+                throw new BusinessException(CommonErrorCode.BAD_REQUEST, "已支付菜品行金额不能为负数");
             }
         }
     }

@@ -3,6 +3,8 @@ package com.hbue.ordering.statistics.model;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
+import java.math.BigDecimal;
+
 /**
  * 已支付订单中一条菜品购买快照；原始购买数量不因退款事件而变更。
  */
@@ -29,4 +31,8 @@ public class SalesEventItemDO {
      * 已支付订单中的原始购买份数。
      */
     private Integer quantity;
+    /**
+     * 订单明细行应付金额快照，用于按销售额排序的菜品排行；历史事件为空，不按 0 参与排序。
+     */
+    private BigDecimal lineAmount;
 }

@@ -40,6 +40,10 @@ public class SalesEventDO {
      */
     private BigDecimal payableAmount;
     /**
+     * 订单首次支付成功时的支付渠道编码快照；历史 V3 及更早事件为空，报表归入 UNKNOWN。
+     */
+    private String channelCode;
+    /**
      * 统计服务首次保存事件的时间。
      */
     private LocalDateTime createdAt;

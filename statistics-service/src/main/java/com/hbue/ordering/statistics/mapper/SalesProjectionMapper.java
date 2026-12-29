@@ -22,15 +22,15 @@ public interface SalesProjectionMapper extends BaseMapper<SalesEventDO> {
      * <p>同时保存应付金额快照，使经营报表无需回读订单库即可按档口聚合销售额。</p>
      */
     @Insert("""
-            INSERT IGNORE INTO statistics_sales_events (event_id, order_id, window_id, paid_at, event_version, payable_amount)
-            VALUES (#{eventId}, #{orderId}, #{windowId}, #{paidAt}, #{eventVersion}, #{payableAmount})
+            INSERT IGNORE INTO statistics_sales_events (event_id, order_id, window_id, paid_at, event_version, payable_amount, channel_code)
+            VALUES (#{eventId}, #{orderId}, #{windowId}, #{paidAt}, #{eventVersion}, #{payableAmount}, #{channelCode})
             """)
     int insertEventIfAbsent(SalesEventDO event);
 
     /**
      * 查询既有事件供重复消息校验，避免同一稳定键携带不同事实时被静默吞掉。
      */
-    @Select("SELECT event_id, order_id, window_id, paid_at, event_version, payable_amount, created_at FROM statistics_sales_events WHERE event_id=#{eventId}")
+    @Select("SELECT event_id, order_id, window_id, paid_at, event_version, payable_amount, channel_code, created_at FROM statistics_sales_events WHERE event_id=#{eventId}")
     SalesEventDO selectEvent(@Param("eventId") String eventId);
 
     /**
@@ -38,10 +38,10 @@ public interface SalesProjectionMapper extends BaseMapper<SalesEventDO> {
      */
     @Insert("""
             <script>
-            INSERT INTO statistics_sales_event_items (event_id, item_id, product_id, product_name, quantity)
+            INSERT INTO statistics_sales_event_items (event_id, item_id, product_id, product_name, quantity, line_amount)
             VALUES
             <foreach collection="items" item="item" separator=",">
-              (#{item.eventId}, #{item.itemId}, #{item.productId}, #{item.productName}, #{item.quantity})
+              (#{item.eventId}, #{item.itemId}, #{item.productId}, #{item.productName}, #{item.quantity}, #{item.lineAmount})
             </foreach>
             </script>
             """)
@@ -50,7 +50,7 @@ public interface SalesProjectionMapper extends BaseMapper<SalesEventDO> {
     /**
      * 按事件顺序读取已存明细，用于验证重复消息的完整载荷一致。
      */
-    @Select("SELECT event_id, item_id, product_id, product_name, quantity FROM statistics_sales_event_items WHERE event_id=#{eventId} ORDER BY item_id")
+    @Select("SELECT event_id, item_id, product_id, product_name, quantity, line_amount FROM statistics_sales_event_items WHERE event_id=#{eventId} ORDER BY item_id")
     List<SalesEventItemDO> selectEventItems(@Param("eventId") String eventId);
 
     /**
@@ -161,4 +161,5 @@ public interface SalesProjectionMapper extends BaseMapper<SalesEventDO> {
             """)
     List<SalesProductTotalDO> selectPeriodRankedProductTotals(@Param("periodType") String periodType,
                                                              @Param("periodKey") String periodKey,
-                                                             @Param("limit") int limit);}
+                                                             @Param("limit") int limit);
+}

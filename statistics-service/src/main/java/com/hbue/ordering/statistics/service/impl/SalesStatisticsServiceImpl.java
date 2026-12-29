@@ -134,7 +134,8 @@ public class SalesStatisticsServiceImpl implements SalesStatisticsService {
             // 历史迁移已先写入事实和汇总；跳过老队列重放，后续榜单缺失时由 MySQL 全量重建。
             return;
         }
-        OrderPaidSalesSnapshotVO snapshot = event.version() == 3 ? event.snapshot() : readLegacySnapshot(event.orderId());
+        // V3 与 V4 事件自带金额快照，直接使用消息内容；V1/V2 历史消息才回读订单快照。
+        OrderPaidSalesSnapshotVO snapshot = event.version() >= 3 ? event.snapshot() : readLegacySnapshot(event.orderId());
         long version = projectionService.record(event, snapshot);
         rankingCache.apply(event, snapshot, version);
     }

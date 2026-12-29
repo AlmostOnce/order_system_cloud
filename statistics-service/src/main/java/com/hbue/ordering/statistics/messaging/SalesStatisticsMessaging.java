@@ -1,5 +1,6 @@
 package com.hbue.ordering.statistics.messaging;
 
+import com.hbue.ordering.statistics.service.RefundProjectionService;
 import com.hbue.ordering.statistics.service.SalesStatisticsService;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -19,10 +20,16 @@ public class SalesStatisticsMessaging {
     private final SalesStatisticsService statistics;
 
     /**
+     * 退款完成事件投影服务，只负责 statistics_refund_events 的幂等落库。
+     */
+    private final RefundProjectionService refunds;
+
+    /**
      * 消费函数只编排统计服务；Broker 的重试规则由 application-statistics-mq.yml 定义。
      */
-    public SalesStatisticsMessaging(SalesStatisticsService statistics) {
+    public SalesStatisticsMessaging(SalesStatisticsService statistics, RefundProjectionService refunds) {
         this.statistics = statistics;
+        this.refunds = refunds;
     }
 
     /**
@@ -41,6 +48,17 @@ public class SalesStatisticsMessaging {
     @Bean
     public Consumer<SalesPaidEvent> legacySalesStatisticsPaid() {
         return statistics::consume;
+    }
+
+    /**
+     * 消费订单退款完成事件并幂等落库到退款事实表；异常向外传播触发 Broker 重投。
+     *
+     * <p>退款事件只追加不改写，重复消息一致时吸收、不一致时抛异常交死信排查，
+     * 避免不同退款事实互相覆盖导致净额统计失真。</p>
+     */
+    @Bean
+    public Consumer<RefundedEvent> statisticsRefund() {
+        return refunds::record;
     }
 
     /**
