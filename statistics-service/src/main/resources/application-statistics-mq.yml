@@ -5,8 +5,8 @@ spring:
         size: 2
   cloud:
     function:
-      # 审计事件消费已迁到 audit-service，本服务只保留销量投影的两个消费者。
-      definition: salesStatisticsPaid;legacySalesStatisticsPaid
+      # 本服务消费销量投影（新旧两个主题）与退款完成事件三类消息。
+      definition: salesStatisticsPaid;legacySalesStatisticsPaid;statisticsRefund
     stream:
       bindings:
         salesStatisticsPaid-in-0:
@@ -23,6 +23,14 @@ spring:
           error-handler-definition: salesStatisticsRetryError
           consumer:
             max-attempts: 1
+        # 退款完成事件：按 refund_id 幂等落库，失败重试 16 次后进入死信等待对账。
+        statisticsRefund-in-0:
+          destination: order-refunded-v1
+          group: statistics-refund-v1
+          content-type: application/json
+          error-handler-definition: salesStatisticsRetryError
+          consumer:
+            max-attempts: 1
       rocketmq:
         binder:
           name-server: ${ROCKETMQ_NAMESERVER:127.0.0.1:9876}
@@ -34,6 +42,12 @@ spring:
                 orderly: false
                 max-reconsume-times: 16
           legacySalesStatisticsPaid-in-0:
+            consumer:
+              consume-from-where: CONSUME_FROM_FIRST_OFFSET
+              push:
+                orderly: false
+                max-reconsume-times: 16
+          statisticsRefund-in-0:
             consumer:
               consume-from-where: CONSUME_FROM_FIRST_OFFSET
               push:
