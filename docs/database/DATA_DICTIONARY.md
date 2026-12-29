@@ -285,22 +285,22 @@ migrations/IMAGE_FILE_KEYS.md 为准。
 | product_name | varchar(255)    | 下单时菜品名称快照，不随商品改名追溯修改         |
 | quantity     | int unsigned    | 下单时购买原始份数；退款不会减少该值             |
 
-## statistics_db.statistics_sales_window_totals：窗口累计与月度销量汇总
+## statistics_db.statistics_sales_window_totals：窗口累计、月度与周度销量汇总
 
 | 字段          | 类型            | 中文说明                                       |
 |---------------|-----------------|------------------------------------------------|
-| period_type   | varchar(8)      | 汇总周期类型：ALL累计、MONTH自然月             |
-| period_key    | char(7)         | ALL 使用固定值 `ALLTIME`；MONTH 使用 `YYYY-MM` |
+| period_type   | varchar(8)      | 汇总周期类型：ALL累计、MONTH自然月、WEEK自然周            |
+| period_key    | varchar(10)     | ALL 使用 `ALLTIME`；MONTH 使用 `YYYY-MM`；WEEK 使用 `YYYY-Www`（ISO 自然周） |
 | window_id     | bigint unsigned | 下单窗口主键                                   |
 | paid_quantity | bigint unsigned | 成功支付订单中的原始购买总份数，不扣退款       |
 | updated_at    | datetime        | 汇总最后更新时刻                               |
 
-## statistics_db.statistics_sales_product_totals：窗口内菜品累计与月度销量汇总
+## statistics_db.statistics_sales_product_totals：窗口内菜品累计、月度与周度销量汇总
 
 | 字段           | 类型            | 中文说明                                                 |
 |----------------|-----------------|----------------------------------------------------------|
-| period_type    | varchar(8)      | 汇总周期类型：ALL累计、MONTH自然月                       |
-| period_key     | char(7)         | ALL 使用固定值 `ALLTIME`；MONTH 使用 `YYYY-MM`           |
+| period_type    | varchar(8)      | 汇总周期类型：ALL累计、MONTH自然月、WEEK自然周              |
+| period_key     | varchar(10)     | ALL 使用 `ALLTIME`；MONTH 使用 `YYYY-MM`；WEEK 使用 `YYYY-Www`（ISO 自然周） |
 | window_id      | bigint unsigned | 下单窗口主键；不同窗口的同一菜品编号分别统计             |
 | product_id     | bigint unsigned | 下单菜品主键                                             |
 | product_name   | varchar(255)    | 最近支付订单明细中的菜品名称，供排行榜直接展示           |
@@ -315,3 +315,84 @@ migrations/IMAGE_FILE_KEYS.md 为准。
 | projection_id | tinyint unsigned | 固定单行主键，当前使用 1                                         |
 | version       | bigint unsigned  | MySQL 汇总每新增一笔支付事件后递增，用于判断 Redis ZSet 是否落后 |
 | updated_at    | datetime         | 投影版本最后更新时刻                                             |
+
+## statistics_db.statistics_preagg_sales：支付与退款日/月预聚合表（V6，P3）
+
+派生自统计事实表，可重建；只物化已结束的自然日/自然月，当天数据走事实表实时聚合。
+
+| 字段               | 类型            | 中文说明                                                                 |
+|--------------------|-----------------|--------------------------------------------------------------------------|
+| period_type        | varchar(8)      | 聚合周期：`DAY` 自然日、`MONTH` 自然月                                   |
+| period_key         | varchar(10)     | 周期键：`DAY` 为 `YYYY-MM-DD`，`MONTH` 为 `YYYY-MM`                      |
+| window_id          | bigint unsigned | 档口主键快照                                                             |
+| order_count        | bigint unsigned | 周期内已支付订单数（首次支付时间归属）                                   |
+| gross_amount       | decimal(14,2)   | 周期内已支付订单应付金额合计，退款不冲减                                 |
+| paid_quantity      | bigint unsigned | 周期内已支付原始购买份数，退款不冲减                                     |
+| refund_amount      | decimal(14,2)   | 周期内完成退款的金额合计（退款完成时间归属）                             |
+| refund_order_count | bigint unsigned | 周期内发生退款的订单数，仅周期内按订单去重，跨周期不可直接累加           |
+| updated_at         | datetime        | 预聚合行最后物化时间                                                     |
+
+主键 `(period_type, period_key, window_id)`；索引 `idx_preagg_sales_window(period_type, window_id, period_key)`。
+
+## statistics_db.statistics_preagg_hourly：时段分布日/月预聚合表（V6，P3）
+
+| 字段          | 类型              | 中文说明                                             |
+|---------------|-------------------|------------------------------------------------------|
+| period_type   | varchar(8)        | 聚合周期：`DAY` / `MONTH`                            |
+| period_key    | varchar(10)       | 周期键：`YYYY-MM-DD` / `YYYY-MM`                     |
+| window_id     | bigint unsigned   | 档口主键快照                                         |
+| stat_hour     | tinyint unsigned  | 支付时间所在小时（0-23，按 UTC+8 会话时区解释）      |
+| order_count   | bigint unsigned   | 该小时已支付订单数                                   |
+| gross_amount  | decimal(14,2)     | 该小时应付金额合计，退款不冲减                       |
+| paid_quantity | bigint unsigned   | 该小时原始购买份数，退款不冲减                       |
+| updated_at    | datetime          | 预聚合行最后物化时间                                 |
+
+主键 `(period_type, period_key, window_id, stat_hour)`；索引 `idx_preagg_hourly_period(period_type, period_key, stat_hour)`。
+
+## statistics_db.statistics_preagg_product：菜品排行日/月预聚合表（V6，P3）
+
+| 字段                 | 类型            | 中文说明                                                             |
+|----------------------|-----------------|----------------------------------------------------------------------|
+| period_type          | varchar(8)      | 聚合周期：`DAY` / `MONTH`                                            |
+| period_key           | varchar(10)     | 周期键：`YYYY-MM-DD` / `YYYY-MM`                                     |
+| window_id            | bigint unsigned | 档口主键快照                                                         |
+| product_id           | bigint unsigned | 菜品主键快照                                                         |
+| paid_quantity        | bigint unsigned | 周期内该菜品原始购买份数，退款不冲减                                 |
+| gross_amount         | decimal(14,2)   | 周期内明细行金额合计，仅累计非空 `line_amount`                       |
+| missing_amount_items | bigint unsigned | 周期内缺少行金额的明细条数，用于判定 `amountComplete`                |
+| product_name         | varchar(255)    | 周期内最近一次支付明细的菜品名称快照                                 |
+| latest_item_id       | bigint unsigned | 最近一次名称快照对应的订单明细主键                                   |
+| latest_paid_at       | datetime        | 周期内最近一笔支付时间，跨周期合并名称时按它排序                     |
+| updated_at           | datetime        | 预聚合行最后物化时间                                                 |
+
+主键 `(period_type, period_key, window_id, product_id)`；索引 `idx_preagg_product_period(period_type, period_key, window_id)`。
+
+## statistics_db.statistics_preagg_channel：支付渠道分布日/月预聚合表（V6，P3）
+
+| 字段          | 类型            | 中文说明                                             |
+|---------------|-----------------|------------------------------------------------------|
+| period_type   | varchar(8)      | 聚合周期：`DAY` / `MONTH`                            |
+| period_key    | varchar(10)     | 周期键：`YYYY-MM-DD` / `YYYY-MM`                     |
+| window_id     | bigint unsigned | 档口主键快照                                         |
+| channel_code  | varchar(32)     | 支付渠道编码，空值统一归入 `UNKNOWN`                 |
+| order_count   | bigint unsigned | 该渠道已支付订单数                                   |
+| gross_amount  | decimal(14,2)   | 该渠道应付金额合计，退款不冲减                       |
+| paid_quantity | bigint unsigned | 该渠道原始购买份数，退款不冲减                       |
+| updated_at    | datetime        | 预聚合行最后物化时间                                 |
+
+主键 `(period_type, period_key, window_id, channel_code)`；索引 `idx_preagg_channel_period(period_type, period_key, channel_code)`。
+
+## statistics_db.statistics_preagg_meta：预聚合物化元数据（V6，P3）
+
+| 字段                    | 类型             | 中文说明                                                           |
+|-------------------------|------------------|--------------------------------------------------------------------|
+| meta_id                 | tinyint unsigned | 固定单行主键，当前值为 1                                           |
+| first_materialized_date | date             | 已完整物化的最早自然日（含）；无已结束事实日时为空                 |
+| last_materialized_date  | date             | 已完整物化的最晚自然日（含）；只推进到已结束的自然日               |
+| version                 | bigint unsigned  | 每次物化/重建/修复后递增，用于报表缓存失效                         |
+| last_reconciled_at      | datetime         | 最近一次与事实表对账时间                                           |
+| last_diff_count         | int unsigned     | 最近一次对账发现的差异项数                                         |
+| updated_at              | datetime         | 元数据最后变更时间                                                 |
+
+> 上述表结构以 `docs/database/migrations/statistics_db/V6__create_preaggregation_tables.sql` 为准；
+> V4/V5 对 `statistics_sales_events` 追加的 `channel_code`/`line_amount` 及 `statistics_refund_events` 表见对应迁移脚本与 `statistics-service/README.md`。

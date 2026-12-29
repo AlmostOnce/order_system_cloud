@@ -383,6 +383,11 @@ GET/PUT成功时 `data` 为如下数组（示例编号以实际返回值为准�
 | --- | --- |
 | `GET /orders/admin/queue?windowId&status&cursor&limit` | `STALL_MANAGER`、`RESTAURANT_MANAGER`；按档口游标分页，档口必须在其数据范围内 |
 | `GET /statistics/admin/sales-report?windowId&restaurantId&bucket&from&to` | `STALL_MANAGER`、`RESTAURANT_MANAGER`、`GENERAL_MANAGER`；统计服务按范围聚合已支付事实 |
+| `GET /statistics/admin/overview?windowId&restaurantId&bucket&compare&topLimit&from&to` | 同上；首页轻量概览，只返回标量、趋势、销售额前 N 档口与环比标量，`compare` 仅支持 `PREVIOUS`，`topLimit` 1-20 默认 8 |
+| `GET /statistics/admin/sales-report/export?windowId&restaurantId&bucket&compare&from&to` | 同上；参数同 `sales-report`，返回 UTF-8 BOM 的 CSV 附件，文件名由服务端区间时间生成 |
+| `GET /statistics/admin/product-ranking?windowId&restaurantId&limit&sort&from&to` | 同上；菜品销量排行，`sort=quantity`（默认，按份数）或 `amount`（按明细行金额合计），`limit` 1-100 默认 20，实时区间上限 366 天（预聚合覆盖时放宽至 1096 天）；条目含 `grossAmount`，响应含 `amountComplete` |
+| `GET /statistics/admin/hourly-distribution?windowId&restaurantId&from&to` | 同上；0-23 小时与早餐/午餐/晚餐/其他时段分布，实时区间上限 366 天（预聚合覆盖时放宽至 1096 天） |
+| `GET /statistics/admin/channel-distribution?windowId&restaurantId&from&to` | 同上；支付渠道分布，返回各渠道 `orderCount`/`grossAmount`/`paidQuantity`/`share`（销售额占比，两位小数），无渠道记录归 `UNKNOWN`，实时区间上限 366 天（预聚合覆盖时放宽至 1096 天） |
 
 队列状态取值：`all`、`active`、`paid`、`preparing`、`waiting`、`completed`、`cancelled`，
 对应服务端白名单映射，未知值返回 400。`limit` 默认 20、上限 50；`cursor` 必须是该档口
@@ -402,12 +407,27 @@ GET/PUT成功时 `data` 为如下数组（示例编号以实际返回值为准�
   | `YEAR` | `2026` | 3650 天 | 10 |
 
   上限按响应的趋势点数统筹，所以经营统计页的日、周、月、季度、年五种视图都是一次请求。
+  以上为**未覆盖预聚合**时的实时上限；当请求区间为整天零点且落在日/月预聚合已物化范围内时（P3），
+  上限放宽为：固定区间 1096 天；趋势 `HOUR` 31 天、`DAY` 366 天、`WEEK` 1096 天、`MONTH` 3650 天、`YEAR` 7300 天。
+  是否覆盖由服务端按预聚合元数据判断，前端无需区分；超出仍按实际生效上限返回 400。
 - `bucket` 缺省为 `DAY`，大小写不敏感，其他值返回 400。
 - `compare` 让服务端在同一响应里附带对比基期：`PREVIOUS` 取等长的上一个周期（如本月 1–15 日
   对应上月 1–15 日），`YEAR` 取去年同期，`BOTH` 两者都要，`NONE` 或不传表示不返回对比。
   基期复用同一档口范围与同一聚合口径，结果放在 `comparisons` 数组中，字段与主报表一致。
 - `restaurantId` 通过档口归属收窄范围；食堂不在账号范围内时返回 404，不泄露其他范围的信息。
 - 统计口径以首次支付时间 `paid_at` 落入区间为准，退款不冲减销售额与份数。
+- 退款与净额（P2）：`sales-report` 及对比基期新增 `refundAmount`（区间内完成退款金额）、`refundOrderCount`（区间内发生退款的订单数，按订单去重）、`netAmount = grossAmount − refundAmount`；`windows[]`、`restaurants[]` 追加 `refundAmount` 与 `netAmount`。退款按退款完成时间 `refunded_at` 落入区间，不回溯冲减原支付区间，跨期退款可能使净额为负；CSV 导出的汇总区与档口明细区同步包含退款金额/净额列。
+- 菜品排行的 `sort=amount` 按明细行金额合计降序（`grossAmount DESC, paidQuantity DESC, productId ASC, windowId ASC`）；历史明细缺少行金额时不计入金额合计，响应 `amountComplete=false` 提示不完整，`sort` 取其他值返回 400。
+- `sales-report` 与对比基期新增 `restaurants` 数组（服务端按档口归属归组的食堂汇总，
+  `restaurantId` 为 null 表示档口暂无食堂归属），食堂名称通过商品服务内部接口
+  `GET /internal/restaurants/names` 补全，失败时名称缺省不影响数值；`trend` 每个点新增
+  `paidQuantity`，由独立份数查询合并，避免与金额查询连接后翻倍。
+- 菜品排行与时段分布没有趋势粒度，区间上限固定 366 天；`from >= to`、越界条数、非法粒度均返回 400。
+- 导出与查询同权限、同范围、同参数；CSV 文本做转义与公式注入防护，失败返回标准 JSON 错误。
+- 导出频次与审计（P3）：`sales-report/export` 按操作者固定窗口限制频次（默认 600 秒内 10 次），超限返回 429 `COMMON_429`「导出过于频繁，请稍后再试」；每次导出无论成功失败均记录管理审计，动作 `REPORT_EXPORT`、目标类型 `STATISTICS_REPORT`、目标 ID 为 `from~to`，快照含区间、粒度、对比项、范围参数与字节数/错误码。
+- 报表短时缓存（P3）：`sales-report`、`overview`、`product-ranking`、`hourly-distribution`、`channel-distribution` 默认缓存 60 秒，键由「范围指纹 + 区间 + 粒度/排序等参数 + 全局版本」构成；支付/退款投影提交、预聚合重建与对账修复会递增版本使缓存失效。缓存故障时自动回源数据库，不改变响应结构与口径。
+- 统计口径（字段定义、时间归属、退款口径、餐次划分、权限与范围、预聚合与缓存约定）以 `docs/services/statistics/STATISTICS_CALIBER.md` 为准。
+- 新增统计端点均复用 `StatisticsScopeResolver`，范围解析失败返回 503，不退化为全平台。
 - `windowId` 可省略：省略时全平台范围统计全部档口，餐厅范围展开为下属档口，档口范围只统计直接授权档口。
 - 指定 `windowId` 但不在操作者范围时返回 404，不区分“无权限”与“不存在”。
 - 金额、订单数、份数与客单价均由统计服务聚合；前端只做展示，不得用订单明细重算。
