@@ -81,17 +81,18 @@ security:
     lock-duration: ${AUTH_LOGIN_LOCK_DURATION:15m}
 
   jwt:
-    # JWT 签发方。
-    issuer: "http://localhost:9094"
+    # JWT 签发方；与其余服务共用同一环境变量，签发与验签必须一致。
+    issuer: ${JWT_ISSUER:http://localhost:9094}
 
     # RSA 密钥编号。
     key-id: "order-system-rsa-key-2026"
 
-    # RSA 私钥路径。
-    private-key-location: "file:/home/user/.config/order-system/keys/jwt-private.pem"
+    # RSA 私钥路径；仅本服务签名用到。默认沿用开发机路径，部署时用
+    # JWT_PRIVATE_KEY_LOCATION 覆盖为部署机实际路径（Windows 与 Linux 路径不同）。
+    private-key-location: ${JWT_PRIVATE_KEY_LOCATION:file:/home/user/.config/order-system/keys/jwt-private.pem}
 
-    # RSA 公钥路径。
-    public-key-location: "file:/home/user/.config/order-system/keys/jwt-public.pem"
+    # RSA 公钥路径；与其余服务同名变量，默认路径一致。
+    public-key-location: ${JWT_PUBLIC_KEY_LOCATION:file:/home/user/.config/order-system/keys/jwt-public.pem}
 
     # Refresh Token 有效期，单位为秒，当前为 30 天。
     refresh-token-ttl-seconds: 2592000

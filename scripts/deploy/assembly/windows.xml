@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  order-system-cloud Windows 发布包（自包含 zip）的 Maven assembly 描述文件。
+
+  由 deploy-package 模块的 maven-assembly-plugin 调用（根 pom 的 windows-package profile 打开开关），
+  执行 `mvn -Pwindows-package package` 后在 deploy-package\target\ 产出
+  order-system-windows-<版本>.zip，解压即得到与 §10.1 一致的目录结构。
+
+  注意路径基准：描述文件内 ${project.basedir} 指向"执行组装的模块"（即 deploy-package）目录，
+  而非仓库根，因此所有仓库根相对路径都写成 ${project.basedir} 再加 /..
+  （即先回到仓库根，再进入 scripts、docs 等目录）。
+  不能让根聚合 pom 执行组装：它在 reactor 中最先构建，彼时服务 jar 尚未生成。
+
+  设计要点：
+    - 只负责"把已有产物拼成发布包"：jar 取各服务模块 target\，迁移 SQL 取 docs\database\migrations，
+      网关路由取 docs\nacos，脚本与变量模板取 scripts\deploy\payload；不在此处编译任何东西。
+    - jar 统一改名成 <服务名>.jar 放进 services\<服务名>\，与服务定义、回滚目录（releases\）约定一致；
+      改名而非保留版本号，是为了让 WinSW 服务定义与 config.ps1 的路径拼接保持稳定。
+    - 迁移 SQL 保持 "根目录 + 各库子目录" 的原始层级，order_db 的历史 V1~V4 因此仍落在迁移根目录。
+-->
+<assembly xmlns="http://maven.apache.org/plugins/maven-assembly-plugin/assembly/1.1.3"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/plugins/maven-assembly-plugin/assembly/1.1.3 http://maven.apache.org/xsd/assembly-1.1.3.xsd">
+
+    <id>windows</id>
+    <formats>
+        <format>zip</format>
+    </formats>
+    <includeBaseDirectory>true</includeBaseDirectory>
+    <baseDirectory>order-system-windows-${project.version}</baseDirectory>
+
+    <!-- 包内脚本与变量模板：整个 payload 目录平铺到包根，保留 lib\ 与 config\ 子目录。 -->
+    <fileSets>
+        <!-- 文本件（脚本、变量模板）：行尾统一成 Windows CRLF；排除 assets 以免误转换二进制。 -->
+        <fileSet>
+            <directory>${project.basedir}/../scripts/deploy/payload</directory>
+            <outputDirectory>/</outputDirectory>
+            <lineEnding>dos</lineEnding>
+            <fileMode>0755</fileMode>
+            <excludes>
+                <exclude>assets/**</exclude>
+            </excludes>
+        </fileSet>
+
+        <!-- 二进制资产（WinSW.exe）：不做行尾转换，按原样打包。 -->
+        <fileSet>
+            <directory>${project.basedir}/../scripts/deploy/payload/assets</directory>
+            <outputDirectory>assets</outputDirectory>
+        </fileSet>
+
+        <!-- 数据库迁移：只收 *.sql，保持"根目录 + 各库子目录"层级。 -->
+        <fileSet>
+            <directory>${project.basedir}/../docs/database/migrations</directory>
+            <outputDirectory>sql/migrations</outputDirectory>
+            <includes>
+                <include>**/*.sql</include>
+            </includes>
+        </fileSet>
+    </fileSets>
+
+    <!-- 单文件：网关路由（落到 assets\gateway-service.yaml，供安装时发布到 Nacos）。 -->
+    <files>
+        <file>
+            <source>${project.basedir}/../docs/nacos/gateway-service.yaml</source>
+            <outputDirectory>assets</outputDirectory>
+            <destName>gateway-service.yaml</destName>
+        </file>
+
+        <!-- 18 个业务服务 jar：各模块 target\ 下的可执行 jar，改名后放进 services\<服务名>\。 -->
+        <file>
+            <source>${project.basedir}/../auth-service/target/auth-service-${project.version}.jar</source>
+            <outputDirectory>services/auth-service</outputDirectory>
+            <destName>auth-service.jar</destName>
+        </file>
+        <file>
+            <source>${project.basedir}/../user-service/target/user-service-${project.version}.jar</source>
+            <outputDirectory>services/user-service</outputDirectory>
+            <destName>user-service.jar</destName>
+        </file>
+        <file>
+            <source>${project.basedir}/../product-service/target/product-service-${project.version}.jar</source>
+            <outputDirectory>services/product-service</outputDirectory>
+            <destName>product-service.jar</destName>
+        </file>
+        <file>
+            <source>${project.basedir}/../stock-service/target/stock-service-${project.version}.jar</source>
+            <outputDirectory>services/stock-service</outputDirectory>
+            <destName>stock-service.jar</destName>
+        </file>
+        <file>
+            <source>${project.basedir}/../coupon-service/target/coupon-service-${project.version}.jar</source>
+            <outputDirectory>services/coupon-service</outputDirectory>
+            <destName>coupon-service.jar</destName>
+        </file>
+        <file>
+            <source>${project.basedir}/../cart-service/target/cart-service-${project.version}.jar</source>
+            <outputDirectory>services/cart-service</outputDirectory>
+            <destName>cart-service.jar</destName>
+        </file>
+        <file>
+            <source>${project.basedir}/../order-service/target/order-service-${project.version}.jar</source>
+            <outputDirectory>services/order-service</outputDirectory>
+            <destName>order-service.jar</destName>
+        </file>
+        <file>
+            <source>${project.basedir}/../payment-service/target/payment-service-${project.version}.jar</source>
+            <outputDirectory>services/payment-service</outputDirectory>
+            <destName>payment-service.jar</destName>
+        </file>
+        <file>
+            <source>${project.basedir}/../file-service/target/file-service-${project.version}.jar</source>
+            <outputDirectory>services/file-service</outputDirectory>
+            <destName>file-service.jar</destName>
+        </file>
+        <file>
+            <source>${project.basedir}/../comment-service/target/comment-service-${project.version}.jar</source>
+            <outputDirectory>services/comment-service</outputDirectory>
+            <destName>comment-service.jar</destName>
+        </file>
+        <file>
+            <source>${project.basedir}/../search-service/target/search-service-${project.version}.jar</source>
+            <outputDirectory>services/search-service</outputDirectory>
+            <destName>search-service.jar</destName>
+        </file>
+        <file>
+            <source>${project.basedir}/../notification-service/target/notification-service-${project.version}.jar</source>
+            <outputDirectory>services/notification-service</outputDirectory>
+            <destName>notification-service.jar</destName>
+        </file>
+        <file>
+            <source>${project.basedir}/../statistics-service/target/statistics-service-${project.version}.jar</source>
+            <outputDirectory>services/statistics-service</outputDirectory>
+            <destName>statistics-service.jar</destName>
+        </file>
+        <file>
+            <source>${project.basedir}/../recommendation-service/target/recommendation-service-${project.version}.jar</source>
+            <outputDirectory>services/recommendation-service</outputDirectory>
+            <destName>recommendation-service.jar</destName>
+        </file>
+        <file>
+            <source>${project.basedir}/../support-service/target/support-service-${project.version}.jar</source>
+            <outputDirectory>services/support-service</outputDirectory>
+            <destName>support-service.jar</destName>
+        </file>
+        <file>
+            <source>${project.basedir}/../audit-service/target/audit-service-${project.version}.jar</source>
+            <outputDirectory>services/audit-service</outputDirectory>
+            <destName>audit-service.jar</destName>
+        </file>
+        <file>
+            <source>${project.basedir}/../ai-service/target/ai-service-${project.version}.jar</source>
+            <outputDirectory>services/ai-service</outputDirectory>
+            <destName>ai-service.jar</destName>
+        </file>
+        <file>
+            <source>${project.basedir}/../gateway-service/target/gateway-service-${project.version}.jar</source>
+            <outputDirectory>services/gateway-service</outputDirectory>
+            <destName>gateway-service.jar</destName>
+        </file>
+    </files>
+
+</assembly>

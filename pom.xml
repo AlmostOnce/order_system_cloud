@@ -40,6 +40,8 @@
         <module>audit-service</module>
         <module>recommendation-service</module>
         <module>ai-service</module>
+        <!-- 发布包组装模块：须放在最后声明，且其 pom 依赖全部服务模块，保证 reactor 中最后构建。 -->
+        <module>deploy-package</module>
     </modules>
 
     <properties>
@@ -79,6 +81,12 @@
         <!-- 取餐二维码渲染：ZXing 只负责把六位取餐码编码为 PNG，不引入扫码端依赖。 -->
         <zxing.version>3.5.3</zxing.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!--
+            Windows 发布包开关：由 deploy-package 模块的 maven-assembly-plugin 读取。
+            默认 true 表示普通 mvn package/install 不产出发布包，避免每次构建都多跑一次组装；
+            需要出包时用 -Pwindows-package 激活下方 profile，将其置为 false。
+        -->
+        <pkg.skip.windows>true</pkg.skip.windows>
     </properties>
 
     <dependencyManagement>
@@ -179,6 +187,9 @@
                     <configuration>
                         <!-- JDK 23+ 默认禁用注解处理，必须显式开启，否则 Lombok 不生效 -->
                         <proc>full</proc>
+                        <!-- 保留方法参数名到字节码：Spring 7 的 DefaultParameterNameDiscoverer 不再读取
+                             局部变量表，缺少 -parameters 时审计切面的 SpEL（#request.targetId 等）全部求值失败。 -->
+                        <parameters>true</parameters>
                     </configuration>
                 </plugin>
 
@@ -212,5 +223,22 @@
             </plugins>
         </pluginManagement>
     </build>
+
+    <profiles>
+        <!--
+            Windows 发布包：出包动作由 deploy-package 模块承担（该模块依赖全部服务模块，
+            在 reactor 中最后构建，组装时各服务 jar 已生成），此处只负责把开关打开。
+            触发：mvn -Pwindows-package -DskipTests package
+            产物：deploy-package\target\order-system-windows-<版本>.zip（解压即 §10.1 的目录结构）。
+            只在此处（根 pom）定义 profile，是因为根 pom 的 profile 才稳定被 -P 命中；
+            子模块内定义的 profile 需依赖逐模块匹配，不如此处可靠。
+        -->
+        <profile>
+            <id>windows-package</id>
+            <properties>
+                <pkg.skip.windows>false</pkg.skip.windows>
+            </properties>
+        </profile>
+    </profiles>
 
 </project>

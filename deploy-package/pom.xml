@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+         https://maven.apache.org/xsd/maven-4.0.0.xsd">
+
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.hbue.ordering</groupId>
+        <artifactId>order-system-cloud</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>deploy-package</artifactId>
+    <!--
+        聚合形态（packaging=pom）：本模块自身不产出可运行构件，只负责把各服务 jar 与包内脚本
+        组装成 Windows 发布包。用 pom 而非 jar，避免凭空生成一个没有任何源码的空 jar。
+    -->
+    <packaging>pom</packaging>
+    <name>Order System Deploy Package</name>
+
+    <!--
+        为什么本模块要显式依赖全部业务服务：
+        Maven 的 reactor 构建顺序由模块间依赖关系决定，而不是 <modules> 的书写顺序。
+        根聚合 pom 是所有子模块的父 pom，因此排在 reactor 最前；若把 assembly 挂在根 pom 上，
+        组装时各服务 jar 尚未生成，maven-assembly-plugin 对不存在的 <file> 只告警不报错，
+        最终会打出一个缺少全部服务 jar 的空壳包，且不中断构建。
+        这里声明对 18 个服务模块的依赖，使本模块在依赖图中位于它们之后，保证 assembly 执行时 jar 已就位。
+        这些依赖仅用于排序，不参与编译（本模块无源码）。
+    -->
+    <dependencies>
+        <dependency>
+            <groupId>com.hbue.ordering</groupId>
+            <artifactId>gateway-service</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.hbue.ordering</groupId>
+            <artifactId>auth-service</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.hbue.ordering</groupId>
+            <artifactId>user-service</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.hbue.ordering</groupId>
+            <artifactId>product-service</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.hbue.ordering</groupId>
+            <artifactId>stock-service</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.hbue.ordering</groupId>
+            <artifactId>coupon-service</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.hbue.ordering</groupId>
+            <artifactId>cart-service</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.hbue.ordering</groupId>
+            <artifactId>order-service</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.hbue.ordering</groupId>
+            <artifactId>payment-service</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.hbue.ordering</groupId>
+            <artifactId>file-service</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.hbue.ordering</groupId>
+            <artifactId>comment-service</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.hbue.ordering</groupId>
+            <artifactId>search-service</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.hbue.ordering</groupId>
+            <artifactId>notification-service</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.hbue.ordering</groupId>
+            <artifactId>support-service</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.hbue.ordering</groupId>
+            <artifactId>statistics-service</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.hbue.ordering</groupId>
+            <artifactId>audit-service</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.hbue.ordering</groupId>
+            <artifactId>recommendation-service</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.hbue.ordering</groupId>
+            <artifactId>ai-service</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!--
+                Windows 发布包组装器。
+                绑定 package 阶段：本模块依赖全部服务模块，因此该阶段在所有服务 jar 生成之后执行。
+                描述文件放在仓库根的 scripts/deploy/assembly/；本模块目录是根的兄弟目录，
+                故用 ${project.basedir}/.. 回到仓库根再定位（描述文件内部的路径同理，见该文件头部说明）。
+                开关：pkg.skip.windows 由根 pom 定义，默认 true（不出包）；
+                执行 mvn -Pwindows-package 时由该 profile 置为 false，才真正组装。
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-assembly-plugin</artifactId>
+                <version>3.7.1</version>
+                <configuration>
+                    <descriptors>
+                        <descriptor>${project.basedir}/../scripts/deploy/assembly/windows.xml</descriptor>
+                    </descriptors>
+                    <!-- 产物名即 order-system-windows-<版本>.zip，落在本模块 target\ 下 -->
+                    <finalName>order-system-windows-${project.version}</finalName>
+                    <appendAssemblyId>false</appendAssemblyId>
+                    <skipAssembly>${pkg.skip.windows}</skipAssembly>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>windows-zip</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>single</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+
+</project>
