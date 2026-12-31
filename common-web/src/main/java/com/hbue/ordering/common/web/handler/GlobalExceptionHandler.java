@@ -11,6 +11,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -200,6 +201,26 @@ public class GlobalExceptionHandler {
         log.warn("请求参数类型错误，parameter={}", exception.getName());
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(
                 ApiResponse.failure(CommonErrorCode.BAD_REQUEST, "路径或查询参数格式错误"));
+    }
+
+    /**
+     * 处理 HTTP 方法不支持的请求。
+     *
+     * <p>路径存在但控制器未声明该写方法时（如对只读管理端支付查询接口发 POST），
+     * Spring MVC 抛出 {@link HttpRequestMethodNotSupportedException}。该异常属于客户端
+     * 请求错误，若落入兜底分支会返回 500 并打印 ERROR 堆栈，既误导排查也掩盖「只读接口
+     * 未暴露写入口」的事实，因此在这里明确映射为 405。</p>
+     *
+     * @param exception 方法不支持异常
+     * @return HTTP 405 与统一错误响应
+     */
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMethodNotSupported(
+            HttpRequestMethodNotSupportedException exception) {
+        // 只记录请求方法与路径模式，不打印堆栈，避免正常的越权探测刷满 ERROR 日志。
+        log.warn("请求方法不支持，method={}, message={}", exception.getMethod(), exception.getMessage());
+        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).body(
+                ApiResponse.failure(CommonErrorCode.METHOD_NOT_ALLOWED));
     }
 
     /**

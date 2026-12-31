@@ -32,6 +32,10 @@ public enum CommonErrorCode implements ErrorCode {
      */
     NOT_FOUND("COMMON_404", "资源不存在", 404),
     /**
+     * 请求路径存在但 HTTP 方法不被支持，例如对只读接口发起写方法请求。
+     */
+    METHOD_NOT_ALLOWED("COMMON_405", "请求方法不支持", 405),
+    /**
      * 请求与当前资源状态冲突，无法按当前状态继续处理。
      */
     CONFLICT("COMMON_409", "请求冲突", 409),

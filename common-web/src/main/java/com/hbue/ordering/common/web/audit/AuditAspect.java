@@ -160,7 +160,7 @@ public class AuditAspect {
             logger.record(
                     logger.currentActorUserId(),
                     audited.action(),
-                    audited.targetType(),
+                    targetType(joinPoint, audited),
                     targetId(joinPoint, audited),
                     evaluate(joinPoint, audited.before()),
                     audited.snapshot() ? snapshot(joinPoint) : null,
@@ -170,6 +170,21 @@ public class AuditAspect {
         } catch (RuntimeException ex) {
             AUDIT_LOG.warn("审计切面记录失败 action={}", audited.action(), ex);
         }
+    }
+
+    /**
+     * 解析目标类型。
+     *
+     * <p>与目标标识同样支持 {@code #} 开头的 SpEL 表达式：举报类审计的目标类型由请求体
+     * 决定（COMMENT / AVATAR / NICKNAME），不能写死成单一字面量；普通常量原样返回。</p>
+     *
+     * @param joinPoint 连接点
+     * @param audited   审计声明
+     * @return 目标类型；求值失败时为 null
+     */
+    private String targetType(ProceedingJoinPoint joinPoint, Audited audited) {
+        Object value = evaluate(joinPoint, audited.targetType());
+        return value == null ? null : String.valueOf(value);
     }
 
     /**

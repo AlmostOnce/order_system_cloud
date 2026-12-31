@@ -19,7 +19,11 @@ import java.util.Locale;
  * 一旦给改密、支付密码这类接口加上审计，密码会原样进入审计库与本地审计文件。</p>
  *
  * <p>标量（字符串、数字、布尔）原样返回，保持既有审计行的取值形态；对象、集合、数组
- * 先转成 JSON 树再递归处理，返回 {@link JsonNode}，由调用方直接序列化。</p>
+ * 先转成 JSON 树再递归处理，最终还原为普通 Map/List 结构返回。</p>
+ *
+ * <p>不能直接返回 Jackson 3 的 {@link JsonNode}：审计事件经 RocketMQ binder 用 Jackson 2
+ * 序列化，JsonNode 会被当成普通 Bean 输出 {@code isInt/isLong} 等布尔字段，落库后
+ * before/after 快照退化成 {@code {"int":false,...}}，审计页看不到真实状态变化。</p>
  *
  * <p>序列化失败时返回 null 而不是抛异常：审计是旁路，不能因为一个不可序列化的参数
  * 让业务请求失败；同时也不能退化为记录原始对象，那等于绕过脱敏。</p>
@@ -81,7 +85,7 @@ public class AuditMasker {
      *
      * @param value     原始快照
      * @param maxLength 序列化后的最大字符数
-     * @return 标量原样返回；结构化数据返回脱敏后的 JSON 树；超长或失败时返回截断字符串或 null
+     * @return 标量原样返回；结构化数据返回脱敏后的普通 Map/List 结构；超长时返回截断字符串，失败时返回 null
      */
     public Object mask(Object value, int maxLength) {
         if (value == null) {
@@ -96,7 +100,11 @@ public class AuditMasker {
             maskNode(node);
             String json = objectMapper.writeValueAsString(node);
             // 超长时截断成字符串：审计库的 JSON 列有长度约束，宁可丢掉尾部也不能整条写不进去。
-            return json.length() <= maxLength ? node : json.substring(0, maxLength);
+            if (json.length() > maxLength) {
+                return json.substring(0, maxLength);
+            }
+            // 还原为普通 Map/List：避免 Jackson 3 JsonNode 进入下游 Jackson 2 序列化链路后被当成 Bean。
+            return objectMapper.readValue(json, Object.class);
             // Jackson 3 的 JacksonException 是 RuntimeException 子类，合并为一个捕获分支即可。
             // 序列化失败（如循环引用）时返回 null，避免异常向上冒泡导致业务请求失败。
         } catch (RuntimeException ex) {

@@ -38,7 +38,10 @@ public @interface Audited {
     /**
      * 目标类型，例如 {@code ACCOUNT}、{@code WINDOW}、{@code ORDER}。
      *
-     * @return 目标类型
+     * <p>以 {@code #} 开头时按 SpEL 求值，可用方法参数名，例如 {@code "#request.targetType"}；
+     * 否则视为字面量。求值失败时置空，不影响业务。</p>
+     *
+     * @return 目标类型表达式或字面量
      */
     String targetType();
 
