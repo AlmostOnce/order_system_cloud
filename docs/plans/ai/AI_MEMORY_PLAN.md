@@ -738,3 +738,64 @@ D3-3 ~ D3-6 可在阶段推进中逐项确认；D3-1 / D3-2 已按讨论结论�
 
 - 已执行：`mvn -o test -pl ai-service,user-service -am` 全量通过；真实网关 + 真实 MySQL/Milvus/Ollama 端到端验证通过；`ai-service`、`user-service`、`support-service`、`search-service`、`product-service`、`order-service`、`notification-service`、`gateway-service` 运行期联调通过。
 - 未做：长期记忆注销删除重试任务的真实定时触发与多实例租约长时演练（过期清理任务已随统一永久保存移除）；`ai_user_memory_v1` 集合换 embedding 模型重建/回滚演练（沿用 `AI_VECTOR_REBUILD_ROLLBACK.md` 流程）。
+
+## 17. 实现状态（2026-12-30 更新：对话确认链路，G6 方案 A）
+
+### 17.1 方案与落点
+
+- 拍板口径：见 [FUNCTIONAL_GAP_REMEDIATION_PLAN.md](../../plans/system/FUNCTIONAL_GAP_REMEDIATION_PLAN.md) `3 G6（2026-12-30 选方案 A「补齐」）。
+- 落点：随对话结束事件 `done` 的数据（`AiChatResponse`）下发可选字段 `memoryProposal`，**不新增 SSE 事件类型**。
+  `AiChatResponse` 新增第 13 个分量 `AiMemoryProposalVO memoryProposal`（无提议为 `null`），
+  内容只含 `content`（一句话偏好）。旧客户端忽略未知字段，不受影响。
+- 非流式 `POST /ai/chat` 与流式 `done` 使用同一份 `AiChatResponse`，两个入口都会带该字段。
+
+### 17.2 提议判定链路
+
+实现类：`AiMemoryProposalServiceImpl`（接口 `AiMemoryProposalService`）。判定分六步，任一步不通过即「无提议」：
+
+1. **功能开关与灰度白名单**：与写入路径同一口径（`ai.memory.long-term.enabled` + `allowed-user-ids`）。
+   功能未开启时给出提议只会让用户点了「记住」却收不到结果，因此不提议。
+2. **场景闸门**：仅 `assistant` 场景；帮助中心与古诗场景不涉及用餐偏好。
+3. **偏好表达闸门**：用户消息未命中偏好表达词正则时直接判定「无提议」，**不发起模型调用**。
+   该闸门只用于控制成本，不参与最终结论，召回有取舍（用词之外的习惯表达会漏提）。
+4. **会话占位**：同一会话最多一条。Redis Key `ai:memory-proposal:{conversationId}`，`SET NX` + 7 天 TTL（与会话存活期一致）。
+   Redis 不可用或状态无法确认时**失败关闭**（不提议），不靠内存态兜底。
+5. **结构化判定**：复用 `AiChatGateway`（同一条降级链、熔断与重试），系统指令内联在代码里（规则随代码发布，
+   不进 Prompt 版本表，避免「代码已改、表还没改」的中间态），要求模型只输出 `{"proposal": "..."}`；
+   服务端只提取该字段，不解析、不猜测自由文本。判定调用 token 计入调用审计与指标（独立场景码 `memory_proposal`），
+   **不额外扣用户配额**；总时长预算 15 秒，超时按无提议处理。
+6. **服务端复核**：长度（≤60 码点）、敏感信息、指令性句式、易变业务事实（库存/订单状态）、账号身份信息、
+   与已有记忆重复（归一化后比对 `GET /ai/memory` 列表），任一命中即无提议。
+
+**判定失败一律视为无提议**：Redis、模型、JSON 解析任一环节异常都只记日志并返回空提议，不影响本轮回答返回。
+判定调用放在主调用释放并发槽位之后，单独占用槽位，不长时间占着模型容量。
+
+### 17.3 记忆内容判定口径收敛
+
+敏感信息与指令性句式的判定收敛到唯一事实源 `AiMemoryContentPolicy`：
+写入路径（`AiUserMemoryServiceImpl#validateAndCleanContent`）与提议路径共用同一套正则，避免口径漂移。
+本类新增两类**仅用于提议闸门**的判定：
+
+- `containsVolatileBusinessState`：库存、有货缺货、售罄、订单状态等易变事实；
+- `containsIdentityInfo`：账号、密码、学号、工号、银行卡等账号身份信息。
+
+判定顺序固定为「先判定、后脱敏」：`TicketTextSanitizer` 会把手机号替换成占位符，先脱敏再判定会让
+「带手机号的内容」看起来已经安全从而绕过拦截（该缺陷由本次新增单测发现并修复）。
+
+### 17.4 学生端交互
+
+- `api/ai-memory.uts` 新增 `confirmAiMemory(content)`（`POST /ai/memory/confirm`，来源 `BUSINESS_CONFIRMED`），
+  以及偏好变更标记 `markAiMemoryChanged` / `consumeAiMemoryChanged`。
+- `api/ai-assistant.uts` 的 `AssistantAnswer` 新增 `memoryProposal`，从结束事件与非流式响应解析；字段缺失按空串处理。
+- `pages/assistant/chat.uvue` 在助手气泡下方渲染提议条（「记住：xxx」+「记住」/「忽略」）：
+  - 「记住」调确认接口，成功后收起提议条、提示「已记住」并置偏好变更标记；失败保留提议条并展示服务端原文，允许重试。
+  - 「忽略」不发任何请求，仅在本会话内收起提议条，不写入任何数据。
+  - 提议条只在助手消息下渲染，历史回填的消息不携带提议。
+
+### 17.5 验证边界
+
+- 已执行（离线，未触碰 Maven）：`ai-service` 主源码 193 个文件 `javac` 编译通过（exit 0）；
+  `ai-service` 全部 42 个测试类 242 例离线跑测通过（0 失败），其中新增 `AiMemoryProposalServiceImplTest` 15 例；
+  学生端 `scripts/test-ai-memory-proposal.cjs` 新增用例通过，`test-ai-memory.cjs`、`test-ai-assistant.cjs`、`test-chat.cjs`、`test-chat-local.cjs` 回归通过。
+- 未执行：Maven 全量构建与 `mvn test`；服务启动与真实模型调用（提议判定链路未做真实模型端到端验证）；
+  真实账号登录后的页面交互（图形验证码需人工完成）。

@@ -20,6 +20,8 @@ import java.util.List;
  * @param durationMs     模型调用耗时（毫秒）
  * @param invocationId   本次成功调用的审计主键，供前端提交赞/踩反馈；审计写入失败时为空
  * @param cards          实时回查后的菜品导航卡片，无命中时为空列表
+ * @param memoryProposal 待用户确认的长期记忆提议，无提议时为 null；客户端据此渲染
+ *                        「记住 / 忽略」交互，未确认前不代表任何已生效的记忆
  * @author order-system
  * @date 2026-12-17
  */
@@ -35,7 +37,8 @@ public record AiChatResponse(
         int totalTokens,
         long durationMs,
         Long invocationId,
-        List<AiMenuCard> cards
+        List<AiMenuCard> cards,
+        AiMemoryProposalVO memoryProposal
 ) {
     /** 统一空值并复制列表，保证普通响应与流式结束事件使用相同契约。 */
     public AiChatResponse {

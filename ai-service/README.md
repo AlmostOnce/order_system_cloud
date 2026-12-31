@@ -16,7 +16,7 @@
 | 会话压缩与摘要 | ✅ | 轮数超 `context-turns` 或 token 超 `context-max-tokens` 即触发：窗口内保留最近 `summary-keep-turns` 轮原文，更早的对话由模型折成会话内合成摘要。压缩在回答返回后异步执行，不计入用户配额，按 `assistant_compact` 场景码单独记审计 |
 | 展示侧消息通道 | ✅ | 回答生成后写入 `ai_db.ai_message_outbox`（一条任务含用户消息与 AI 回答），投递器定时扫描并送到通知侧 `/internal/chat/ai-turn` 落库；前端用 HTTP 响应渲染，消息页是异步补齐后的收敛结果 |
 | 流式对话（SSE） | ✅ | `POST /ai/chat/stream`（`text/event-stream`，`SseEmitter`）增量输出，协议区分 `reasoning` / `content` 分片；学生端分片接收与 Nginx 转发配置已接。真实部署、模型流式与断连计费尚未运行验证 |
-| 知识库 RAG | ✅ | 知识文档上传登记、解析切块、异步索引、检索闭环；独立集合 `ai_knowledge_vectors_v1`；`help_center` 场景（无依据拒答）与 `poetry` 古诗场景已接；Vue 管理端已有知识库页面。语料治理与引用追溯运行验证待补 |
+| 知识库 RAG | ✅ | 知识文档上传登记、解析切块、异步索引、检索闭环；独立集合 `ai_knowledge_vectors_v1`；`help_center` 场景（无依据拒答）与 `poetry` 古诗场景已接；Vue 管理端已有知识库页面（含只读详情抽屉与检索测试入口，见 §2.13）。语料治理与引用追溯运行验证待补 |
 | 搜索查询理解 | ✅ | `POST /ai/search/understand`（仅 `CUSTOMER`）：`search_intent` 场景，Prompt v3（V17，正面少样本）输出结构化 `SearchIntent`，服务端按词表归一化并按原句确定性校正价格方向与窗口/分类编号；意图缓存（24h，多轮缓存键含上下文摘要）与降级由 `search-service` 负责。支持可选 `context`（≤3 轮 `{query, intent}`）多轮追问改写：模型合并 + `SearchContextSlotMerger` 确定性槽位继承/覆盖，并返回 `rewrittenQuery` 供向量召回 |
 | 业务只读工具（`@Tool`） | ✅ | 五个只读工具 `searchMenu` / `getMyRecentOrders` / `getCartSummary` / `getMyCoupons` / `getOpenWindows`，经 Spring AI `ToolCallingAdvisor` 执行；以当前登录用户身份透传 JWT，用户 ID 只从 JWT 解析，模型参数一律视为不可信并做范围夹取与脱敏；每次调用写 `ai_db.ai_tool_call_log`（只记工具名、参数摘要、耗时、状态与错误码）。带参工具入参声明为 `Object` 并做归一化，容忍小模型把字符串/整数填成对象或数组 |
 | 输入防护 | ✅ | 长度上限（按 Unicode 码点）、手机号掩码、`<user_input>` 数据边界与固定安全说明 |
@@ -43,6 +43,7 @@
 | L2 用户画像摘要（P2-5） | ✅ | 表 `ai_user_profile`（V20 已执行）；仅 `assistant` 场景把画像注入 Prompt；订单派生后做脱敏与字符上限裁剪。2026-12-25 修复「状态值需用中文标签」与「`/orders/list` 无明细时回查 `/orders/{orderId}`」两处集成缺陷后经网关实测生效（见 §2.10） |
 | L3 长期偏好语义记忆（P2-6） | ✅ | 默认关闭 + 白名单灰度（`ai.memory.long-term.enabled=false`）；仅接受用户显式表达或确认（禁止模型推断）；独立集合 `ai_user_memory_v1` + 台账 `ai_user_memory`（V21 已执行）；召回强制 `userId` 过滤、topK≤3、阈值≥0.35；偏好统一永久保存（2026-12-25 三次拍板，V22 已执行移除 `expires_at`），仅用户主动删除/清空或账号注销清理；用户可查看/删除单条/清空全部；账号注销经内部接口联动清理。2026-12-25 端到端 54/54 通过（见 §2.11） |
 | 长期记忆用户控制入口 | ✅ | `GET/DELETE /api/ai/memory`、`POST /api/ai/memory`、`POST /api/ai/memory/confirm`、`DELETE /api/ai/memory/{id}`，仅 `CUSTOMER`，用户编号只从 JWT 解析；查看/删除不依赖功能开关与白名单 |
+| 对话内长期记忆提议（G6，2026-12-30） | ✅ | 对话响应新增可选字段 `memoryProposal`（`AiChatResponse` 第 13 个分量，无提议为 `null`），流式 `done` 与非流式共用同一契约；判定走 `AiMemoryProposalServiceImpl`（偏好表达闸门 → `SET NX` 会话占位 → 严格 JSON 结构化判定 → 服务端敏感与易变事实复核），失败一律按无提议降级；判定调用独立场景码 `memory_proposal` 计入审计与指标且不额外扣用户配额；模型永不自动写入记忆，确认仍走 `POST /api/ai/memory/confirm` |
 
 ### 1.1 当前明确未实现
 
@@ -52,7 +53,7 @@
 - **混合检索的剩余边界**：RRF 融合与实时回查在 `search-service` 落地并已网关实测；2026-12-24 快照新增 `mandatoryTasteTags`（固定口味）后已重建 ES 索引并默认开启 `taste-filter-enabled=true`（包含用 `tasteTags`、排除只用 `mandatoryTasteTags`，可调口味菜品不再被误杀）；2026-12-25 已修复无索引覆盖口味维度时的软过滤降级、`sliceRecheck` 先过滤后切片、多轮窗口改口继承三处评测缺陷；剩余为评测集与权重调参（D-EVAL）。
 - **向量同步时效指标待补**：事件驱动增量同步已落地（见上表），但「商品变更到可检索」的 SLA 指标未定义，事件丢失由每日对账补齐的演练未做。
 - **会话清理与「清空历史」入口已落地并经网关演练（2026-12-25）**：`AiSessionCleanupTask` 每日 `03:30`（`ai.memory.cleanup-cron`）按租约清理过期 Spring AI 会话与超期 `ai_message_outbox`；`notification-service` 的 `AiChatRetentionTask` 每日 `03:15`（`notification.chat.ai-retention-cron`，默认保留 7 天、每批 200 条、最多 10 批）清理过期 AI 会话及其消息、已读与 outbox；用户侧新增 `DELETE /api/ai/chat/history`（仅 `CUSTOMER`）联动清空 Spring AI 会话、投递账本与通知侧 AI 会话，学生端助手页已有「清空」入口。2026-12-25 早期 P2-6 端到端脚本中清空历史会连同长期记忆一起归零；**2026-12-25 后续拍板解耦**：`AiChatHistoryServiceImpl` 已移除 `userMemoryService` 依赖，清空历史只清对话（会话/投递账本/通知侧展示消息），保留 L3 长期偏好（新单测覆盖，已重打包重启并经网关实测验证：清历史后 L3 台账与 Milvus 向量保留，单独调 `/ai/memory` 清空后归零）；账号注销仍强制清理 L3。定时清理任务本身的按日触发仍未在运行期等过一次调度。
-- **画像（L2）与跨会话长期记忆（L3）已落地（2026-12-25）**：画像见 §2.10，长期偏好记忆见 §2.11。长期记忆默认关闭且只对白名单用户开放，开关、白名单、集合名与阈值均在 `ai.memory.long-term.*` 配置；未开启时不写入、不召回，不影响对话。剩余边界：本地 `qwen2.5:1.5b` 偶发直接输出 `searchMenu` 工具 JSON 而不是自然语言，属于模型能力问题，不影响记忆口径；长期记忆的「对话中追问确认」当前由前端调用 `/confirm` 完成，模型侧自动触发确认话术尚未接入。
+- **画像（L2）与跨会话长期记忆（L3）已落地（2026-12-25）**：画像见 §2.10，长期偏好记忆见 §2.11。长期记忆默认关闭且只对白名单用户开放，开关、白名单、集合名与阈值均在 `ai.memory.long-term.*` 配置；未开启时不写入、不召回，不影响对话。剩余边界：本地 `qwen2.5:1.5b` 偶发直接输出 `searchMenu` 工具 JSON 而不是自然语言，属于模型能力问题，不影响记忆口径；长期记忆的「对话内提议 + 用户确认」已接入（2026-12-30，见 §2.12）：服务端在回答结束后下发待确认提议，由用户点「记住」后调用 `/ai/memory/confirm` 落库；模型侧仍不自动写入记忆。
 - **展示侧消息是异步补齐的**：AI 回答先走 HTTP 响应渲染，消息页里的记录由投递任务异步落库，存在秒级窗口；投递失败按退避重试，超过上限后停止自动重投（告警规则尚未配置）。2026-12-21 冒烟发现 `notification-service` 只为 `CUSTOMER` 创建 AI 会话，非学生调用 `/ai/chat` 的展示消息投递会 403 重试；2026-12-24 已将 `/ai/chat` 与 `/ai/chat/stream` 收紧为仅 `CUSTOMER`（`@PreAuthorize("hasRole('CUSTOMER')")`），非学生角色直接 403，不再产生必然失败的投递，管理侧 AI 能力后续另设通道。
 - **业务工具只读且参数语义受模型能力限制**：五个只读工具已落地（见上表），无写业务数据能力；本地 `qwen2.5:1.5b` 会把参数描述文字填入字符串入参（如 `getOpenWindows` 的 `keyword`），导致过滤无结果，工具本身仍 `SUCCESS` 且如实作答；越权构造（他人订单号/餐厅）只做代码层校验与单测，未做真实链路演练。换用支持原生 function calling 的模型可改善。
 - **流式输出运行验证待补**：`POST /ai/chat/stream` SSE、模型增量输出、学生端分片接收与 Nginx 转发配置已落地；真实部署、模型流式输出、思考增量 token 计费与客户端断连中止上游调用尚未演练。
@@ -390,6 +391,59 @@ DELETE /api/ai/memory           // 清空本人全部（先删全部向量再删
 - **留存与注销**：偏好统一永久保存，不设过期时间（V22 已移除 `expires_at` 与过期索引，无过期清理任务），仅用户主动删除/清空或账号注销时清理。账号注销由 `POST /internal/ai/users/{userId}/account-deletion/cleanup`（`AiUserMemoryInternalController`，校验 `X-Internal-Token`，不在网关路由内）联动删除该用户长期记忆向量、台账与 L2 画像；失败返回 503 并保留 `DELETING` 标记，由 `user-service` 事务回滚重试与 ai-service 定时重试任务共同收敛。
 - **过期与清空历史边界（2026-12-25 更新）**：`DELETE /api/ai/chat/history` 已解耦，**不再联动删除 L3**；清空全部走 `DELETE /api/ai/memory`，单删走 `DELETE /api/ai/memory/{id}`。
 - **运行期实测（2026-12-25，解耦前历史记录）**：`.local/verify_p26_memory.py` 端到端 54/54 通过，覆盖显式写入/确认、去重不续期、10 个投毒样本与超长拦截、白名单拒绝（`AI_503_11`）、双账号隔离（列表/向量过滤/对话回答均不含他人偏好）、单条删除与越权 404、清空历史联动（当时联动规则，现已改为保留 L3）、清空全部、注销内部清理（台账/向量/画像归零）、错误内部令牌 401。拍板口径与实现映射见 [`AI_LONG_TERM_MEMORY_DECISIONS.md`](../docs/features/ai/AI_LONG_TERM_MEMORY_DECISIONS.md) §5。
+
+### 2.12 对话内长期记忆提议（G6，2026-12-30）
+
+回答生成后，服务端判断用户本轮是否明确表达了一个值得长期记住、且尚未记录过的偏好，
+判断结果以「待确认提议」随对话响应下发；**模型永远不能自动写入记忆**，写入仍由用户点「记住」后调用 `POST /api/ai/memory/confirm` 完成。
+
+**落点**：不新增 SSE 事件类型。`AiChatResponse` 新增第 13 个分量 `AiMemoryProposalVO memoryProposal`，
+无提议为 `null`，有提议为 `{ "content": "一句话偏好" }`；流式 `done` 事件的数据即 `AiChatResponse`，
+非流式 `POST /api/chat` 返回同一结构，旧客户端忽略未知字段即可。
+
+**判定链路**（`AiMemoryProposalServiceImpl`，任一步不通过即「无提议」）：
+
+1. 功能开关与灰度白名单与写入路径同口径；功能未开启时不提议（否则用户点了「记住」必然失败）。
+2. 仅 `assistant` 场景；帮助中心与古诗场景不涉及用餐偏好。
+3. 偏好表达闸门：用户消息未命中偏好表达词正则时直接返回「无提议」，**不发起模型调用**；
+   该闸门只控制成本、不参与最终结论，召回有取舍（用词之外的习惯表达会漏提）。
+4. 会话占位：同一会话最多一条，Redis Key `ai:memory-proposal:{conversationId}`，`SET NX` + 7 天 TTL；
+   Redis 不可用或状态无法确认时失败关闭（不提议）。
+5. 结构化判定：复用 `AiChatGateway`（同一降级链、熔断与重试），系统指令内联在代码里
+   （规则随代码发布，不进 Prompt 版本表），要求模型只输出 `{"proposal": "..."}`；
+   服务端只提取该字段。总时长预算 15 秒，超时按无提议处理。
+6. 服务端复核：长度 ≤ 60 码点、敏感信息、指令性句式、易变业务事实（库存/订单状态）、
+   账号身份信息、与已有记忆重复（归一化比对）。
+
+**成本口径**：判定调用按独立场景码 `memory_proposal` 写入调用审计与运行指标，token 计入审计，
+但**不额外扣用户配额**——用户已为这一轮对话付过一次配额，提议是附加能力。
+
+**内容判定口径**：敏感信息与指令性句式的判定收敛到唯一事实源 `AiMemoryContentPolicy`，
+写入路径与提议路径共用，避免口径漂移。判定顺序固定为「先判定、后脱敏」：
+`TicketTextSanitizer` 会把手机号替换成占位符，先脱敏再判定会让带手机号的内容看起来已经安全从而绕过拦截。
+该类另有两类**仅用于提议闸门**的判定：`containsVolatileBusinessState`（库存、有货缺货、售罄、订单状态）
+与 `containsIdentityInfo`（账号、密码、学号、工号、银行卡）。
+
+**失败降级**：Redis、模型、JSON 解析任一环节异常都只记日志并返回空提议，绝不影响本轮回答返回。
+判定调用放在主调用释放并发槽位之后单独占用槽位，不长时间占着模型容量。
+
+**验证边界**：2026-12-30 离线验证——主源码 193 文件 `javac` 编译通过；本服务 42 个测试类 242 例离线跑测通过
+（新增 `AiMemoryProposalServiceImplTest` 15 例）。未做真实模型端到端验证与运行期联调。
+
+### 2.13 知识库管理端详情与检索测试（G7，2026-12-30）
+
+管理端知识库页（`KnowledgeBaseView.vue`）新增只读详情抽屉与检索测试入口，均只对 `SYSTEM_ADMIN` / `GENERAL_MANAGER` 渲染；只读查询不写台账或向量，不影响学生端帮助中心检索。
+
+| 方法与路径（经 Gateway `/api`） | 权限及行为 |
+|---|---|
+| `GET /ai/admin/knowledge/documents/{id}` | `SYSTEM_ADMIN` / `GENERAL_MANAGER`；返回 `AiKnowledgeDocumentVO` 单篇详情；文档不存在或已删除返回 404 `AI_404_03`；`@AuditCoverageExempt` 只读豁免 |
+| `POST /ai/knowledge/search` | 任意已认证用户；请求体 `AiKnowledgeSearchRequest`（`query` 必填、最长 500；`topK` 1~100；`minSimilarity` 0~1；`category` 可选，最长 64）；返回 `AiKnowledgeSearchResponse{query, hits}`；向量库未启用或检索异常返回 503 `AI_503_05`；`@AuditCoverageExempt` 只读豁免 |
+
+- 详情抽屉展示标题、原件来源、分类、格式与版本标签、启用状态、切块数、向量索引状态、最近索引时间、向量模型与索引结构，并提供原件下载入口（凭 `fileKey` 走文件服务）。
+- 文档 `indexStatus` 不是 `READY` 时提示「向量索引未就绪」，不按错误处理；`FAILED` 时额外展示服务端 `lastError` 摘要。
+- 检索测试只传查询词与可选分类，`topK` 与 `minSimilarity` 取服务端默认值；命中片段展示标题、分类、章节/块序号（`chunkIndex` 从 0 开始，页面显示为「第 N 块」）、片段正文、相似度与向量写入时间。
+- 是否无结果以服务端返回的 `hits` 是否为空为准，前端不做二次过滤；空结果显示「没有命中片段」。
+- 检索接口本身不限管理角色，供对话工具与帮助中心复用；管理端详情接口由类级 `@PreAuthorize("hasAnyRole('SYSTEM_ADMIN','GENERAL_MANAGER')")` 保护，其他角色返回 403。
 
 ## 3. 配置
 

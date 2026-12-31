@@ -11,6 +11,7 @@ import com.hbue.ordering.ai.service.AiConcurrencyLimiter;
 import com.hbue.ordering.ai.service.AiConversationMemory;
 import com.hbue.ordering.ai.service.AiInputGuard;
 import com.hbue.ordering.ai.service.AiInvocationLogService;
+import com.hbue.ordering.ai.service.AiMemoryProposalService;
 import com.hbue.ordering.ai.service.AiMessageOutboxService;
 import com.hbue.ordering.ai.service.AiToolProvider;
 import com.hbue.ordering.ai.service.AiUserMemoryService;
@@ -130,6 +131,11 @@ class AiChatServiceImplTest {
     private AiUserMemoryService userMemoryService;
 
     /**
+     * 长期记忆提议判定服务桩。默认返回 null（无提议），保证既有对话用例行为不变。
+     */
+    private AiMemoryProposalService memoryProposalService;
+
+    /**
      * 配额预留凭据。
      */
     private AiQuotaService.QuotaReservation reservation;
@@ -155,13 +161,14 @@ class AiChatServiceImplTest {
         userProfileService = mock(AiUserProfileService.class);
         when(userProfileService.resolveProfileSummary(anyLong(), any())).thenReturn("");
         userMemoryService = mock(AiUserMemoryService.class);
+        memoryProposalService = mock(AiMemoryProposalService.class);
         when(userMemoryService.recall(anyLong(), anyString())).thenReturn(List.of());
 
         chatService = new AiChatServiceImpl(
                 chatGateway, sceneConfigMapper, promptTemplateService, quotaService,
                 concurrencyLimiter, metrics, inputGuard, invocationLogService,
                 modelCatalog, conversationMemory, outboxService, toolProvider,
-                mock(AiMenuCardResolver.class), mock(AiKnowledgeSearchService.class), userProfileService, userMemoryService);
+                mock(AiMenuCardResolver.class), mock(AiKnowledgeSearchService.class), userProfileService, userMemoryService, memoryProposalService);
 
         AiSceneConfigDO sceneConfig = new AiSceneConfigDO();
         sceneConfig.setEnabled(1);
@@ -314,7 +321,7 @@ class AiChatServiceImplTest {
         when(knowledge.search("退款规则", null, null, null)).thenReturn(List.of());
         var service = new AiChatServiceImpl(chatGateway, sceneConfigMapper, promptTemplateService, quotaService,
                 concurrencyLimiter, metrics, inputGuard, invocationLogService, modelCatalog, conversationMemory,
-                outboxService, toolProvider, mock(AiMenuCardResolver.class), knowledge, userProfileService, userMemoryService);
+                outboxService, toolProvider, mock(AiMenuCardResolver.class), knowledge, userProfileService, userMemoryService, memoryProposalService);
         var response = service.chat(7L, "退款规则", "conv-1", scene.getCode());
         assertTrue(response.answer().contains("未在知识库中找到"));
         verify(quotaService).settle(helpReservation, 0);
@@ -347,7 +354,7 @@ class AiChatServiceImplTest {
                         answer("《静夜思》通常认为是李白所作。"), "ollama", "qwen2.5:1.5b"));
         var service = new AiChatServiceImpl(chatGateway, sceneConfigMapper, promptTemplateService, quotaService,
                 concurrencyLimiter, metrics, inputGuard, invocationLogService, modelCatalog, conversationMemory,
-                outboxService, toolProvider, mock(AiMenuCardResolver.class), knowledge, userProfileService, userMemoryService);
+                outboxService, toolProvider, mock(AiMenuCardResolver.class), knowledge, userProfileService, userMemoryService, memoryProposalService);
 
         AiChatResponse response = service.chat(7L, "静夜思是谁写的", "conv-1", scene.getCode());
 
@@ -384,7 +391,7 @@ class AiChatServiceImplTest {
         var service = new AiChatServiceImpl(chatGateway, sceneConfigMapper, promptTemplateService, quotaService,
                 concurrencyLimiter, metrics, inputGuard, invocationLogService, modelCatalog, conversationMemory,
                 outboxService, toolProvider, new AiMenuCardResolverImpl(source, "internal"),
-                mock(AiKnowledgeSearchService.class), userProfileService, userMemoryService);
+                mock(AiKnowledgeSearchService.class), userProfileService, userMemoryService, memoryProposalService);
         var response = service.chat(7L, "推荐菜品", "conv-1", AiScene.ASSISTANT.getCode(), "Bearer test");
         assertEquals(1, response.cards().size());
         assertEquals("新名称", response.cards().getFirst().productName());
@@ -534,7 +541,7 @@ class AiChatServiceImplTest {
                 new AiQuotaService.QuotaReservation(7L, AiScene.POETRY.getCode(), LocalDate.now(), 800));
         return new AiChatServiceImpl(chatGateway, sceneConfigMapper, promptTemplateService, quotaService,
                 concurrencyLimiter, metrics, inputGuard, invocationLogService, modelCatalog, conversationMemory,
-                outboxService, toolProvider, mock(AiMenuCardResolver.class), knowledge, userProfileService, userMemoryService);
+                outboxService, toolProvider, mock(AiMenuCardResolver.class), knowledge, userProfileService, userMemoryService, memoryProposalService);
     }
 
     /**

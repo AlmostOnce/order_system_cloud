@@ -13,6 +13,7 @@ import com.hbue.ordering.ai.service.AiPromptTemplateService;
 import com.hbue.ordering.ai.service.AiQuotaService;
 import com.hbue.ordering.ai.service.AiSearchIntentService;
 import com.hbue.ordering.ai.support.AiErrorCode;
+import com.hbue.ordering.ai.support.AiJsonObjectExtractor;
 import com.hbue.ordering.ai.support.AiMetrics;
 import com.hbue.ordering.ai.support.AiScene;
 import com.hbue.ordering.common.core.exception.BusinessException;
@@ -310,7 +311,9 @@ public class AiSearchIntentServiceImpl implements AiSearchIntentService {
         if (text == null || text.isBlank()) {
             return null;
         }
-        String json = extractJsonObject(text);
+        // 提取规则集中在共享工具类：查询理解与记忆提议判定都要从自由文本里截 JSON，
+        // 两处各写一份扫描逻辑迟早会出现口径漂移。
+        String json = AiJsonObjectExtractor.extract(text);
         if (json == null) {
             return null;
         }
@@ -391,49 +394,6 @@ public class AiSearchIntentServiceImpl implements AiSearchIntentService {
         }
         return "历史检索轮次（JSON 数组，按时间从旧到新排列）：\n" + contextJson
                 + "\n\n本轮追问原话：\n" + guardedQuery;
-    }
-
-    /**
-     * 从自由文本中截取第一个完整的 JSON 对象。
-     *
-     * <p>模型常在 JSON 前后附带解释文字或 Markdown 代码块围栏，因此不能直接整体解析。
-     * 这里按括号配对扫描并跳过字符串字面量，避免字符串里的花括号把配对关系带偏。</p>
-     *
-     * @param text 模型原始输出
-     * @return JSON 文本；找不到完整对象时返回 {@code null}
-     */
-    private String extractJsonObject(String text) {
-        int start = text.indexOf('{');
-        if (start < 0) {
-            return null;
-        }
-        int depth = 0;
-        boolean inString = false;
-        boolean escaped = false;
-        for (int i = start; i < text.length(); i++) {
-            char current = text.charAt(i);
-            if (inString) {
-                if (escaped) {
-                    escaped = false;
-                } else if (current == '\\') {
-                    escaped = true;
-                } else if (current == '"') {
-                    inString = false;
-                }
-                continue;
-            }
-            if (current == '"') {
-                inString = true;
-            } else if (current == '{') {
-                depth++;
-            } else if (current == '}') {
-                depth--;
-                if (depth == 0) {
-                    return text.substring(start, i + 1);
-                }
-            }
-        }
-        return null;
     }
 
     /**

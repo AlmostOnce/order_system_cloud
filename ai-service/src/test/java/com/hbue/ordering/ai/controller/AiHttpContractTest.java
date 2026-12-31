@@ -79,13 +79,13 @@ class AiHttpContractTest {
                 new BigDecimal("18.50"), null, "少油");
         var chat = new AiChatResponse("assistant", "123e4567-e89b-12d3-a456-426614174000",
                 "可以试试清淡套餐。", "ollama", "qwen2.5:1.5b", 2,
-                10, 5, 15, 125, 41L, List.of(card));
+                10, 5, 15, 125, 41L, List.of(card), null);
         JsonNode chatJson = mapper.readTree(mapper.writeValueAsString(ApiResponse.success(chat)));
         assertEquals("COMMON_000", chatJson.get("code").asString());
         JsonNode chatData = chatJson.get("data");
         for (String field : List.of("scene", "conversationId", "answer", "provider", "model",
                 "promptVersion", "inputTokens", "outputTokens", "totalTokens", "durationMs",
-                "invocationId", "cards")) {
+                "invocationId", "cards", "memoryProposal")) {
             assertTrue(chatData.has(field), "缺少对话响应字段 " + field);
         }
         assertEquals(41, chatData.get("invocationId").asLong());

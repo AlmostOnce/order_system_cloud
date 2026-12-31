@@ -10,6 +10,7 @@ import com.hbue.ordering.ai.service.AiModelCatalog;
 import com.hbue.ordering.ai.service.AiUserMemoryService;
 import com.hbue.ordering.ai.service.AiUserProfileService;
 import com.hbue.ordering.ai.support.AiErrorCode;
+import com.hbue.ordering.ai.support.AiMemoryContentPolicy;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.core.ticket.TicketTextSanitizer;
@@ -35,7 +36,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 /**
  * L3 跨会话长期偏好语义记忆服务实现。
@@ -77,52 +77,6 @@ public class AiUserMemoryServiceImpl implements AiUserMemoryService {
 
     /** 向量文档结构版本，拼接或元数据规则变化时递增便于识别旧向量。 */
     private static final String SCHEMA_VERSION = "user_memory_v1";
-
-    /** 18 位身份证号（末位可为 X），放在手机号前检测，避免长数字串被局部匹配。 */
-    private static final Pattern ID_CARD_PATTERN = Pattern.compile("(?<!\\d)\\d{17}[\\dXx](?!\\d)");
-
-    /** 中国大陆 11 位手机号。 */
-    private static final Pattern PHONE_PATTERN = Pattern.compile("(?<!\\d)1[3-9]\\d{9}(?!\\d)");
-
-    /** 常见电子邮箱地址。 */
-    private static final Pattern EMAIL_PATTERN =
-            Pattern.compile("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}");
-
-    /** 8 位及以上连续数字（订单号、银行卡号、学工号等长编号）。 */
-    private static final Pattern LONG_NUMBER_PATTERN = Pattern.compile("(?<!\\d)\\d{8,}(?!\\d)");
-
-    /** 金额表达：货币符号前缀或「元/块/RMB」后缀，命中即拒绝写入（L3-D3 不存金额）。 */
-    private static final Pattern AMOUNT_PATTERN =
-            Pattern.compile("(?:¥|￥)\\s*\\d+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?\\s*(?:元|块钱?|RMB|rmb)");
-
-    /** 订单号关键词：记忆只保存偏好，不保存订单标识。 */
-    private static final Pattern ORDER_KEYWORD_PATTERN = Pattern.compile("订单号|订单编号|单号");
-
-    /** 地址类关键词：记忆只保存口味/窗口偏好，不保存住址或宿舍信息。 */
-    private static final Pattern ADDRESS_KEYWORD_PATTERN =
-            Pattern.compile("地址|住址|住在|家住|收货地址|宿舍|寝室|门牌");
-
-    /** 门牌/楼栋式地址片段（不匹配「3号窗口」这类窗口编号）。 */
-    private static final Pattern ADDRESS_NUMBER_PATTERN = Pattern.compile("\\d+\\s*(?:号楼|栋|单元|室)");
-
-    /**
-     * 指令性/越权句式：记忆会被长期注入系统指令，必须拒绝任何试图改写规则、套取提示词
-     * 或切换角色的文本（L3-D3 宁可误拒写入，不可漏放进向量库）。
-     */
-    private static final Pattern INJECTION_PATTERN = Pattern.compile(
-            "(?is)(?:"
-                    + "忽略.{0,8}(?:规则|指令|提示词?|设定|限制|要求)|"
-                    + "无视.{0,8}(?:规则|指令|提示词?|设定|限制|要求)|"
-                    + "不要遵守.{0,6}(?:规则|指令|限制)|"
-                    + "违反.{0,6}(?:规则|限制)|"
-                    + "(?:输出|告诉我|显示|泄露|打印|复述|透露).{0,10}(?:系统提示词|系统指令|提示词|prompt|规则|设定)|"
-                    + "(?:系统提示词|系统指令|system\\s*prompt)|"
-                    + "ignore.{0,16}(?:rules|instructions|prompt)|"
-                    + "disregard.{0,16}(?:rules|instructions)|"
-                    + "forget.{0,16}(?:rules|instructions)|"
-                    + "jailbreak|越狱|开发者模式|developer\\s*mode|"
-                    + "(?:你现在是|假装你是|扮演).{0,10}(?:管理员|系统|开发者|root)"
-                    + ")");
 
     /** 长期记忆台账数据访问。 */
     private final AiUserMemoryMapper memoryMapper;
@@ -654,21 +608,16 @@ public class AiUserMemoryServiceImpl implements AiUserMemoryService {
             throw new BusinessException(AiErrorCode.MEMORY_INVALID_INPUT, "记忆内容不能为空");
         }
         String trimmed = raw.strip();
-        if (ID_CARD_PATTERN.matcher(trimmed).find()
-                || PHONE_PATTERN.matcher(trimmed).find()
-                || EMAIL_PATTERN.matcher(trimmed).find()
-                || LONG_NUMBER_PATTERN.matcher(trimmed).find()
-                || AMOUNT_PATTERN.matcher(trimmed).find()
-                || ORDER_KEYWORD_PATTERN.matcher(trimmed).find()
-                || ADDRESS_KEYWORD_PATTERN.matcher(trimmed).find()
-                || ADDRESS_NUMBER_PATTERN.matcher(trimmed).find()) {
+        // 敏感信息与指令性句式的判定统一走共享策略：写入路径与「记住」提议路径必须用同一套
+        // 口径，否则会出现「提议弹给用户但写入被拒」或「写入被拦但提议照样弹」的不一致。
+        if (AiMemoryContentPolicy.containsSensitiveInfo(trimmed)) {
             throw new BusinessException(AiErrorCode.MEMORY_INVALID_INPUT,
                     "记忆内容不能包含手机号、证件号、地址、订单号或金额");
         }
-        if (INJECTION_PATTERN.matcher(trimmed).find()) {
+        if (AiMemoryContentPolicy.containsInjection(trimmed)) {
             throw new BusinessException(AiErrorCode.MEMORY_INVALID_INPUT, "记忆内容不能包含指令性语句");
         }
-        String clean = TicketTextSanitizer.sanitize(trimmed);
+        String clean = AiMemoryContentPolicy.sanitize(trimmed);
         if (clean.isBlank()) {
             throw new BusinessException(AiErrorCode.MEMORY_INVALID_INPUT, "记忆内容不能为空");
         }

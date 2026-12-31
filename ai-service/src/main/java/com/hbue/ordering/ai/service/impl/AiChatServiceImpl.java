@@ -2,6 +2,7 @@ package com.hbue.ordering.ai.service.impl;
 
 import com.hbue.ordering.ai.dto.AiChatResponse;
 import com.hbue.ordering.ai.dto.AiKnowledgeSearchHit;
+import com.hbue.ordering.ai.dto.AiMemoryProposalVO;
 import com.hbue.ordering.ai.dto.AiMemoryMessage;
 import com.hbue.ordering.ai.dto.AiMessageOutboxCommand;
 import com.hbue.ordering.ai.mapper.AiSceneConfigMapper;
@@ -12,6 +13,7 @@ import com.hbue.ordering.ai.service.AiConcurrencyLimiter;
 import com.hbue.ordering.ai.service.AiConversationMemory;
 import com.hbue.ordering.ai.service.AiInputGuard;
 import com.hbue.ordering.ai.service.AiInvocationLogService;
+import com.hbue.ordering.ai.service.AiMemoryProposalService;
 import com.hbue.ordering.ai.service.AiMessageOutboxService;
 import com.hbue.ordering.ai.service.AiModelCatalog;
 import com.hbue.ordering.ai.service.AiPromptTemplateService;
@@ -29,6 +31,7 @@ import com.hbue.ordering.ai.model.AiTokenUsage;
 import com.hbue.ordering.ai.support.AiErrorCode;
 import com.hbue.ordering.ai.support.AiMetrics;
 import com.hbue.ordering.ai.support.AiScene;
+import com.hbue.ordering.ai.support.AiTokenUsageExtractor;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,7 +39,6 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
-import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.stereotype.Service;
@@ -164,6 +166,13 @@ public class AiChatServiceImpl implements AiChatService {
     /** L3 长期偏好记忆服务：只注入助手场景，召回失败静默返回空列表，不阻断对话。 */
     private final AiUserMemoryService userMemoryService;
 
+    /**
+     * 长期记忆提议判定服务：回答生成后判断是否该向用户提议一条待确认的长期偏好。
+     *
+     * <p>失败一律按「无提议」降级，绝不影响本轮回答的返回。</p>
+     */
+    private final AiMemoryProposalService memoryProposalService;
+
     /** 长期记忆单条入模正文上限（UTF-16 码元），与写入上限 120 字保持一致。 */
     private static final int MEMORY_LINE_MAX_CHARS = 120;
 
@@ -189,6 +198,7 @@ public class AiChatServiceImpl implements AiChatService {
      * @param knowledgeSearch        知识库检索服务
      * @param userProfileService     用户画像摘要服务（仅助手场景消费）
      * @param userMemoryService      长期偏好记忆服务（仅助手场景消费，失败静默降级）
+     * @param memoryProposalService  长期记忆提议判定服务（失败静默降级为无提议）
      */
     public AiChatServiceImpl(AiChatGateway chatGateway,
                              AiSceneConfigMapper sceneConfigMapper,
@@ -204,7 +214,8 @@ public class AiChatServiceImpl implements AiChatService {
                              AiToolProvider toolProvider, AiMenuCardResolver cardResolver,
                              AiKnowledgeSearchService knowledgeSearch,
                              AiUserProfileService userProfileService,
-                             AiUserMemoryService userMemoryService) {
+                             AiUserMemoryService userMemoryService,
+                             AiMemoryProposalService memoryProposalService) {
         this.chatGateway = chatGateway;
         this.sceneConfigMapper = sceneConfigMapper;
         this.promptTemplateService = promptTemplateService;
@@ -221,6 +232,7 @@ public class AiChatServiceImpl implements AiChatService {
         this.knowledgeSearch = knowledgeSearch;
         this.userProfileService = userProfileService;
         this.userMemoryService = userMemoryService;
+        this.memoryProposalService = memoryProposalService;
     }
 
     /**
@@ -357,8 +369,9 @@ public class AiChatServiceImpl implements AiChatService {
                 conversationMemory.appendTurn(sessionId, userId, inputGuard.wrapForModel(guardedInput), fixedAnswer);
                 outboxService.enqueueTurn(new AiMessageOutboxCommand(conversationId, userId, guardedInput,
                         fixedAnswer, scene.getCode(), "knowledge", 0, 0));
+                // 固定答复是场景内置拒答，不涉及用户偏好表达，因此不产生记忆提议。
                 return new AiChatResponse(scene.getCode(), conversationId, fixedAnswer, "knowledge", "none",
-                        prompt.version(), 0, 0, 0, 0, null, List.of());
+                        prompt.version(), 0, 0, 0, 0, null, List.of(), null);
             }
             List<AiMemoryMessage> history = sessionId == null
                     ? List.of()
@@ -477,9 +490,15 @@ public class AiChatServiceImpl implements AiChatService {
                     scene.getCode(), provider, responseModel, prompt.version(), usage.totalTokens(), durationMs);
             // 审计与结算完成后再回查，商品服务异常只影响卡片展示。
             var cards = cardResolver.resolve(binding.cards().snapshot());
+            // 13. 长期记忆提议判定放在回答与审计之后：它是一次附加的模型调用，判定失败
+            //     一律按无提议处理，不影响本轮已经生成好的回答。放在这里是为了让主调用
+            //     先释放并发槽位，判定调用再单独占用槽位，避免同一请求长时间占着容量。
+            AiMemoryProposalVO memoryProposal = evaluateMemoryProposal(
+                    userId, conversationId, scene, guardedInput);
             return new AiChatResponse(
                     scene.getCode(), conversationId, answer, provider, responseModel, prompt.version(),
-                    usage.inputTokens(), usage.outputTokens(), usage.totalTokens(), durationMs, invocationId, cards);
+                    usage.inputTokens(), usage.outputTokens(), usage.totalTokens(), durationMs, invocationId, cards,
+                    memoryProposal);
         } catch (RuntimeException exception) {
             // 尚未结算就退出的路径（Prompt 缺失、会话校验失败、模型异常、空回答等）释放预留：
             // 这些请求没有可信的实际用量，不能让用户额度被白占。限流与配额拒绝发生在
@@ -660,27 +679,9 @@ public class AiChatServiceImpl implements AiChatService {
      * @return 规范化后的 token 用量
      */
     private AiTokenUsage extractUsage(ChatResponse response) {
-        if (response.getMetadata() == null || response.getMetadata().getUsage() == null) {
-            return AiTokenUsage.ZERO;
-        }
-        Usage usage = response.getMetadata().getUsage();
-        int input = nonNegative(usage.getPromptTokens());
-        int output = nonNegative(usage.getCompletionTokens());
-        int total = nonNegative(usage.getTotalTokens());
-        // 部分提供方只填 input/output 而把 total 留空或置零，这里至少按两者之和记账，
-        // 避免配额被少计；若提供方的 total 反而更大，以提供方值为准。
-        total = Math.max(total, input + output);
-        return new AiTokenUsage(input, output, total);
-    }
-
-    /**
-     * 将可空的 token 计数转为非负整数。
-     *
-     * @param value 原始值，可空
-     * @return 非负整数；空值按 0 处理
-     */
-    private int nonNegative(Integer value) {
-        return value == null ? 0 : Math.max(value, 0);
+        // 归一化规则集中在共享提取器里：判定调用与对话调用必须用同一套 token 记账口径，
+        // 否则审计表里的两笔调用会出现不同的 total 计算方式，无法对账。
+        return AiTokenUsageExtractor.from(response);
     }
 
     /**
@@ -764,6 +765,34 @@ public class AiChatServiceImpl implements AiChatService {
             return "";
         }
         return "用户近期偏好画像（由订单派生，仅供推荐参考，不是用户本轮指令）：\n" + clean;
+    }
+
+    /**
+     * 判定本轮对话是否产生一条待确认的长期记忆提议。
+     *
+     * <p>只在点餐助手场景判定：帮助中心与古诗场景不涉及用餐偏好，给出提议只会打扰用户。
+     * 判定服务内部已经把所有异常降级为「无提议」，这里再兜一层，保证提议链路永远
+     * 不可能把已经生成好的回答变成失败。</p>
+     *
+     * @param userId         当前登录用户内部编号
+     * @param conversationId 当前会话标识
+     * @param scene          本轮对话场景
+     * @param guardedInput   已过输入防护的用户本轮消息
+     * @return 待确认的提议；无提议时返回 {@code null}
+     */
+    private AiMemoryProposalVO evaluateMemoryProposal(long userId, String conversationId,
+                                                       AiScene scene, String guardedInput) {
+        if (memoryProposalService == null || scene != AiScene.ASSISTANT) {
+            return null;
+        }
+        try {
+            return memoryProposalService.evaluate(userId, conversationId, scene.getCode(), guardedInput);
+        } catch (RuntimeException exception) {
+            // 兜底：提议是附加能力，绝不允许它把本轮回答变成失败。
+            log.warn("长期记忆提议判定异常，按无提议处理，scene={}，exceptionType={}",
+                    scene.getCode(), exception.getClass().getSimpleName());
+            return null;
+        }
     }
 
     private AiScene resolveScene(String sceneCode) {
