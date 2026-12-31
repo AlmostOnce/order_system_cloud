@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 USE product_db;
 
 -- 窗口简介与窗口内展示排序。存量窗口默认排序为 0，相同排序按窗口 ID 升序。

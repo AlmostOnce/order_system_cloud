@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- 单次执行；先备份orders和order_items，新增退款表及计数不改变历史订单金额/状态。
 USE order_db;
 ALTER TABLE orders

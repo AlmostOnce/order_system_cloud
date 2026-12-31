@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- 菜品目录事务 outbox：与商品表处于同一 MySQL 事务，确保提交后可重试发布索引刷新事件。
 USE product_db;
 

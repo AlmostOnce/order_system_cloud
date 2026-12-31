@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- 执行前备份product_db.dining_windows并确认尚未存在image_file_keys；本脚本只执行一次。
 -- 保留原封面列兼容首页与搜索，文件内容仍由文件服务管理，业务库仅保存有序文件键。
 USE product_db;

@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- order_db 追加 Seata AT 回滚日志表。
 -- 下单链路的全局事务（order × stock）在 order_db 上同样需要 undo_log 支撑本地分支回滚。
 -- 本脚本幂等，可重复执行。

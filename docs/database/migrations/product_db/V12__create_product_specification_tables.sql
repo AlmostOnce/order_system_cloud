@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- 商品规格迁移：只新增表，不改写商品记录；执行前确认目标为开发环境 product_db。
 -- IF NOT EXISTS 可避免重复建表，但不能修复同名异构表；重复执行前必须核验实际结构。
 USE product_db;

@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 USE user_db;
 
 -- 用户数据范围授权表。

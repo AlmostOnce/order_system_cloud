@@ -16,13 +16,8 @@ CREATE DATABASE IF NOT EXISTS ai_db
     DEFAULT CHARACTER SET utf8mb4
     COLLATE utf8mb4_unicode_ci;
 
--- 开发环境最小服务账号：只授予 ai_db 的 DML 权限，DDL 仍由迁移管理员执行。
--- 这与其它业务服务的建号方式一致；生产环境必须覆盖开发密码。
--- 注意 CREATE USER IF NOT EXISTS 不会更新已存在账号的密码；如轮换密码需另行
--- ALTER USER 'ai_service'@'%' IDENTIFIED BY '<新密码>'。
-CREATE USER IF NOT EXISTS 'ai_service'@'%' IDENTIFIED BY 'ai_password_dev_2026';
-GRANT SELECT, INSERT, UPDATE, DELETE ON ai_db.* TO 'ai_service'@'%';
-FLUSH PRIVILEGES;
+-- 服务账号由部署工具统一按 deploy.env 创建并授权；迁移脚本只负责库结构与数据，
+-- 不再硬编码账号与密码。
 
 USE ai_db;
 

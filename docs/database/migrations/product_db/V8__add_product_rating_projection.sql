@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 USE product_db;
 CREATE TABLE IF NOT EXISTS product_rating_stats
 (

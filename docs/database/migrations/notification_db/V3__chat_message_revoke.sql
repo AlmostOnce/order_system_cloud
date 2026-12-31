@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- 目标notification_db；增加可空撤回标记，不删除历史正文，可重复执行。
 SET
 @ddl = IF((SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='chat_messages' AND column_name='revoked_at')=0,

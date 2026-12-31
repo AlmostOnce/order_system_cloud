@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- 新服务专用数据库；仅由部署账号执行，不修改既有业务库。
 CREATE
 DATABASE IF NOT EXISTS comment_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

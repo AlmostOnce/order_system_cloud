@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 USE notification_db;
 -- 仅新增聊天表；执行前备份。回退应关闭聊天开关，保留消息数据，不自动DROP表。
 CREATE TABLE IF NOT EXISTS chat_conversations

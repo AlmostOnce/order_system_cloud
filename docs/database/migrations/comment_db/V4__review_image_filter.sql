@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- 图片筛选投影：Mongo正文仍是图片引用来源，MySQL标记用于先筛选再分页。
 -- comments的NULL表示尚未回填，不能冒充无图；须配合tools/migrate-review-image-filter.py执行历史回填。
 USE comment_db;

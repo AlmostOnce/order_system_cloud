@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 USE notification_db;
 SET NAMES utf8mb4;
 

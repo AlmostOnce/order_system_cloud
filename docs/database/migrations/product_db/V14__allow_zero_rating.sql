@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- 菜品评分投影允许"零评价"状态。
 -- 评论服务删除某菜品的最后一条评价时，会推送 review_count=0、score_total=0 的全量快照，
 -- 原有 ck_product_rating 要求 review_count>0，会把合法的清零事件拒掉，

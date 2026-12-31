@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- 单次执行，先备份balance_records并核查字段未存在；新增可空列不改变历史流水。
 USE user_db;
 ALTER TABLE balance_records

@@ -1,6 +1,9 @@
+SET NAMES utf8mb4;
 -- 首页推荐独立读模型。只保存推荐服务自己的投影，不跨库读写订单、用户或商品事实表。
+-- 排序规则统一为 utf8mb4_unicode_ci，与其它业务库及部署脚本的建库语句保持一致
+-- （此前误用 utf8mb4_0900_ai_ci，会与库默认排序规则不一致，影响中文比较与跨表 JOIN）。
 CREATE
-DATABASE IF NOT EXISTS recommendation_db CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+DATABASE IF NOT EXISTS recommendation_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE recommendation_db;
 
 CREATE TABLE IF NOT EXISTS recommendation_order_snapshots
@@ -58,7 +61,7 @@ CREATE TABLE IF NOT EXISTS recommendation_order_snapshots
     DESC,
     order_id
 )
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE =utf8mb4_0900_ai_ci COMMENT='当前用户订单推荐快照';
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE =utf8mb4_unicode_ci COMMENT='当前用户订单推荐快照';
 
 CREATE TABLE IF NOT EXISTS recommendation_order_items
 (
@@ -105,7 +108,7 @@ CREATE TABLE IF NOT EXISTS recommendation_order_items
 (
     product_id
 )
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE =utf8mb4_0900_ai_ci COMMENT='订单菜品及规格级推荐事实投影';
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE =utf8mb4_unicode_ci COMMENT='订单菜品及规格级推荐事实投影';
 
 CREATE TABLE IF NOT EXISTS recommendation_favorite_states
 (
@@ -139,7 +142,7 @@ CREATE TABLE IF NOT EXISTS recommendation_favorite_states
     active,
     target_type
 )
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE =utf8mb4_0900_ai_ci COMMENT='当前收藏状态投影';
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE =utf8mb4_unicode_ci COMMENT='当前收藏状态投影';
 
 CREATE TABLE IF NOT EXISTS recommendation_search_intents
 (
@@ -186,7 +189,7 @@ CREATE TABLE IF NOT EXISTS recommendation_search_intents
     DESC,
     intent_id
 )
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE =utf8mb4_0900_ai_ci COMMENT='短期主动搜索意图';
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE =utf8mb4_unicode_ci COMMENT='短期主动搜索意图';
 
 CREATE TABLE IF NOT EXISTS recommendation_product_features
 (
@@ -274,7 +277,7 @@ CREATE TABLE IF NOT EXISTS recommendation_product_features
     category_id,
     available
 )
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE =utf8mb4_0900_ai_ci COMMENT='推荐服务商品内容与当前展示读模型';
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE =utf8mb4_unicode_ci COMMENT='推荐服务商品内容与当前展示读模型';
 
 CREATE TABLE IF NOT EXISTS recommendation_hot_products
 (
@@ -320,15 +323,7 @@ CREATE TABLE IF NOT EXISTS recommendation_hot_products
     rank_no,
     product_id
 )
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE =utf8mb4_0900_ai_ci COMMENT='统计服务热门菜品短期投影';
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE =utf8mb4_unicode_ci COMMENT='统计服务热门菜品短期投影';
 
--- 推荐运行账号只读写本服务数据库，不授予其他业务库或全局管理权限。
-CREATE
-USER IF NOT EXISTS 'recommendation_service'@'%' IDENTIFIED BY 'recommendation_password_dev_2026';
-GRANT
-SELECT,
-INSERT
-,
-UPDATE,
-DELETE
-ON recommendation_db.* TO 'recommendation_service'@'%';
+-- 推荐运行账号由部署工具统一按 deploy.env 创建并授权；迁移脚本只负责库结构与数据，
+-- 不再硬编码账号与密码。

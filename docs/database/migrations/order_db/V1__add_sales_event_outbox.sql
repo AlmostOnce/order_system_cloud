@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- 必须在部署新的订单持久化代码前执行；没有此表时支付状态更新会回滚。
 CREATE TABLE IF NOT EXISTS sales_event_outbox
 (

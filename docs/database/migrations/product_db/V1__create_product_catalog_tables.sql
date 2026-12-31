@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 CREATE
 DATABASE IF NOT EXISTS product_db
     CHARACTER SET utf8mb4

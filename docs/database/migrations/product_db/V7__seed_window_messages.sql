@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- 仅补齐当前已有窗口的空描述，不覆盖后续商家编辑的内容。
 USE product_db;
 

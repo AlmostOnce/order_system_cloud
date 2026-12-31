@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 USE comment_db;
 
 -- 店铺评价按订单独立保存，不改变已有菜品评价。

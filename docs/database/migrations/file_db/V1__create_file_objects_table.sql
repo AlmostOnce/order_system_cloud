@@ -1,18 +1,15 @@
--- 文件服务：创建 file_db 数据库、文件对象表与数据库账号。
+SET NAMES utf8mb4;
+-- 文件服务：创建 file_db 数据库与文件对象表。
 -- 执行方式（root 权限，幂等可重复执行）：
---   wsl -- bash -c "docker exec -i order-system-cloud-mysql-1 mysql -uroot -porder_root_dev_2026 < /mnt/e/order_system_cloud/docs/database/migrations/file_db/V1__create_file_objects_table.sql"
--- 执行后需确认 file_service 账号已授权（本文件末尾包含账号授权语句）。
+--   wsl -- bash -c "docker exec -i order-system-cloud-mysql-1 sh -c 'mysql -uroot -p\"$MYSQL_ROOT_PASSWORD\" --default-character-set=utf8mb4' < /mnt/e/order_system_cloud/docs/database/migrations/file_db/V1__create_file_objects_table.sql"
+-- 服务账号由部署工具创建并授权（见 scripts/deploy），本文件不涉及账号。
 
 CREATE
 DATABASE IF NOT EXISTS file_db
     DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
-CREATE
-USER IF NOT EXISTS 'file_service'@'%' IDENTIFIED BY 'file_password_dev_2026';
-GRANT ALL PRIVILEGES ON file_db.* TO
-'file_service'@'%';
-FLUSH
-PRIVILEGES;
+-- 服务账号由部署工具统一按 deploy.env 创建并授权；迁移脚本只负责库结构与数据，
+-- 不再硬编码账号与密码。
 
 USE file_db;
 

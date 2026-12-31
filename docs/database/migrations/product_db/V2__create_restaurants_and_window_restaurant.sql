@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 USE product_db;
 
 -- 餐厅层级：restaurant 1 → N dining_window。

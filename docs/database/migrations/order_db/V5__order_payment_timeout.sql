@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- 在暂停旧写入并备份后执行；历史订单只补截止时间，不直接取消。
 ALTER TABLE orders
     ADD COLUMN expires_at DATETIME NULL COMMENT '创建时固定的支付截止时间';

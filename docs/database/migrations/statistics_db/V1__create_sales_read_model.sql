@@ -275,15 +275,5 @@ UPDATE statistics_db.statistics_sales_projection_meta
 SET version = GREATEST(version, (SELECT COUNT(*) FROM statistics_db.statistics_sales_events))
 WHERE projection_id = 1;
 
--- 统计库账号只需访问 statistics_db；脚本可重跑而不覆盖账号口令。
-CREATE
-USER IF NOT EXISTS 'statistics_service'@'%' IDENTIFIED BY 'statistics_password_dev_2026';
-GRANT
-SELECT,
-INSERT
-,
-UPDATE,
-DELETE
-ON statistics_db.* TO 'statistics_service'@'%';
-FLUSH
-PRIVILEGES;
+-- 服务账号由部署工具统一按 deploy.env 创建并授权；迁移脚本只负责库结构与数据，
+-- 不再硬编码账号与密码。

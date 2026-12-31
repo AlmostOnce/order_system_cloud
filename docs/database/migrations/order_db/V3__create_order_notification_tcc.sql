@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 USE order_db;
 
 -- TCC 栅栏独立于 AT 订单行；保留取消墓碑以防空回滚后 Try 悬挂。

@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- 库存事件 outbox 与消费者幂等记录；执行前备份 stock_db。
 USE stock_db;
 

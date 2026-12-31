@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- MySQL 8；不从内部主键推导用户号。保留历史 phone 列，不再参与注册、资料或登录。
 -- 已有邮箱为空的旧账号保持 NULL，可使用补发的用户号登录。
 DELIMITER

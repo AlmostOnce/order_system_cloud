@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- 仅新增索引，不改写或删除评价；通过元数据判断，允许在开发环境重复执行。
 USE comment_db;
 

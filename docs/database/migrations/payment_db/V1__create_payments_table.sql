@@ -1,7 +1,8 @@
+SET NAMES utf8mb4;
 -- 支付服务：创建 payment_db 数据库与支付单表。
 -- 执行方式（root 权限，幂等可重复执行）：
 --   wsl -- bash -c "docker exec -i order-system-cloud-mysql-1 sh -c 'mysql -uroot -p\"$MYSQL_ROOT_PASSWORD\" --default-character-set=utf8mb4' < /mnt/e/order_system_cloud/docs/database/migrations/payment_db/V1__create_payments_table.sql"
--- 执行后需确认 payment_service 账号已授权（本文件末尾包含账号授权语句）。
+-- 服务账号由部署工具创建并授权（见 scripts/deploy），本文件不涉及账号。
 
 CREATE
 DATABASE IF NOT EXISTS payment_db
@@ -100,10 +101,5 @@ CREATE TABLE IF NOT EXISTS payments
     DEFAULT CHARSET = utf8mb4
     COLLATE = utf8mb4_unicode_ci;
 
--- 支付服务数据库账号（仅授予 payment_db 权限，幂等可重复执行）。
-CREATE
-USER IF NOT EXISTS 'payment_service'@'%' IDENTIFIED BY 'payment_password_dev_2026';
-GRANT ALL PRIVILEGES ON payment_db.* TO
-'payment_service'@'%';
-FLUSH
-PRIVILEGES;
+-- 服务账号由部署工具统一按 deploy.env 创建并授权；迁移脚本只负责库结构与数据，
+-- 不再硬编码账号与密码。

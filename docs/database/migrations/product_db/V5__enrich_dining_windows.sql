@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 USE product_db;
 
 -- 档口信息补全：对照旧单体项目 order-sys-back 的 windows 表（image_url、is_open）。

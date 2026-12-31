@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 USE order_db;
 
 -- 与订单状态更新加入同一本地事务，避免状态已提交而通知事件丢失。

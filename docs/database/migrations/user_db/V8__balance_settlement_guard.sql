@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- 执行前停止旧扣款实例，备份并检查账务；不修改余额和流水。
 CREATE TABLE IF NOT EXISTS balance_settlement_guard
 (

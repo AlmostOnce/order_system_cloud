@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 USE product_db;
 
 -- 餐厅（食堂）信息补全。

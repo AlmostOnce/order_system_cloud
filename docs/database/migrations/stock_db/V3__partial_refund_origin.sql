@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- 单次执行；新增关联号供一笔订单多次按菜品回补，旧流水不变。
 USE stock_db;
 ALTER TABLE stock_flow

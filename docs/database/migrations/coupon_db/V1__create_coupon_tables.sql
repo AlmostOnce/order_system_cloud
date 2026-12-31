@@ -1,17 +1,14 @@
+SET NAMES utf8mb4;
 -- 优惠券服务独占数据库。平台券的发行与每笔实际优惠成本在此留痕。
--- 建库/授权可重复执行；本文件内表均使用 IF NOT EXISTS，重复执行不会重置券库存或用户持券。
--- 首次部署默认密码与 coupon-service application.yml、.env.example 一致；部署环境应设置独立强密码并同步调整此处。
+-- 建库可重复执行；本文件内表均使用 IF NOT EXISTS，重复执行不会重置券库存或用户持券。
+-- 服务账号由部署工具统一按 deploy.env 创建并授权，本文件不涉及账号与密码。
 
 CREATE
 DATABASE IF NOT EXISTS coupon_db
     DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
-CREATE
-USER IF NOT EXISTS 'coupon_service'@'%' IDENTIFIED BY 'coupon_password_dev_2026';
-GRANT ALL PRIVILEGES ON coupon_db.* TO
-'coupon_service'@'%';
-FLUSH
-PRIVILEGES;
+-- 服务账号由部署工具统一按 deploy.env 创建并授权；迁移脚本只负责库结构与数据，
+-- 不再硬编码账号与密码。
 
 USE coupon_db;
 

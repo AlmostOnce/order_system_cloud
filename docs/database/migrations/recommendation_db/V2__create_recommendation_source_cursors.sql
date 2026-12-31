@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- 推荐服务历史订单和收藏分批回填断点；仅保存本服务的源读取位置。
 USE recommendation_db;
 
@@ -19,7 +20,7 @@ CREATE TABLE IF NOT EXISTS recommendation_source_cursors
 (
     source_name
 )
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE =utf8mb4_0900_ai_ci COMMENT='推荐历史数据源回填断点';
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE =utf8mb4_unicode_ci COMMENT='推荐历史数据源回填断点';
 
 INSERT
 IGNORE INTO recommendation_source_cursors(source_name, cursor_value, upper_bound, completed)

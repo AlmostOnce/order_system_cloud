@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 USE notification_db;
 
 -- 新增评价评论通知后，biz_type 增加 COMMENT 与 WINDOW_REVIEW 两个取值，

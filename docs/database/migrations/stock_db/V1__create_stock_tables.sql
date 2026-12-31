@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- 库存服务数据库：库存主表、库存流水与 Seata AT 回滚日志。
 -- 本脚本幂等，可重复执行。
 
@@ -5,14 +6,8 @@ CREATE
 DATABASE IF NOT EXISTS stock_db
     DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- 库存服务专用数据库账号，仅授予 stock_db 权限。
--- 与 .env 中的 STOCK_DB_PASSWORD 保持一致。
-CREATE
-USER IF NOT EXISTS 'stock_service'@'%' IDENTIFIED BY 'stock_password_dev_2026';
-GRANT ALL PRIVILEGES ON stock_db.* TO
-'stock_service'@'%';
-FLUSH
-PRIVILEGES;
+-- 服务账号由部署工具统一按 deploy.env 的 STOCK_DB_PASSWORD 创建并授权；
+-- 迁移脚本只负责库结构与数据，不再硬编码账号与密码。
 
 USE stock_db;
 

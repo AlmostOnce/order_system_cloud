@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 USE user_db;
 
 -- 余额支付独立密码：与登录密码 password_hash 完全分离。

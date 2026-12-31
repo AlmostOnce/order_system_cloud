@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 USE notification_db;
 -- 显式声明连接字符集，保证下方中文注释按 UTF-8 解析，不受客户端默认字符集影响。
 SET NAMES utf8mb4;

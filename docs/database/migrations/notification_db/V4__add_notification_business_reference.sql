@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- 目标notification_db；为站内通知增加业务引用，支持从消息中心跳转到反馈详情。
 -- 订单通知继续使用既有 order_id；工单通知写入 biz_type='SUPPORT' 与 biz_id=公开工单标识。
 -- 通过 information_schema 判断列是否存在，脚本可重复执行。

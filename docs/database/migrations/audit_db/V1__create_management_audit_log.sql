@@ -52,16 +52,8 @@ CREATE TABLE IF NOT EXISTS management_audit_log
   COLLATE = utf8mb4_unicode_ci
   COMMENT = '管理操作审计流水，只追加不修改';
 
--- 审计库账号：只授读与追加，不给 UPDATE / DELETE / DDL。
---
--- 账号名刻意叫 audit_writer 而不是 audit_service，名字直接表明它只能写。
--- audit-service 用这个账号连接它唯一的库；它与 statistics_service 账号的
--- 授权互不相交，任一侧都无法越过自己的库。
---
--- 注意 CREATE USER IF NOT EXISTS 的语义：账号已存在时静默跳过，不会更新密码。
--- 因此改了这里的密码，对已存在的账号必须另行执行：
---   ALTER USER 'audit_writer'@'%' IDENTIFIED BY '<新密码>';
--- 否则服务连接会一直报 1045，而脚本看上去「执行成功」。
-CREATE USER IF NOT EXISTS 'audit_writer'@'%' IDENTIFIED BY 'audit_writer_dev_2026';
-GRANT INSERT, SELECT ON audit_db.* TO 'audit_writer'@'%';
-FLUSH PRIVILEGES;
+-- 审计库账号 audit_writer 由部署工具统一创建，只授读与追加（INSERT / SELECT），
+-- 不给 UPDATE / DELETE / DDL，保证写审计的进程删不掉审计记录。
+-- 账号名刻意叫 audit_writer 而不是 audit_service，名字直接表明它只能写；
+-- 它与 statistics_service 账号的授权互不相交，任一侧都无法越过自己的库。
+-- 迁移脚本不再硬编码账号与密码，授权范围见 scripts/deploy/payload/lib/config.ps1 的 audit_db 条目。
