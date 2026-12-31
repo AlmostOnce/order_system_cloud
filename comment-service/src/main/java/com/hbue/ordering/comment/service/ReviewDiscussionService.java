@@ -82,6 +82,21 @@ public interface ReviewDiscussionService {
     void hide(Long userId, List<String> roles, String id);
 
     /**
+     * 以举报处置来源屏蔽评论（仅服务间内部调用）。
+     *
+     * <p>与 {@link #hide(Long, List, String)} 的差异：角色与数据范围已由调用方
+     * user-service 在举报受理时校验，本方法不再依赖登录上下文，而是接收调用方
+     * 传入的操作者编号与举报来源（{@code REPORT:<reportId>}）用于审计留痕。
+     * 幂等规则与普通屏蔽一致：已屏蔽（status=3）直接返回成功，作者已撤回
+     * （status=2）返回冲突，不允许覆盖撤回记录。</p>
+     *
+     * @param operatorId 发起举报处置的管理员用户编号
+     * @param source     处置来源，必须为 {@code REPORT:<reportId>} 形式
+     * @param id         公开评论标识
+     */
+    void hideForReport(Long operatorId, String source, String id);
+
+    /**
      * 分页读取某条评价的顶层评论。
      *
      * @param type     评价类型

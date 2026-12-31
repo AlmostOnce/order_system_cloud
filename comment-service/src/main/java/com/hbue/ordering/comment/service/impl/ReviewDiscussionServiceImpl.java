@@ -22,6 +22,7 @@ import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.core.role.RoleCode;
 import com.hbue.ordering.common.redis.DistributedLockService;
+import com.hbue.ordering.common.web.audit.ManagementAuditLogger;
 import com.hbue.ordering.common.response.ApiResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -86,6 +87,21 @@ public class ReviewDiscussionServiceImpl implements ReviewDiscussionService {
     private static final String DEFAULT_NAME = "校园用户";
 
     /**
+     * 内部屏蔽评论写入的审计动作编码，与普通管理端屏蔽保持一致，便于统一审计检索。
+     */
+    private static final String AUDIT_ACTION_DISCUSSION_HIDE = "DISCUSSION_HIDE";
+
+    /**
+     * 审计目标类型：评论讨论。
+     */
+    private static final String AUDIT_TARGET_DISCUSSION = "DISCUSSION";
+
+    /**
+     * 举报处置来源前缀，格式固定为 {@code REPORT:<reportId>}。
+     */
+    private static final String REPORT_SOURCE_PREFIX = "REPORT:";
+
+    /**
      * 评论表读写。
      */
     private final ReviewDiscussionMapper discussions;
@@ -131,6 +147,15 @@ public class ReviewDiscussionServiceImpl implements ReviewDiscussionService {
     private final String internalToken;
 
     /**
+     * 管理操作审计记录器。
+     *
+     * <p>普通屏蔽接口由 Controller 上的 {@code @Audited} 切面采集审计；内部屏蔽接口
+     * 没有登录上下文，切面也无法通过 HTTP 注解覆盖，因此由服务层显式记录
+     * 「操作者、举报来源、被隐藏讨论」三类信息。</p>
+     */
+    private final ManagementAuditLogger auditLogger;
+
+    /**
      * 创建评论服务。
      *
      * @param discussions   评论表读写
@@ -142,12 +167,14 @@ public class ReviewDiscussionServiceImpl implements ReviewDiscussionService {
      * @param guard         限流与提交锁
      * @param notifications 通知服务客户端
      * @param internalToken 服务间共享内部令牌
+     * @param auditLogger   管理操作审计记录器
      */
     public ReviewDiscussionServiceImpl(ReviewDiscussionMapper discussions, CommentMapper comments,
                                        WindowReviewMapper windowReviews, AuthorAvatarService authors,
                                        DiscussionEligibilityService eligibility, ReviewAuthorityService authority,
                                        DiscussionGuard guard, CommentNotificationClient notifications,
-                                       @Value("${internal.scope.token:}") String internalToken) {
+                                       @Value("${internal.scope.token:}") String internalToken,
+                                       ManagementAuditLogger auditLogger) {
         this.discussions = discussions;
         this.comments = comments;
         this.windowReviews = windowReviews;
@@ -157,6 +184,7 @@ public class ReviewDiscussionServiceImpl implements ReviewDiscussionService {
         this.guard = guard;
         this.notifications = notifications;
         this.internalToken = internalToken;
+        this.auditLogger = auditLogger;
     }
 
     /**
@@ -387,6 +415,137 @@ public class ReviewDiscussionServiceImpl implements ReviewDiscussionService {
             throw new BusinessException(CommonErrorCode.CONFLICT, "该评论已变更，请刷新后重试");
         }
         log.info("管理员屏蔽评论，operatorId={}, discussionId={}, windowId={}", userId, id, row.windowId());
+    }
+
+    /**
+     * 以举报处置来源屏蔽评论（仅服务间内部调用）。
+     *
+     * <p>角色与数据范围由调用方 user-service 在受理举报时校验，本方法只负责状态迁移
+     * 与审计：已屏蔽直接幂等成功、作者已撤回返回冲突、已发布则条件更新为隐藏。
+     * 审计动作复用 {@code DISCUSSION_HIDE}，在 after 快照里记录来源与 reportId，
+     * 使审计页可直接查到「谁、因哪条举报、隐藏了哪条讨论」。</p>
+     *
+     * @param operatorId 发起举报处置的管理员用户编号
+     * @param source     处置来源，必须为 {@code REPORT:<reportId>} 形式
+     * @param id         公开评论标识
+     */
+    @Override
+    public void hideForReport(Long operatorId, String source, String id) {
+        CommentServiceImpl.requireUuid(id);
+        if (operatorId == null || operatorId <= 0) {
+            throw bad("操作者不能为空");
+        }
+        String reportId = requireReportSource(source);
+        ReviewDiscussionDO row = requireRow(id);
+
+        Map<String, Object> before = new LinkedHashMap<>();
+        before.put("status", row.status());
+        before.put("windowId", row.windowId());
+        before.put("reviewType", row.reviewType());
+        before.put("reviewId", row.reviewId());
+        before.put("source", source);
+        before.put("reportId", reportId);
+
+        // 已隐藏：重复举报处置重试时按幂等成功，不再触发 UPDATE，但仍记录一次成功审计。
+        if (row.status() == 3) {
+            auditHide(operatorId, id, before, hideAuditAfter(source, reportId, true), true, null);
+            return;
+        }
+        // 作者已撤回（status=2）不允许被举报处置覆盖为隐藏，否则会抹掉作者撤回事实。
+        if (row.status() != 1) {
+            BusinessException conflict = new BusinessException(CommonErrorCode.CONFLICT, "该评论已不可操作");
+            auditHide(operatorId, id, before, hideAuditAfter(source, reportId, false), false,
+                    conflict.getErrorCode().code());
+            throw conflict;
+        }
+        if (discussions.hide(id) != 1) {
+            // 并发场景下另一个处置先完成隐藏，回读确认后按幂等成功返回。
+            ReviewDiscussionDO latest = discussions.byId(id);
+            if (latest != null && latest.status() == 3) {
+                auditHide(operatorId, id, before, hideAuditAfter(source, reportId, true), true, null);
+                return;
+            }
+            BusinessException conflict = new BusinessException(CommonErrorCode.CONFLICT, "该评论已变更，请刷新后重试");
+            auditHide(operatorId, id, before, hideAuditAfter(source, reportId, false), false,
+                    conflict.getErrorCode().code());
+            throw conflict;
+        }
+        auditHide(operatorId, id, before, hideAuditAfter(source, reportId, false), true, null);
+        log.info("举报处置屏蔽评论，operatorId={}, discussionId={}, windowId={}, source={}",
+                operatorId, id, row.windowId(), source);
+    }
+
+    /**
+     * 校验并解析举报来源。
+     *
+     * <p>内部接口约定来源必须为 {@code REPORT:<正整数reportId>}，格式不合法直接 400，
+     * 避免脏来源写入审计后无法追溯到具体举报单。</p>
+     *
+     * @param source 调用方传入的处置来源
+     * @return 解析出的举报单编号字符串
+     */
+    private static String requireReportSource(String source) {
+        if (source == null || !source.startsWith(REPORT_SOURCE_PREFIX)) {
+            throw bad("处置来源格式不正确");
+        }
+        String reportId = source.substring(REPORT_SOURCE_PREFIX.length());
+        if (reportId.isEmpty() || reportId.length() > 19 || !reportId.chars().allMatch(Character::isDigit)) {
+            throw bad("处置来源格式不正确");
+        }
+        try {
+            if (Long.parseLong(reportId) <= 0) {
+                throw bad("处置来源格式不正确");
+            }
+        } catch (NumberFormatException exception) {
+            throw bad("处置来源格式不正确");
+        }
+        return reportId;
+    }
+
+    /**
+     * 构造屏蔽成功或失败后的审计快照。
+     *
+     * @param source        处置来源
+     * @param reportId      举报单编号
+     * @param alreadyHidden 调用时该评论是否已经处于隐藏状态
+     * @return 审计 after 快照
+     */
+    private static Map<String, Object> hideAuditAfter(String source, String reportId, boolean alreadyHidden) {
+        Map<String, Object> after = new LinkedHashMap<>();
+        after.put("status", 3);
+        after.put("source", source);
+        after.put("reportId", reportId);
+        after.put("alreadyHidden", alreadyHidden);
+        return after;
+    }
+
+    /**
+     * 写入举报处置屏蔽审计。
+     *
+     * <p>审计属于旁路，失败时只告警不阻断业务；内部调用没有认证上下文，roleCode
+     * 由记录器记为 ANONYMOUS，因此来源与 reportId 显式放在 after 快照中。</p>
+     *
+     * @param operatorId 操作者用户编号
+     * @param id         被处置讨论标识
+     * @param before     变更前快照
+     * @param after      变更后快照
+     * @param success    是否成功
+     * @param errorCode  失败错误码，成功时为 null
+     */
+    private void auditHide(Long operatorId, String id, Map<String, Object> before, Map<String, Object> after,
+                           boolean success, String errorCode) {
+        try {
+            if (errorCode == null) {
+                auditLogger.record(operatorId, AUDIT_ACTION_DISCUSSION_HIDE, AUDIT_TARGET_DISCUSSION,
+                        id, before, after, success);
+            } else {
+                auditLogger.record(operatorId, AUDIT_ACTION_DISCUSSION_HIDE, AUDIT_TARGET_DISCUSSION,
+                        id, before, after, success, errorCode);
+            }
+        } catch (RuntimeException exception) {
+            log.warn("举报处置屏蔽审计写入失败，discussionId={}, source={}",
+                    id, after == null ? null : after.get("source"), exception);
+        }
     }
 
     /**

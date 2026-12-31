@@ -2,6 +2,7 @@ package com.hbue.ordering.comment.service;
 
 import com.hbue.ordering.comment.dto.CreateCommentRequest;
 import com.hbue.ordering.comment.dto.UpdateCommentRequest;
+import com.hbue.ordering.comment.vo.AdminProductCommentPageVO;
 import com.hbue.ordering.comment.vo.CommentPageVO;
 import com.hbue.ordering.comment.vo.CommentVO;
 
@@ -11,8 +12,8 @@ import java.util.List;
  * 菜品评价的业务边界，供评论控制器调用。
  *
  * <p>查询类方法按公开范围或本人范围返回；写操作（创建、修改、删除）都在服务层做
- * 细粒度鉴权：创建要求已完成的购买事实，修改与删除要求"作者本人、系统管理员或
- * 数据范围覆盖该档口的管理角色"。</p>
+ * 细粒度鉴权：创建要求已完成的购买事实，修改与删除要求"作者本人，或数据范围覆盖
+ * 该档口的餐厅经理/总经理"。</p>
  *
  * @author order-system
  * @date 2026-10-28
@@ -60,6 +61,27 @@ public interface CommentService {
      * @return 评价分页结果
      */
     CommentPageVO page(Long userId, Long productId, String before, int limit, Integer score, Boolean hasImages);
+
+    /**
+     * 管理端按数据范围分页查询菜品评价。
+     *
+     * <p>仅餐厅经理与总经理可用，服务层再次校验角色防止绕过控制器注解。传入
+     * {@code windowId} 时必须覆盖该档口，否则 403；不传时按操作者可见档口集合过滤，
+     * 平台范围不限档口，范围内没有任何档口时直接返回空页。游标、评分与带图筛选口径
+     * 与公开列表一致；响应补全菜品与档口名称，名称查询失败降级为空名称，
+     * 但范围解析失败必须 503 fail-closed。</p>
+     *
+     * @param operatorId 当前登录操作者编号
+     * @param roles      当前登录用户的角色编码集合
+     * @param windowId   指定档口编号，可空
+     * @param cursor     游标，为空表示第一页
+     * @param limit      每页条数，1–50
+     * @param score      评分筛选，仅支持 1 或 5
+     * @param hasImages  是否只看带图
+     * @return 管理端菜品评价分页
+     */
+    AdminProductCommentPageVO adminPage(Long operatorId, List<String> roles, Long windowId, String cursor,
+                                        int limit, Integer score, Boolean hasImages);
 
     /**
      * 修改一条已发布的菜品评价。

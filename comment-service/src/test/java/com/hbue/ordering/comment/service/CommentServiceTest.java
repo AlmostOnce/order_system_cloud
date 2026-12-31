@@ -30,7 +30,8 @@ class CommentServiceTest {
     private final ManagedImageClient images = mock(ManagedImageClient.class);
     private final ObjectMapper json = JsonMapper.builder().findAndAddModules().build();
     private final CommentService service = new CommentServiceImpl(rows, writer, purchases, images, mongo, json,
-            mock(AuthorAvatarService.class), mock(ReviewAuthorityService.class), mock(ReviewDiscussionService.class));
+            mock(AuthorAvatarService.class), mock(ReviewAuthorityService.class), mock(ReviewDiscussionService.class),
+            null, "");
     private final String key = "a1111111-1111-4111-8111-111111111111";
     private final CreateCommentRequest input = new CreateCommentRequest(7L, 5L, 5, "味道很好", List.of(), List.of("好吃"), false);
 

@@ -31,24 +31,34 @@ public interface ContentReportService extends IService<ContentReportDO> {
     /**
      * 查询按累计次数倒序的举报队列。
      *
+     * <p>返回结果按受理方的角色与数据范围收敛：系统管理员看到全部类型，
+     * 总经理与食堂经理只看到评论类，且食堂经理限于本餐厅来源。</p>
+     *
      * @param status     状态过滤，可空
      * @param targetType 对象类型过滤，可空
+     * @param scope      受理方身份
      * @return 聚合后的队列
      */
-    List<ReportItemVO> list(String status, String targetType);
+    List<ReportItemVO> list(String status, String targetType, ReportOperatorScope scope);
 
     /**
      * 读取队列概览：待受理、处理中、今日处置与累计条数。
      *
+     * <p>与队列列表同口径，保证页头角标与列表行数一致。</p>
+     *
+     * @param scope 受理方身份
      * @return 概览计数
      */
-    ReportSummaryVO summary();
+    ReportSummaryVO summary(ReportOperatorScope scope);
 
     /**
-     * 按对象更新队列状态。
+     * 按对象更新队列状态，可选同时执行一次内容处置动作。
      *
-     * @param request    对象与目标状态
-     * @param operatorId 操作管理员 ID
+     * <p>处置动作先执行、状态后变更：动作失败时抛出异常，状态保持不变，
+     * 不会出现「显示已处置但内容仍然可见」的半状态。</p>
+     *
+     * @param request 对象、目标状态与可选处置动作
+     * @param scope   受理方身份
      */
-    void resolve(ResolveReportRequest request, Long operatorId);
+    void resolve(ResolveReportRequest request, ReportOperatorScope scope);
 }

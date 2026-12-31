@@ -57,6 +57,9 @@ public class CommentSecurityConfig {
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
+                        // 服务间内部接口不在网关 /api/** 路由内暴露，过滤链放行后由控制器逐个校验 X-Internal-Token；
+                        // 若不放行，举报来源反查与举报隐藏评论会被过滤链直接拦成 401，G3 处置闭环无法完成。
+                        .requestMatchers("/internal/**").permitAll()
                         .requestMatchers("/comments", "/comments/**").authenticated()
                         // 新端点需显式纳入访问规则，避免误开放其它角色或内部入口。
                         .anyRequest().denyAll())

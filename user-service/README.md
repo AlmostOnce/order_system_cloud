@@ -34,7 +34,7 @@
 | `UserFavoriteController` / `UserProfileController` / `UserAvatarController` | 收藏、资料、头像 |
 | `AccountDeletionController` | 学生注销：资格、验证码、授权、提交、撤回 |
 | `UserRoleAdministrationController` 等五个管理端控制器 | 角色、状态、数据范围、强制下线、内容处置（重置头像 / 封禁昵称）管理 |
-| `ContentReportController` / `ContentReportAdministrationController` | 学生举报评论 / 头像 / 昵称；管理员按累计次数受理举报并更新状态 |
+| `ContentReportController` / `ContentReportAdministrationController` | 学生举报评论 / 头像 / 昵称；管理员按累计次数受理举报、更新状态，并可执行隐藏评论 / 重置头像 / 重置昵称处置动作 |
 | `UserBalanceInternalController` / `BalanceRefundInternalController` | 支付扣款/关单、退款入账 |
 | `UserScopeInternalController` / `UserIdentityInternalController` / `EmailOwnershipInternalController` / `PasswordRecoveryInternalController` / `FavoriteRecommendationInternalController` / `AccountDeletionInternalController` | 数据范围、身份、邮箱所有权、密码找回、收藏增量、撤回令牌签发 |
 | `UserServiceImpl` | 注册/认证/角色/状态/资料/换邮箱/引导账号 |
@@ -43,14 +43,15 @@
 | `EmailVerificationService` / `EmailChangeAuthorizationService` / `EmailOwnershipServiceImpl` / `SmtpEmailCodeSender` | 邮箱验证码与通知邮件 |
 | `UserFavoriteServiceImpl` / `FavoriteEventOutboxPublisher` | 收藏与事件发布 |
 | `UserDataScopeServiceImpl` / `UserScopeAdministrationServiceImpl` | 范围快照缓存与授予（经商品服务校验真实存在） |
-| `ContentReportServiceImpl` | 举报去重、内容快照、累计次数聚合、通知系统管理员；通知失败回滚举报 |
+| `ContentReportServiceImpl` | 举报去重、内容快照、累计次数聚合、通知系统管理员；通知失败回滚举报；提交时固化来源归属，受理时按角色与数据范围收敛并执行处置动作 |
+| `CommentSourceClient` / `ReportOperatorScope` / `ReportResolveAction` | 评论服务内部调用（来源反查 / 隐藏讨论）、受理方身份视图（角色 + 数据范围）、处置动作枚举（2026-12-30 新增） |
 | `AccountDeletionServiceImpl` / `AccountDeletionVerificationService` / `AccountDeletionBlockerService` / `AccountDeletionScanTask` | 注销业务、验证与令牌、阻断聚合、到期扫描 |
 | `AccountDeletionAiCleanupService` / `AiAccountCleanupClient` | 注销生效前调用 ai-service 内部接口清理该用户长期记忆向量/台账与 L2 画像；失败 503 回滚重试（2026-12-25 新增） |
 | `OrderDeletionBlockerClient` / `SupportDeletionBlockerClient` | 订单/工单阻断 Feign |
 
 ## 领域模型与数据表
 
-迁移脚本：`docs/database/migrations/user_db/`（V1–V19）。`V19__create_content_report.sql` 新建举报队列表，字段 `target_id` 存对象公开标识，`target_content` 存举报时内容快照；同一举报人对同一对象只记一次，累计次数由 `COUNT(*)` 聚合。
+迁移脚本：`docs/database/migrations/user_db/`（V1–V21）。`V19__create_content_report.sql` 新建举报队列表，字段 `target_id` 存对象公开标识，`target_content` 存举报时内容快照；同一举报人对同一对象只记一次，累计次数由 `COUNT(*)` 聚合。`V21__add_content_report_source_scope.sql` 增加 `source_window_id`、`source_restaurant_id` 两列（`BIGINT UNSIGNED NULL`）与索引 `idx_content_report_source_restaurant(source_restaurant_id, target_type, status)`，用于举报来源归属固化与食堂经理的数据范围收敛；两列允许为空，历史记录与来源反查失败时留空，不阻断举报受理。
 
 ### users（用户账号表）
 
@@ -240,6 +241,16 @@
 会话治理的写操作禁止对本人执行；单设备下线经内部接口删除 auth-service 的指定 Refresh Token，
 其它设备不受影响。全量下线继续复用既有凭据版本，不另建失效逻辑。
 
+举报受理（2026-12-30 起部分角色可受理）：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/moderation/reports` | 举报队列，按被举报次数倒序；按受理角色的类型与数据范围收敛 |
+| GET | `/moderation/reports/summary` | 队列概览：待受理、处理中、今日处置与累计条数 |
+| PATCH | `/moderation/reports/status` | 更新某对象举报状态；可选携带 `action` 执行内容处置 |
+
+受理角色为 `SYSTEM_ADMIN` / `GENERAL_MANAGER` / `RESTAURANT_MANAGER`；头像、昵称类举报与图片黑名单仍只由系统管理员处置。
+
 内部接口（`/internal/**`，共享令牌）：余额扣款/关闭、退款入账、数据范围、身份、头像、注册与绑定验证、密码找回、收藏增量、撤回令牌签发。
 
 ## 消息、异步与缓存设计
@@ -312,6 +323,15 @@
 - 状态批量单次最多 100 个 ID；分页 limit 默认 20、最大 50，游标必须为正数；非法类型、非正 ID、空批量、非法游标统一参数错误，不执行无界查询。
 - 新增/取消幂等：upsert 重复成功、删除不存在记录按成功返回。
 - 首期明确不做：收藏分类、排序、浏览历史、热门收藏、推荐位、分享与管理端。
+
+### 举报受理与处置
+
+- **角色分工**：系统管理员受理全部类型（评论 / 头像 / 昵称）；总经理受理全平台的评论类举报；食堂经理只受理来源属于本餐厅（或本档口）的评论类举报。头像与昵称属账号级内容，处置权只在系统管理员，不向经理开放。
+- **来源归属固化**：学生提交评论类举报时，经 comment-service 内部接口反查该讨论所属评价的档口与餐厅，写入 `source_window_id` / `source_restaurant_id`；反查失败或评论服务不可用时按来源留空保存，**不阻断举报受理**，该条记录因此不向食堂经理开放。头像与昵称类举报不指向具体档口，来源字段保持为空。
+- **范围双重判定**：角色决定能执行哪种动作，数据范围决定能操作哪些对象。列表、摘要与受理接口三者按同一口径收敛，受理接口会按该对象最新一条举报快照复核范围，绕过列表直接构造请求同样被拒（403）。
+- **动作先执行、状态后置**：隐藏评论、重置头像、重置昵称在状态变更之前执行，动作失败抛异常回滚，不会出现「显示已处置但内容仍可见」的半状态。隐藏评论调用 comment-service 内部接口并以 `REPORT:<reportId>` 标注来源，由评论服务写自己的审计。
+- **动作与类型强绑定**：隐藏评论只针对评论类举报；重置头像 / 重置昵称只针对对应类型，且只允许系统管理员。不匹配返回 400，越权返回 403，未知动作返回 400 且不静默忽略。
+- **幂等与失败语义**：评论服务对已隐藏的讨论按幂等成功返回，作者已撤回的讨论返回冲突；评论服务不可用时用户服务返回 `COMMON_503`「隐藏评论失败，请稍后重试」。
 
 ### 角色与数据范围硬约束
 

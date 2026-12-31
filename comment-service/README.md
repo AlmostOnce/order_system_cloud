@@ -1,6 +1,6 @@
 # comment-service 评价服务
 
-> 已完成订单的「菜品评价」与「窗口评价」服务：评价元数据与评分聚合存 MySQL（`comment_db`），评价正文/图片/标签存 MongoDB；评分变更经本地消息表发布事件供商品服务投影。默认端口 `9105`。无删除功能，无商家回复功能。
+> 已完成订单的「菜品评价」与「窗口评价」服务：评价元数据与评分聚合存 MySQL（`comment_db`），评价正文/图片/标签存 MongoDB；评分变更经本地消息表发布事件供商品服务投影。默认端口 `9105`。支持作者或授权经理软删除评价、评价自由讨论与商家官方回复；管理端按数据范围查询菜品评价。
 
 ## 模块定位与职责边界
 
@@ -27,7 +27,10 @@
 
 | 类 | 职责 |
 |---|---|
-| `CommentServiceImpl` | 菜品评价核心：幂等、跨库两阶段、分页、评分汇总 |
+| `CommentServiceImpl` | 菜品评价核心：幂等、跨库两阶段、公开/管理端分页、评分汇总 |
+| `ReviewAuthorityServiceImpl` | 评价改删鉴权：作者本人或覆盖档口范围的餐厅经理/总经理；管理端列表范围解析 |
+| `ReviewDiscussionController` / `ReviewDiscussionServiceImpl` | 评价自由讨论、商家官方回复、按档口范围隐藏讨论 |
+| `CommentModerationInternalController` | 举报处置内部接口（2026-12-30 新增）：按讨论反查所属评价的窗口 / 餐厅、以举报处置来源隐藏讨论；仅服务间调用 |
 | `CommentMetadataWriterImpl` | MySQL 元数据 + 评分累加 + Outbox 同事务提交 |
 | `PurchaseVerifierImpl` | 经订单服务校验订单已完成、本人、含该菜品，返回窗口 ID |
 | `WindowReviewServiceImpl` | 窗口评价（单库事务） |
@@ -165,6 +168,22 @@ MongoDB 集合 `comments`：`_id` 与 MySQL `comment_id` 一致；正文、图�
 | GET | `/comments/ratings/batch?kind=&ids=` | 公开 | 批量评分（≤100） |
 | POST | `/comments/window-reviews` | CUSTOMER | 创建窗口评价（幂等键必需） |
 | GET | `/comments/window-reviews/me`、`/windows/{windowId}`、`.../rating`、`.../summary` | 见路径 | 窗口评价查询与均分 |
+| GET | `/comments/admin/products` | RESTAURANT_MANAGER、GENERAL_MANAGER | 管理端菜品评价分页；可按 `windowId`、`score`、`hasImages` 筛选，返回菜品与档口名称 |
+| PUT / DELETE | `/comments/{commentId}` | CUSTOMER（作者本人）、RESTAURANT_MANAGER、GENERAL_MANAGER | 修改/软删除菜品评价；店主与系统管理员直接调用 403 |
+| PUT / DELETE | `/comments/window-reviews/{reviewId}` | CUSTOMER（作者本人）、RESTAURANT_MANAGER、GENERAL_MANAGER | 修改/软删除窗口评价；删除后评分与汇总同步更新 |
+| GET/POST | `/comments/{commentId}/discussions`、`/comments/window-reviews/{reviewId}/discussions` | 登录用户（见讨论服务） | 分别读取菜品评价与窗口评价的顶层讨论、发表评论或商家官方回复 |
+| POST | `/comments/discussions/{discussionId}/hide` | STALL_MANAGER、RESTAURANT_MANAGER、GENERAL_MANAGER | 按档口范围隐藏讨论；店主保留该客服能力 |
+| GET | `/internal/comments/discussions/{discussionId}/source` | 内部共享令牌 | 按讨论反查所属评价的窗口与餐厅，供 user-service 固化举报来源归属；网关不路由 |
+| POST | `/internal/comments/discussions/{discussionId}/hide` | 内部共享令牌 | 以举报处置来源（`REPORT:<reportId>`）隐藏讨论，由 user-service 受理举报时调用；网关不路由 |
+
+### 举报处置内部接口
+
+举报受理归属 user-service（队列、状态、角色与数据范围），评论正文与隐藏状态归属本服务，因此提供两个内部能力：
+
+- **来源反查**：`GET /internal/comments/discussions/{discussionId}/source` 返回 `{windowId, restaurantId}`。讨论行写入时冗余了评价所属窗口，餐厅归属必须由商品服务权威映射换算。讨论不存在返回 404；窗口缺失、商品服务不可用或返回非成功响应统一返回 503，让调用方把来源记为空而不是写入错误的餐厅。
+- **举报隐藏**：`POST /internal/comments/discussions/{discussionId}/hide`，请求体 `{source, operatorId}`，`source` 固定为 `REPORT:<reportId>`。已隐藏的讨论按幂等成功返回，作者已撤回的讨论返回冲突；任何失败都通过异常向上返回，由 user-service 回滚举报状态变更。
+
+两个接口都不在网关 `/api/**` 路由内，外部不可达，仍校验 `X-Internal-Token` 防止内网横向调用。角色与数据范围由用户服务受理侧校验并在审计中留痕，本服务只做凭据校验、参数校验与归属查询。
 
 ## 消息、异步与缓存设计
 
@@ -211,9 +230,10 @@ JWT 验签 + jti 黑名单（黑名单不可确认拒绝）；用户 ID 取自 J
 
 ## 已知限制与未验证项
 
-- 无评价删除、无商家回复、无追评。
+- 评价删除为软删除，无恢复入口；不支持追评。
 - 评分均分只保留两位小数，无评分分布直方图。
 - 跨库提交的最终一致依赖定时对账，极端情况下正文可见性有分钟级延迟。
+- 管理端菜品评价列表仅对餐厅经理与总经理开放；店主只保留窗口评价查看、讨论回复与隐藏能力。
 
 ## 关联文档
 

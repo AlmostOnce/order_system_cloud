@@ -55,6 +55,24 @@ public class ContentReportDO {
     @TableField("target_user_name")
     private String targetUserName;
 
+    /**
+     * 来源讨论所属档口 ID，仅评论类举报在提交时反查写入。
+     *
+     * <p>举报受理按数据范围收敛：食堂经理只能看到并处置来源属于本餐厅的举报。
+     * 反查失败、非评论类举报与历史数据保持空值，空值不向食堂经理开放。</p>
+     */
+    @TableField("source_window_id")
+    private Long sourceWindowId;
+
+    /**
+     * 来源档口所属餐厅 ID，仅评论类举报在提交时反查写入。
+     *
+     * <p>与 {@link #sourceWindowId} 同源写入，由商品服务把档口换算成餐厅后回传，
+     * 空值含义与档口字段一致。</p>
+     */
+    @TableField("source_restaurant_id")
+    private Long sourceRestaurantId;
+
     /** 举报类型，取 {@link ReportType} 名称。 */
     @TableField("report_type")
     private String reportType;

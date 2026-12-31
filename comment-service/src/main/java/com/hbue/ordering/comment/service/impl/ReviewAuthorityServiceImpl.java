@@ -27,22 +27,19 @@ import java.util.Set;
 /**
  * 评价修改与删除的鉴权实现。
  *
- * <p>判定顺序固定为：作者本人 → 餐厅经理与档口负责人的数据范围。
- * 先判作者是为了让本人在自身角色缺失时仍能管理自己的评价；随后只对受限管理角色做范围判定。</p>
+ * <p>判定顺序固定为：作者本人 → 总经理/餐厅经理的数据范围。
+ * 先判作者是为了让本人在自身角色缺失时仍能管理自己的评价；随后只对经理角色做范围判定。
+ * 按 2026-12-30 确认的口径，店主与系统管理员不参与评价改删，传入这些角色会落到
+ * "只能操作自己发布的评价"的拒绝路径；店主仍保留评价回复与讨论隐藏能力，
+ * 那两条路径不经过本鉴权类（回复不校验档口范围，隐藏由讨论服务逐档口校验）。</p>
  *
- * <p>系统管理员自 2026-12-04 起、总经理自 2026-12-05 起相继退出评价改删：
- * 两者既不能改删评价，也不在此保留放行分支，传入这些角色会落到
- * "只能操作自己发布的评价"的拒绝路径。总经理仍保留评价回复与讨论隐藏能力，
- * 但那两条路径不经过本鉴权类（回复不校验档口范围，隐藏由讨论服务逐档口校验）。</p>
- *
- * <p>只有餐厅经理与档口负责人需要继续把"档口编号"换算为"所属餐厅"来判定覆盖关系。</p>
+ * <p>总经理的数据范围为平台级（{@code platform=true}），覆盖全部档口；餐厅经理的范围是
+ * 餐厅编号，评价只保存档口编号，因此只有餐厅经理需要再向商品服务查询档口归属。
+ * 只有确实存在餐厅范围时才发起这次查询，避免给直接授权档口或平台范围的管理员增加无谓调用。</p>
  *
  * <p>数据范围以用户服务为唯一事实来源，结果缓存到 Redis（键 {@code authz:user-scope:{userId}}，
  * 与订单、商品服务共用同一份缓存，撤销范围时由用户服务主动删除）。缓存读取失败回源查询，
  * 缓存写入失败不影响本次判定。</p>
- *
- * <p>餐厅经理的范围是餐厅编号，评价只保存档口编号，因此需要再向商品服务查询档口归属。
- * 只有确实存在餐厅范围时才发起这次查询，避免给直接授权档口的管理员增加无谓调用。</p>
  *
  * <p>失败语义：无权限返回 403（评价是公开资源，不需要用 404 隐藏存在性）；
  * 范围或档口归属无法确认时返回 503，绝不因为依赖不可用而降级放行。</p>
@@ -119,14 +116,59 @@ public class ReviewAuthorityServiceImpl implements ReviewAuthorityService {
         if (operatorId.equals(ownerId)) {
             return;
         }
-        // 总经理与系统管理员已退出评价改删，不再有按角色直接放行的分支；
-        // 只有餐厅经理、档口负责人继续按档口范围判定，其他角色到这里即越权。
+        // 只有总经理与餐厅经理属于评价改删管理角色；店主、系统管理员与其他角色到这里即越权。
+        // 总经理的平台范围与餐厅经理的餐厅范围统一交给 coversWindow 判定，避免角色分支绕过范围事实。
         if (!hasAnyManagerRole(roles)) {
             throw forbidden("只能操作自己发布的评价");
         }
         if (!coversWindow(operatorId, windowId)) {
             throw forbidden("没有管理该档口评价的权限");
         }
+    }
+
+    /**
+     * 校验角色是否属于评价管理角色（餐厅经理或总经理）。
+     *
+     * <p>服务层与控制器注解双重把关：即使绕过控制器直接调用服务，店主、系统管理员
+     * 与普通学生也无法通过评价管理列表或改删入口。</p>
+     *
+     * @param roles 当前登录用户的角色编码集合，可空
+     */
+    @Override
+    public void requireManagerRole(List<String> roles) {
+        if (!hasAnyManagerRole(roles)) {
+            throw forbidden("没有管理评价的权限");
+        }
+    }
+
+    /**
+     * 解析操作者可见的档口范围。
+     *
+     * <p>平台范围直接返回不限档口；餐厅范围必须经商品服务展开为下属档口，与直接档口
+     * 授权合并。范围读取失败或展开失败时抛出 503，绝不降级放行。</p>
+     *
+     * @param operatorId 当前登录用户编号
+     * @return 可见档口范围
+     */
+    @Override
+    public VisibleWindowScope resolveVisibleWindows(Long operatorId) {
+        if (operatorId == null || operatorId <= 0) {
+            throw new BusinessException(CommonErrorCode.UNAUTHORIZED, "请先登录");
+        }
+        UserScopeSnapshot scopes = loadScopes(operatorId);
+        if (scopes.isPlatformScope()) {
+            return new VisibleWindowScope(true, Collections.emptySet());
+        }
+        Set<Long> windows = new LinkedHashSet<>();
+        for (Long windowId : scopes.getWindowIds()) {
+            if (windowId != null && windowId > 0) {
+                windows.add(windowId);
+            }
+        }
+        if (!scopes.getRestaurantIds().isEmpty()) {
+            windows.addAll(expandRestaurantWindows(scopes.getRestaurantIds()));
+        }
+        return new VisibleWindowScope(false, windows);
     }
 
     /**
@@ -185,6 +227,51 @@ public class ReviewAuthorityServiceImpl implements ReviewAuthorityService {
         }
         writeCache(cacheKey, response.getData());
         return toSnapshot(response.getData(), userId);
+    }
+
+    /**
+     * 把餐厅范围展开为下属档口编号集合。
+     *
+     * <p>餐厅经理的数据范围只保存餐厅编号，评价表按档口编号存储；展开依赖商品服务
+     * {@code /internal/windows/ids}。远程失败、响应异常或未配置内部凭据时均按 503
+     * fail-closed 处理，不能当作空集合返回，否则用户会看到“范围内没有评价”的假象，
+     * 更严重的是可能把错误态误判为全平台。</p>
+     *
+     * @param restaurantIds 餐厅编号集合，调用方保证非空
+     * @return 下属档口编号列表；餐厅暂无档口时返回空列表
+     */
+    private Set<Long> expandRestaurantWindows(Set<Long> restaurantIds) {
+        // 先过滤非法编号，避免 List.copyOf 遇到 null 直接抛空指针并掩盖真实范围事实。
+        List<Long> validIds = restaurantIds == null ? List.of() : restaurantIds.stream()
+                .filter(id -> id != null && id > 0)
+                .distinct()
+                .toList();
+        if (validIds.isEmpty()) {
+            return Collections.emptySet();
+        }
+        if (internalToken == null || internalToken.isBlank()) {
+            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "内部调用凭据未配置");
+        }
+        ApiResponse<List<Long>> response;
+        try {
+            response = windowClient.getWindowIdsByRestaurants(validIds, internalToken);
+        } catch (RuntimeException exception) {
+            log.warn("展开餐厅档口范围失败，restaurantIds={}", restaurantIds);
+            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "无法确认餐厅档口范围，请稍后重试");
+        }
+        if (response == null || !CommonErrorCode.SUCCESS.code().equals(response.getCode())) {
+            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "无法确认餐厅档口范围，请稍后重试");
+        }
+        // 只保留正整数档口编号，防止异常响应写入 IN 条件。
+        Set<Long> windows = new LinkedHashSet<>();
+        if (response.getData() != null) {
+            for (Long windowId : response.getData()) {
+                if (windowId != null && windowId > 0) {
+                    windows.add(windowId);
+                }
+            }
+        }
+        return windows;
     }
 
     /**
@@ -282,17 +369,18 @@ public class ReviewAuthorityServiceImpl implements ReviewAuthorityService {
     }
 
     /**
-     * 判断是否持有需要按范围判定的管理角色。
+     * 判断是否持有可管理他人评价的经理角色。
      *
-     * <p>只包含餐厅经理与档口负责人：普通学生、总经理与系统管理员命中该分支说明在操作他人评价，
-     * 都按越权拒绝。</p>
+     * <p>按 2026-12-30 口径只包含餐厅经理与总经理：总经理由平台范围覆盖全部档口，
+     * 餐厅经理按餐厅范围覆盖下属档口。普通学生、店主与系统管理员命中该分支说明在操作他人评价，
+     * 都按越权拒绝；店主仍可通过讨论隐藏接口处理违规讨论，但不能再改删评价。</p>
      *
      * @param roles 角色编码集合，可空
-     * @return 持有任一受限管理角色时返回 true
+     * @return 持有任一经理角色时返回 true
      */
     private boolean hasAnyManagerRole(List<String> roles) {
         return hasRole(roles, RoleCode.RESTAURANT_MANAGER)
-                || hasRole(roles, RoleCode.STALL_MANAGER);
+                || hasRole(roles, RoleCode.GENERAL_MANAGER);
     }
 
     /**

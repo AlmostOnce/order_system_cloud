@@ -2,6 +2,7 @@ package com.hbue.ordering.comment.service.impl;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
+import com.hbue.ordering.comment.client.CommentWindowClient;
 import com.hbue.ordering.comment.dto.CreateCommentRequest;
 import com.hbue.ordering.comment.dto.UpdateCommentRequest;
 import com.hbue.ordering.comment.mapper.CommentMapper;
@@ -15,6 +16,8 @@ import com.hbue.ordering.comment.service.PurchaseVerifier;
 import com.hbue.ordering.comment.service.ReviewAuthorityService;
 import com.hbue.ordering.comment.service.ReviewDiscussionService;
 import com.hbue.ordering.comment.model.ReviewType;
+import com.hbue.ordering.comment.vo.AdminProductCommentPageVO;
+import com.hbue.ordering.comment.vo.AdminProductCommentVO;
 import com.hbue.ordering.comment.vo.CommentPageVO;
 import com.hbue.ordering.comment.vo.CommentVO;
 import com.hbue.ordering.comment.api.error.CommentErrorCode;
@@ -24,6 +27,7 @@ import com.hbue.ordering.common.web.media.FileReferences;
 import com.hbue.ordering.common.web.media.ManagedImageClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
@@ -101,6 +105,16 @@ public class CommentServiceImpl implements CommentService {
     private final ReviewDiscussionService discussions;
 
     /**
+     * 商品服务内部客户端，用于把餐厅范围展开为档口并补全展示名称。
+     */
+    private final CommentWindowClient windows;
+
+    /**
+     * 服务间共享内部令牌；为空时范围展开按 503 拒绝，名称补全降级为空映射。
+     */
+    private final String internalToken;
+
+    /**
      * 无评论时的空汇总，避免每次新建对象。
      */
     private static final ReviewDiscussionService.DiscussionSummary EMPTY_DISCUSSION =
@@ -109,20 +123,23 @@ public class CommentServiceImpl implements CommentService {
     /**
      * 创建评价服务。
      *
-     * @param rows        评价主表读写
-     * @param writer      评价元数据写入
-     * @param purchases   消费资格校验
-     * @param images      图片归属校验
-     * @param contents    正文内容库访问
-     * @param json        JSON 编解码器
-     * @param authors     作者头像批量解析
-     * @param authority   修改与删除的操作者鉴权
-     * @param discussions 自由评论区服务
+     * @param rows         评价主表读写
+     * @param writer       评价元数据写入
+     * @param purchases    消费资格校验
+     * @param images       图片归属校验
+     * @param contents     正文内容库访问
+     * @param json         JSON 编解码器
+     * @param authors      作者头像批量解析
+     * @param authority    修改与删除的操作者鉴权
+     * @param discussions  自由评论区服务
+     * @param windows      商品服务内部客户端
+     * @param internalToken 服务间共享内部令牌
      */
     public CommentServiceImpl(CommentMapper rows, CommentMetadataWriter writer, PurchaseVerifier purchases,
                               ManagedImageClient images, CommentContentRepository contents, ObjectMapper json,
                               AuthorAvatarService authors, ReviewAuthorityService authority,
-                              ReviewDiscussionService discussions) {
+                              ReviewDiscussionService discussions, CommentWindowClient windows,
+                              @Value("${internal.scope.token:}") String internalToken) {
         this.rows = rows;
         this.writer = writer;
         this.purchases = purchases;
@@ -132,6 +149,8 @@ public class CommentServiceImpl implements CommentService {
         this.authors = authors;
         this.authority = authority;
         this.discussions = discussions;
+        this.windows = windows;
+        this.internalToken = internalToken;
     }
 
     public CommentVO create(Long userId, String authorName, String bearer, String key, CreateCommentRequest input) {
@@ -233,6 +252,180 @@ public class CommentServiceImpl implements CommentService {
                     summaries.getOrDefault(row.commentId(), EMPTY_DISCUSSION)));
         }
         return new CommentPageVO(items, more ? items.getLast().commentId() : null, more);
+    }
+
+    /**
+     * 管理端按数据范围分页查询菜品评价。
+     *
+     * <p>执行顺序刻意固定为：角色门禁 → 参数与筛选校验 → 范围判定 → 游标校验 →
+     * 查询并批量拼装。范围判定在任何数据库查询之前完成，跨范围请求直接 403，
+     * 不会先查库再过滤；范围依赖失败返回 503，不降级为空页或全平台。</p>
+     *
+     * <p>传入 {@code windowId} 时通过 {@link ReviewAuthorityService#coversWindow} 校验覆盖；
+     * 不传时通过 {@link ReviewAuthorityService#resolveVisibleWindows} 取可见档口集合，
+     * 非平台范围且集合为空时直接返回空页，避免生成 {@code IN ()} 或误查全表。
+     * 菜品与档口名称属于展示字段，查询失败只记告警并返回空名称，不阻断评价正文与讨论处置；
+     * 作者头像同样按既有口径批量解析、失败降级为空串。</p>
+     *
+     * @param operatorId 当前登录操作者编号
+     * @param roles      当前登录用户的角色编码集合
+     * @param windowId   指定档口编号，可空
+     * @param cursor     游标，为空表示第一页
+     * @param limit      每页条数，1–50
+     * @param score      评分筛选，仅支持 1 或 5
+     * @param hasImages  是否只看带图
+     * @return 管理端菜品评价分页
+     */
+    @Override
+    public AdminProductCommentPageVO adminPage(Long operatorId, List<String> roles, Long windowId, String cursor,
+                                               int limit, Integer score, Boolean hasImages) {
+        authority.requireManagerRole(roles);
+        if (score != null && score != 1 && score != 5) throw bad("筛选分数仅支持1星或5星");
+        if (limit < 1 || limit > 50) throw bad("分页参数不正确");
+        if (windowId != null && windowId <= 0) throw bad("分页参数不正确");
+        if (cursor != null) requireUuid(cursor);
+        Boolean imagesOnly = Boolean.TRUE.equals(hasImages) ? Boolean.TRUE : null;
+
+        Long queryWindowId = null;
+        Collection<Long> queryWindowIds = null;
+        if (windowId != null) {
+            // 指定档口时必须由操作者数据范围覆盖；失败抛 403，范围服务不可用抛 503。
+            if (!authority.coversWindow(operatorId, windowId)) {
+                throw new BusinessException(CommonErrorCode.FORBIDDEN, "没有管理该档口评价的权限");
+            }
+            queryWindowId = windowId;
+        } else {
+            ReviewAuthorityService.VisibleWindowScope scope = authority.resolveVisibleWindows(operatorId);
+            if (!scope.platform()) {
+                if (scope.windowIds().isEmpty()) {
+                    // 范围内没有档口时直接返回空页，不查库也不把空集合传进 IN 条件。
+                    return new AdminProductCommentPageVO(List.of(), null, false);
+                }
+                queryWindowIds = scope.windowIds();
+            }
+        }
+        // 游标必须仍属于当前范围与筛选；切换筛选或跨范围复用旧游标时明确提示重新加载。
+        if (cursor != null && rows.countAdminCursor(cursor, queryWindowId, queryWindowIds, score, imagesOnly) == 0) {
+            throw bad("分页游标与当前筛选不匹配，请重新加载");
+        }
+        // 与公开列表同一口径：has_images 未回填的历史记录不能在有图筛选中静默消失。
+        if (Boolean.TRUE.equals(hasImages)
+                && rows.hasUnknownImagesAdmin(queryWindowId, queryWindowIds)) {
+            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "评价图片信息待同步，请稍后重试");
+        }
+        List<CommentRowDO> found = rows.pageAdmin(queryWindowId, queryWindowIds, cursor, limit + 1, score, imagesOnly);
+        boolean more = found.size() > limit;
+        List<CommentRowDO> visible = found.stream().limit(limit).toList();
+        Map<String, CommentContentDO> contents = new HashMap<>();
+        if (!visible.isEmpty()) {
+            contents.putAll(this.contents.byIds(visible.stream().map(CommentRowDO::commentId).toList()));
+        }
+        Map<Long, String> avatars = authors.resolve(visible.stream().map(CommentRowDO::userId).toList());
+        Map<String, ReviewDiscussionService.DiscussionSummary> summaries =
+                discussions.summarize(ReviewType.COMMENT, commentIds(visible), null);
+        if (summaries == null) summaries = Map.of();
+        List<Long> windowIds = visible.stream().map(CommentRowDO::windowId)
+                .filter(Objects::nonNull).filter(id -> id > 0).distinct().toList();
+        List<Long> productIds = visible.stream().map(CommentRowDO::productId)
+                .filter(Objects::nonNull).filter(id -> id > 0).distinct().toList();
+        Map<Long, String> windowNames = loadWindowNames(windowIds);
+        Map<Long, String> productNames = loadProductNames(productIds);
+        List<AdminProductCommentVO> items = new ArrayList<>(visible.size());
+        for (CommentRowDO row : visible) {
+            CommentContentDO content = contents.get(row.commentId());
+            if (content == null) {
+                throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "评价内容暂不可用");
+            }
+            ReviewDiscussionService.DiscussionSummary summary =
+                    summaries.getOrDefault(row.commentId(), EMPTY_DISCUSSION);
+            String authorName = row.anonymous() ? maskAuthorName(row.authorName()) : row.authorName();
+            // 匿名评价不返回真实头像地址，客户端拿到空串后统一回落到默认头像。
+            String avatar = row.anonymous() ? "" : avatars.getOrDefault(row.userId(), "");
+            items.add(new AdminProductCommentVO(
+                    row.commentId(),
+                    row.productId(),
+                    productNames.get(row.productId()),
+                    row.windowId(),
+                    windowNames.get(row.windowId()),
+                    authorName,
+                    avatar,
+                    row.score(),
+                    content.body(),
+                    content.imageFileKeys().stream().map(FileReferences::url).toList(),
+                    content.tags(),
+                    row.createdAt(),
+                    summary.count(),
+                    summary.previews()));
+        }
+        return new AdminProductCommentPageVO(items, more ? items.getLast().commentId() : null, more);
+    }
+
+    /**
+     * 批量读取档口名称，按 100 个编号一批调用商品服务内部接口。
+     *
+     * <p>名称仅用于展示，单批失败只丢弃该批名称并记录告警，不影响评价正文与分页结果，
+     * 前端回退显示档口编号。</p>
+     *
+     * @param windowIds 去重后的档口编号
+     * @return 档口编号到名称的映射，失败或缺失为空
+     */
+    private Map<Long, String> loadWindowNames(List<Long> windowIds) {
+        Map<Long, String> names = new HashMap<>();
+        if (windowIds == null || windowIds.isEmpty()) return names;
+        if (internalToken == null || internalToken.isBlank()) {
+            log.warn("内部调用凭据未配置，档口名称暂不可用");
+            return names;
+        }
+        for (int start = 0; start < windowIds.size(); start += 100) {
+            List<Long> batch = windowIds.subList(start, Math.min(start + 100, windowIds.size()));
+            try {
+                var response = windows.getWindowNames(batch, internalToken);
+                if (response != null && CommonErrorCode.SUCCESS.code().equals(response.getCode())
+                        && response.getData() != null) {
+                    for (Long id : batch) {
+                        String name = response.getData().get(id);
+                        if (name != null && !name.isBlank()) names.put(id, name);
+                    }
+                }
+            } catch (RuntimeException exception) {
+                log.warn("档口名称暂不可用，windowIds={}", batch);
+            }
+        }
+        return names;
+    }
+
+    /**
+     * 批量读取菜品名称，按 100 个编号一批调用商品服务内部接口。
+     *
+     * <p>名称仅用于展示，单批失败只丢弃该批名称并记录告警，不影响评价正文与分页结果，
+     * 前端回退显示菜品编号。</p>
+     *
+     * @param productIds 去重后的菜品编号
+     * @return 菜品编号到名称的映射，失败或缺失为空
+     */
+    private Map<Long, String> loadProductNames(List<Long> productIds) {
+        Map<Long, String> names = new HashMap<>();
+        if (productIds == null || productIds.isEmpty()) return names;
+        if (internalToken == null || internalToken.isBlank()) {
+            log.warn("内部调用凭据未配置，菜品名称暂不可用");
+            return names;
+        }
+        for (int start = 0; start < productIds.size(); start += 100) {
+            List<Long> batch = productIds.subList(start, Math.min(start + 100, productIds.size()));
+            try {
+                var response = windows.getProductNames(batch, internalToken);
+                if (response != null && CommonErrorCode.SUCCESS.code().equals(response.getCode())
+                        && response.getData() != null) {
+                    for (Long id : batch) {
+                        String name = response.getData().get(id);
+                        if (name != null && !name.isBlank()) names.put(id, name);
+                    }
+                }
+            } catch (RuntimeException exception) {
+                log.warn("菜品名称暂不可用，productIds={}", batch);
+            }
+        }
+        return names;
     }
 
     /**

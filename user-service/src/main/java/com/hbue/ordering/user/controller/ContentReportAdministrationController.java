@@ -4,6 +4,7 @@ import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.common.web.audit.Audited;
 import com.hbue.ordering.user.dto.request.ResolveReportRequest;
 import com.hbue.ordering.user.service.ContentReportService;
+import com.hbue.ordering.user.service.ReportOperatorScope;
 import com.hbue.ordering.user.vo.ReportItemVO;
 import com.hbue.ordering.user.vo.ReportSummaryVO;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -22,10 +23,15 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * 系统管理员举报受理队列。
+ * 举报受理队列。
  *
  * <p>独立前缀 {@code /moderation/reports}，避免与 {@code /users/{userUuid}} 的路径参数混淆。
  * 列表按被举报次数倒序；状态更新按对象整体生效，不逐条改明细。</p>
+ *
+ * <p>受理角色按 2026-12-30 决策 D3 分层：系统管理员受理全部类型，
+ * 总经理受理全平台的评论类举报，食堂经理只受理来源属于本餐厅的评论类举报；
+ * 头像、昵称类举报仍只由系统管理员处置。角色只决定「能做什么」，
+ * 可见范围由数据范围快照决定，两者必须同时成立。</p>
  *
  * @author order-system
  * @date 2026-12-03
@@ -34,7 +40,7 @@ import java.util.List;
 @RestController
 @Tag(name = "举报受理")
 @RequestMapping("/moderation/reports")
-@PreAuthorize("hasRole('SYSTEM_ADMIN')")
+@PreAuthorize("hasAnyRole('SYSTEM_ADMIN','GENERAL_MANAGER','RESTAURANT_MANAGER')")
 public class ContentReportAdministrationController {
 
     private final ContentReportService reportService;
@@ -52,10 +58,11 @@ public class ContentReportAdministrationController {
      */
     @GetMapping
     public ApiResponse<List<ReportItemVO>> list(
+            @AuthenticationPrincipal Jwt jwt,
             @RequestParam(value = "status", required = false) String status,
             @RequestParam(value = "targetType", required = false) String targetType
     ) {
-        return ApiResponse.success(reportService.list(status, targetType));
+        return ApiResponse.success(reportService.list(status, targetType, operatorScope(jwt)));
     }
 
     /**
@@ -67,8 +74,8 @@ public class ContentReportAdministrationController {
      * @return 概览计数
      */
     @GetMapping("/summary")
-    public ApiResponse<ReportSummaryVO> summary() {
-        return ApiResponse.success(reportService.summary());
+    public ApiResponse<ReportSummaryVO> summary(@AuthenticationPrincipal Jwt jwt) {
+        return ApiResponse.success(reportService.summary(operatorScope(jwt)));
     }
 
     /**
@@ -85,7 +92,23 @@ public class ContentReportAdministrationController {
             @AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody ResolveReportRequest request
     ) {
-        reportService.resolve(request, Long.valueOf(jwt.getSubject()));
+        reportService.resolve(request, operatorScope(jwt));
         return ApiResponse.success(null);
+    }
+
+    /**
+     * 从已通过资源服务器校验的 JWT 读取操作者编号与角色。
+     *
+     * <p>角色声明放在 {@code roles} 声明里，与权限映射器读取的声明名一致；
+     * 数据范围不在这里解析，由服务层按受理时现查的范围快照判定。</p>
+     *
+     * @param jwt 当前操作者 JWT
+     * @return 操作者身份
+     */
+    private ReportOperatorScope operatorScope(Jwt jwt) {
+        return ReportOperatorScope.of(
+                Long.valueOf(jwt.getSubject()),
+                jwt.getClaimAsStringList("roles")
+        );
     }
 }

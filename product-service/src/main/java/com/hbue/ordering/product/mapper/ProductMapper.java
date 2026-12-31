@@ -5,6 +5,7 @@ import com.hbue.ordering.product.model.ProductDO;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -41,5 +42,26 @@ public interface ProductMapper extends BaseMapper<ProductDO> {
             </script>
             """)
     List<ProductDO> selectPublicImageProducts(@Param("ids") List<Long> ids);
+
+    /**
+     * 按菜品编号批量读取展示名称，供跨服务只读展示（如管理端菜品评价列表）使用。
+     *
+     * <p>不过滤上下架状态，历史评价所属菜品即使已下架仍需展示原名；只读取主键与名称两列，
+     * 不加载价格、规格或图片，避免把菜品详情暴露给仅需名称的服务。调用方负责先校验
+     * 编号集合非空且数量有上限，避免生成非法或过长的 IN 条件。</p>
+     *
+     * @param ids 菜品编号集合，调用方保证非空且已去重
+     * @return 命中菜品的持久化行，仅填充 productId 与 productName
+     */
+    @Select("""
+            <script>
+            SELECT product_id, product_name
+            FROM products
+            WHERE product_id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            ORDER BY product_id
+            </script>
+            """)
+    List<ProductDO> selectNamesByIds(@Param("ids") Collection<Long> ids);
 
 }

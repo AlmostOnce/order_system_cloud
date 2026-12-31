@@ -7,8 +7,10 @@ import com.hbue.ordering.common.web.security.InternalScopeTokenVerifier;
 import com.hbue.ordering.product.api.vo.RestaurantInfoVO;
 import com.hbue.ordering.product.api.vo.WindowInfoVO;
 import com.hbue.ordering.product.mapper.DiningWindowMapper;
+import com.hbue.ordering.product.mapper.ProductMapper;
 import com.hbue.ordering.product.mapper.RestaurantMapper;
 import com.hbue.ordering.product.model.DiningWindowDO;
+import com.hbue.ordering.product.model.ProductDO;
 import com.hbue.ordering.product.model.RestaurantDO;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.*;
@@ -43,6 +45,11 @@ public class InternalCatalogController {
     private final RestaurantMapper restaurantMapper;
 
     /**
+     * 菜品数据 Mapper，用于批量补全菜品名称。
+     */
+    private final ProductMapper productMapper;
+
+    /**
      * 内部调用共享密钥校验器。
      */
     private final InternalScopeTokenVerifier internalScopeTokenVerifier;
@@ -52,17 +59,20 @@ public class InternalCatalogController {
      *
      * @param diningWindowMapper         窗口数据 Mapper
      * @param restaurantMapper           餐厅数据 Mapper
+     * @param productMapper              菜品数据 Mapper
      * @param internalScopeTokenVerifier 内部调用共享密钥校验器
      */
     public InternalCatalogController(
             DiningWindowMapper diningWindowMapper,
             RestaurantMapper restaurantMapper,
+            ProductMapper productMapper,
             InternalScopeTokenVerifier internalScopeTokenVerifier,
             com.hbue.ordering.product.service.WindowCatalogService windowCatalog
     ) {
         this.diningWindowMapper = diningWindowMapper;
         this.windowCatalog = windowCatalog;
         this.restaurantMapper = restaurantMapper;
+        this.productMapper = productMapper;
         this.internalScopeTokenVerifier = internalScopeTokenVerifier;
     }
 
@@ -103,6 +113,38 @@ public class InternalCatalogController {
         return ApiResponse.success(
                 diningWindowMapper.selectIdsByRestaurantIds(restaurantIds)
         );
+    }
+
+    /**
+     * 批量读取菜品名称。
+     *
+     * <p>管理端菜品评价列表只保存菜品编号，展示名称时由评论服务调用本接口补全。
+     * 只返回编号到名称的只读映射，不包含价格、库存、规格等经营字段；上下架状态不影响
+     * 历史评价展示。参数限制与餐厅名称接口一致：1–100 个正数主键，缺失的菜品不返回，
+     * 由调用方回退展示编号。</p>
+     *
+     * @param productIds 菜品 ID 集合
+     * @param token      服务间共享密钥
+     * @return 菜品 ID 到名称的映射
+     */
+    @GetMapping("/products/names")
+    public ApiResponse<Map<Long, String>> productNames(
+            @RequestParam("productIds") java.util.List<Long> productIds,
+            @RequestHeader(value = "X-Internal-Token", required = false) String token
+    ) {
+        // 内部调用必须携带正确的共享密钥，失败时统一返回 401。
+        internalScopeTokenVerifier.verify(token);
+        if (productIds == null || productIds.isEmpty() || productIds.size() > 100
+                || productIds.stream().anyMatch(id -> id == null || id <= 0)) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "菜品查询参数不正确");
+        }
+        Map<Long, String> names = new LinkedHashMap<>();
+        for (ProductDO product : productMapper.selectNamesByIds(productIds.stream().distinct().toList())) {
+            if (product.getProductId() != null && product.getProductName() != null) {
+                names.put(product.getProductId(), product.getProductName());
+            }
+        }
+        return ApiResponse.success(names);
     }
 
     /**

@@ -3,21 +3,29 @@ package com.hbue.ordering.user.service.impl;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
+import com.hbue.ordering.common.core.scope.UserScopeSnapshot;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.user.client.AdminReportNotificationClient;
 import com.hbue.ordering.user.client.CommentAuthorClient;
+import com.hbue.ordering.user.client.CommentSourceClient;
+import com.hbue.ordering.user.client.vo.CommentHideRequest;
 import com.hbue.ordering.user.dto.request.ResolveReportRequest;
 import com.hbue.ordering.user.dto.request.SubmitReportRequest;
 import com.hbue.ordering.user.mapper.ContentReportMapper;
 import com.hbue.ordering.user.mapper.UserMapper;
 import com.hbue.ordering.user.model.ContentReportDO;
 import com.hbue.ordering.user.model.ReportAggregateDO;
+import com.hbue.ordering.user.model.ReportResolveAction;
 import com.hbue.ordering.user.model.ReportStatus;
 import com.hbue.ordering.user.model.ReportSummaryDO;
+import com.hbue.ordering.user.model.ReportTargetSnapshot;
 import com.hbue.ordering.user.model.ReportTargetType;
 import com.hbue.ordering.user.model.ReportType;
 import com.hbue.ordering.user.model.UserDO;
 import com.hbue.ordering.user.service.ContentReportService;
+import com.hbue.ordering.user.service.ReportOperatorScope;
+import com.hbue.ordering.user.service.UserDataScopeService;
+import com.hbue.ordering.user.service.UserService;
 import com.hbue.ordering.user.vo.ReportItemVO;
 import com.hbue.ordering.user.vo.ReportSummaryVO;
 import org.slf4j.Logger;
@@ -59,17 +67,39 @@ public class ContentReportServiceImpl
     private final UserMapper userMapper;
     private final AdminReportNotificationClient notificationClient;
     private final CommentAuthorClient commentAuthorClient;
+
+    /**
+     * 评论来源归属与隐藏客户端：提交时固化来源，受理时执行隐藏评论。
+     */
+    private final CommentSourceClient commentSourceClient;
+
+    /**
+     * 数据范围服务：经理类受理方的可见范围由它提供。
+     */
+    private final UserDataScopeService dataScopeService;
+
+    /**
+     * 用户业务服务：重置违规头像与昵称复用账号处置能力，避免重复实现处罚逻辑。
+     */
+    private final UserService userService;
+
     private final String internalToken;
 
     public ContentReportServiceImpl(ContentReportMapper reportMapper,
                                     UserMapper userMapper,
                                     AdminReportNotificationClient notificationClient,
                                     CommentAuthorClient commentAuthorClient,
+                                    CommentSourceClient commentSourceClient,
+                                    UserDataScopeService dataScopeService,
+                                    UserService userService,
                                     @Value("${internal.scope.token:}") String internalToken) {
         this.reportMapper = reportMapper;
         this.userMapper = userMapper;
         this.notificationClient = notificationClient;
         this.commentAuthorClient = commentAuthorClient;
+        this.commentSourceClient = commentSourceClient;
+        this.dataScopeService = dataScopeService;
+        this.userService = userService;
         this.internalToken = internalToken;
     }
 
@@ -103,6 +133,11 @@ public class ContentReportServiceImpl
         TargetUser targetUser = resolveTargetUser(target, targetId, request.sourceDiscussionId());
         report.setTargetUserUuid(targetUser.uuid());
         report.setTargetUserName(targetUser.name());
+        // 评论类举报固化来源档口与餐厅：食堂经理据此按数据范围筛选与处置。
+        // 反查失败不阻断举报，来源留空——这类记录只对系统管理员与总经理可见。
+        ReportSource source = resolveReportSource(target, targetId);
+        report.setSourceWindowId(source.windowId());
+        report.setSourceRestaurantId(source.restaurantId());
         report.setReportType(type.name());
         report.setReason(reason);
         report.setStatus(ReportStatus.PENDING.name());
@@ -222,8 +257,55 @@ public class ContentReportServiceImpl
         private static final TargetUser EMPTY = new TargetUser(null, "");
     }
 
+    /**
+     * 反查评论举报的来源归属。
+     *
+     * <p>只有评论类举报需要归属：头像与昵称举报不指向某个餐厅的档口，来源保持为空，
+     * 因此不会进入食堂经理的可见范围。</p>
+     *
+     * <p>反查失败按未定位处理，不阻断举报受理——队列里仍有内容快照与作者信息，
+     * 只是该条记录不向食堂经理开放。</p>
+     *
+     * @param target   举报对象类型
+     * @param targetId 对象公开标识；评论类举报即讨论标识
+     * @return 来源档口与餐厅；未定位时两者均为 null
+     */
+    private ReportSource resolveReportSource(ReportTargetType target, String targetId) {
+        if (target != ReportTargetType.COMMENT) {
+            return ReportSource.EMPTY;
+        }
+        try {
+            ApiResponse<Map<String, Long>> response =
+                    commentSourceClient.findSource(internalToken, targetId);
+            if (response == null || !CommonErrorCode.SUCCESS.code().equals(response.getCode())
+                    || response.getData() == null) {
+                return ReportSource.EMPTY;
+            }
+            Long windowId = response.getData().get("windowId");
+            Long restaurantId = response.getData().get("restaurantId");
+            if (windowId == null || restaurantId == null) {
+                return ReportSource.EMPTY;
+            }
+            return new ReportSource(windowId, restaurantId);
+        } catch (RuntimeException exception) {
+            // 来源反查失败不影响举报受理：按来源留空保存，处置时由受理方按内容快照判断。
+            log.warn("举报来源反查失败，按未定位保存 discussionId={}", targetId, exception);
+            return ReportSource.EMPTY;
+        }
+    }
+
+    /**
+     * 来源归属：档口与餐厅。
+     *
+     * @param windowId     来源讨论所属档口 ID
+     * @param restaurantId 来源档口所属餐厅 ID
+     */
+    private record ReportSource(Long windowId, Long restaurantId) {
+        private static final ReportSource EMPTY = new ReportSource(null, null);
+    }
+
     @Override
-    public List<ReportItemVO> list(String status, String targetType) {
+    public List<ReportItemVO> list(String status, String targetType, ReportOperatorScope scope) {
         String normalizedStatus = status == null || status.isBlank() ? null : status.trim().toUpperCase();
         String normalizedTargetType = targetType == null || targetType.isBlank()
                 ? null : targetType.trim().toUpperCase();
@@ -234,7 +316,19 @@ public class ContentReportServiceImpl
             ReportTargetType.from(normalizedTargetType);
         }
 
-        List<ReportAggregateDO> rows = reportMapper.selectAggregates(normalizedStatus, normalizedTargetType);
+        ReportVisibility visibility = resolveVisibility(scope);
+        if (visibility.isEmpty()) {
+            // 受理方没有任何可见范围时直接返回空，不去拼没有意义的 IN 条件。
+            return List.of();
+        }
+        List<ReportAggregateDO> rows = reportMapper.selectAggregates(
+                normalizedStatus,
+                normalizedTargetType,
+                visibility.targetType(),
+                visibility.restricted(),
+                visibility.restaurantIds(),
+                visibility.windowIds()
+        );
         if (rows == null || rows.isEmpty()) {
             return List.of();
         }
@@ -261,8 +355,17 @@ public class ContentReportServiceImpl
     }
 
     @Override
-    public ReportSummaryVO summary() {
-        ReportSummaryDO row = reportMapper.selectSummary();
+    public ReportSummaryVO summary(ReportOperatorScope scope) {
+        ReportVisibility visibility = resolveVisibility(scope);
+        if (visibility.isEmpty()) {
+            return new ReportSummaryVO(0, 0, 0, 0);
+        }
+        ReportSummaryDO row = reportMapper.selectSummary(
+                visibility.targetType(),
+                visibility.restricted(),
+                visibility.restaurantIds(),
+                visibility.windowIds()
+        );
         if (row == null) {
             return new ReportSummaryVO(0, 0, 0, 0);
         }
@@ -303,17 +406,253 @@ public class ContentReportServiceImpl
 
     @Override
     @Transactional
-    public void resolve(ResolveReportRequest request, Long operatorId) {
+    public void resolve(ResolveReportRequest request, ReportOperatorScope scope) {
         if (request == null) {
             throw new BusinessException(CommonErrorCode.BAD_REQUEST, "处置请求不能为空");
         }
         ReportTargetType target = ReportTargetType.from(request.targetType());
         ReportStatus status = ReportStatus.from(request.status());
         String targetId = normalizeTargetId(request.targetId(), target);
+        ReportOperatorScope operator = scope == null
+                ? ReportOperatorScope.of(null, List.of())
+                : scope;
+
+        ReportTargetSnapshot snapshot = reportMapper.selectLatestTarget(target.name(), targetId);
+        if (snapshot == null) {
+            throw new BusinessException(CommonErrorCode.NOT_FOUND, "举报记录不存在");
+        }
+        ReportVisibility visibility = resolveVisibility(operator);
+        if (!visibility.covers(target, snapshot)) {
+            // 越权要能与「记录不存在」区分开：受理方才能定位到授权配置问题，
+            // 而不是以为数据丢了反复重试。
+            throw new BusinessException(CommonErrorCode.FORBIDDEN, "没有处理该举报的权限");
+        }
+
+        // 处置动作先执行：动作失败抛异常回滚，状态保持原样，
+        // 不会出现「显示已处置但内容仍然可见」的半状态。
+        ReportResolveAction action = ReportResolveAction.parse(request.action());
+        if (action != null) {
+            applyAction(action, target, targetId, snapshot, operator);
+        }
+
         int updated = reportMapper.updateStatusByTarget(
-                target.name(), targetId, status.name(), operatorId);
+                target.name(), targetId, status.name(), operator.operatorId());
         if (updated == 0) {
             throw new BusinessException(CommonErrorCode.NOT_FOUND, "举报记录不存在");
+        }
+    }
+
+    /**
+     * 执行一次内容处置动作。
+     *
+     * <p>动作与举报类型、受理角色严格对应：隐藏评论只针对评论类举报，
+     * 重置头像与昵称属于账号级处置，只由系统管理员执行。</p>
+     *
+     * @param action   处置动作
+     * @param target   举报对象类型
+     * @param targetId 对象公开标识；评论类举报即讨论标识
+     * @param snapshot 该对象最新一条举报快照
+     * @param operator 受理方身份
+     */
+    private void applyAction(ReportResolveAction action, ReportTargetType target, String targetId,
+                              ReportTargetSnapshot snapshot, ReportOperatorScope operator) {
+        switch (action) {
+            case HIDE_COMMENT -> {
+                if (target != ReportTargetType.COMMENT) {
+                    throw new BusinessException(CommonErrorCode.BAD_REQUEST, "只有评论类举报可以隐藏评论");
+                }
+                hideComment(targetId, snapshot, operator);
+            }
+            case RESET_AVATAR -> {
+                requireSystemAdmin(operator, action);
+                if (target != ReportTargetType.AVATAR) {
+                    throw new BusinessException(CommonErrorCode.BAD_REQUEST, "只有头像类举报可以重置头像");
+                }
+                userService.resetUserAvatar(operator.operatorId(), resolveTargetUserId(snapshot));
+            }
+            case RESET_NICKNAME -> {
+                requireSystemAdmin(operator, action);
+                if (target != ReportTargetType.NICKNAME) {
+                    throw new BusinessException(CommonErrorCode.BAD_REQUEST, "只有昵称类举报可以重置昵称");
+                }
+                userService.resetNickname(operator.operatorId(), resolveTargetUserId(snapshot));
+            }
+        }
+    }
+
+    /**
+     * 隐藏被举报的评论。
+     *
+     * <p>调用评论服务内部接口执行，来源标注 {@code REPORT:<reportId>}，
+     * 评论服务据此写自己的审计，事后可追溯「谁、因哪条举报、隐藏了哪条讨论」。</p>
+     *
+     * @param discussionId 讨论公开标识
+     * @param snapshot     该对象最新一条举报快照
+     * @param operator     受理方身份
+     */
+    private void hideComment(String discussionId, ReportTargetSnapshot snapshot,
+                              ReportOperatorScope operator) {
+        String source = "REPORT:" + snapshot.getReportId();
+        ApiResponse<Void> response;
+        try {
+            response = commentSourceClient.hideDiscussion(
+                    internalToken,
+                    discussionId,
+                    new CommentHideRequest(source, operator.operatorId()));
+        } catch (RuntimeException exception) {
+            log.warn("举报处置隐藏评论失败，discussionId={}, reportId={}",
+                    discussionId, snapshot.getReportId(), exception);
+            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "隐藏评论失败，请稍后重试");
+        }
+        if (response == null || !CommonErrorCode.SUCCESS.code().equals(response.getCode())) {
+            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "隐藏评论失败，请稍后重试");
+        }
+        log.info("举报处置已隐藏评论，reportId={}, discussionId={}, operatorId={}",
+                snapshot.getReportId(), discussionId, operator.operatorId());
+    }
+
+    /**
+     * 解析被举报账号的内部编号。
+     *
+     * @param snapshot 该对象最新一条举报快照
+     * @return 被举报账号内部编号
+     */
+    private Long resolveTargetUserId(ReportTargetSnapshot snapshot) {
+        String uuid = snapshot.getTargetUserUuid();
+        if (uuid == null || uuid.isBlank()) {
+            throw new BusinessException(CommonErrorCode.NOT_FOUND, "未能定位被举报账号，无法执行该处置");
+        }
+        return userService.resolvePublicUserId(uuid);
+    }
+
+    /**
+     * 账号级处置只允许系统管理员执行。
+     *
+     * @param operator 受理方身份
+     * @param action   本次动作
+     */
+    private void requireSystemAdmin(ReportOperatorScope operator, ReportResolveAction action) {
+        if (!operator.hasSystemAdmin()) {
+            throw new BusinessException(CommonErrorCode.FORBIDDEN, action.label() + "只能由系统管理员执行");
+        }
+    }
+
+    /**
+     * 计算受理方的可见范围。
+     *
+     * <p>系统管理员受理全部类型与全部数据；总经理与食堂经理只受理评论类举报，
+     * 可见范围由数据范围快照决定——持有全平台范围的经理可见全部评论类举报，
+     * 只有餐厅或档口范围的经理只能看到落在范围内的举报；来源为空的记录
+     * （历史数据或反查失败）不向食堂经理开放。</p>
+     *
+     * @param scope 受理方身份
+     * @return 可见范围
+     */
+    private ReportVisibility resolveVisibility(ReportOperatorScope scope) {
+        if (scope == null) {
+            return ReportVisibility.all();
+        }
+        if (scope.hasSystemAdmin()) {
+            return ReportVisibility.all();
+        }
+        if (!scope.hasGeneralManager() && !scope.hasRestaurantManager()) {
+            // 其它角色没有举报受理权。
+            return ReportVisibility.none();
+        }
+        UserScopeSnapshot snapshot = scope.operatorId() == null
+                ? UserScopeSnapshot.empty(null)
+                : dataScopeService.loadSnapshot(scope.operatorId());
+        if (snapshot.isPlatformScope()) {
+            return ReportVisibility.comments(false, null, null);
+        }
+        List<Long> restaurantIds = new ArrayList<>(snapshot.getRestaurantIds());
+        List<Long> windowIds = new ArrayList<>(snapshot.getWindowIds());
+        if (restaurantIds.isEmpty() && windowIds.isEmpty()) {
+            return ReportVisibility.none();
+        }
+        return ReportVisibility.comments(
+                true,
+                restaurantIds.isEmpty() ? null : restaurantIds,
+                windowIds.isEmpty() ? null : windowIds
+        );
+    }
+
+    /**
+     * 受理方的可见范围：类型限制加数据范围限制。
+     *
+     * @param targetType    可处理的类型限制，null 表示不限类型
+     * @param restricted    是否按数据范围收敛
+     * @param restaurantIds 可见餐厅编号，null 表示该维度不参与过滤
+     * @param windowIds     可见档口编号，null 表示该维度不参与过滤
+     */
+    private record ReportVisibility(String targetType, boolean restricted,
+                                    List<Long> restaurantIds, List<Long> windowIds) {
+
+        /**
+         * 不限类型与数据范围：系统管理员。
+         *
+         * @return 可见范围
+         */
+        static ReportVisibility all() {
+            return new ReportVisibility(null, false, null, null);
+        }
+
+        /**
+         * 看不到任何举报：没有受理角色，或没有任何数据范围。
+         *
+         * @return 可见范围
+         */
+        static ReportVisibility none() {
+            return new ReportVisibility(ReportTargetType.COMMENT.name(), true, null, null);
+        }
+
+        /**
+         * 只受理评论类举报，可选按餐厅或档口范围收敛。
+         *
+         * @param restricted    是否按数据范围收敛
+         * @param restaurantIds 可见餐厅编号，可空
+         * @param windowIds     可见档口编号，可空
+         * @return 可见范围
+         */
+        static ReportVisibility comments(boolean restricted, List<Long> restaurantIds, List<Long> windowIds) {
+            return new ReportVisibility(ReportTargetType.COMMENT.name(), restricted, restaurantIds, windowIds);
+        }
+
+        /**
+         * 是否完全没有可见记录；为真时直接返回空结果，不再查库。
+         *
+         * @return 没有可见记录时返回 true
+         */
+        boolean isEmpty() {
+            return restricted && restaurantIds == null && windowIds == null;
+        }
+
+        /**
+         * 判断某个被举报对象是否落在可见范围内。
+         *
+         * <p>类型限制与数据范围限制都要成立：经理只能处置评论类举报，
+         * 否则绕过列表直接构造请求就能处置头像或昵称举报。</p>
+         *
+         * @param target   举报对象类型
+         * @param snapshot 该对象最新一条举报快照
+         * @return 可见时返回 true
+         */
+        boolean covers(ReportTargetType target, ReportTargetSnapshot snapshot) {
+            if (targetType != null && !targetType.equals(target.name())) {
+                return false;
+            }
+            if (!restricted) {
+                return true;
+            }
+            if (snapshot == null) {
+                return false;
+            }
+            if (restaurantIds != null && snapshot.getSourceRestaurantId() != null
+                    && restaurantIds.contains(snapshot.getSourceRestaurantId())) {
+                return true;
+            }
+            return windowIds != null && snapshot.getSourceWindowId() != null
+                    && windowIds.contains(snapshot.getSourceWindowId());
         }
     }
 }

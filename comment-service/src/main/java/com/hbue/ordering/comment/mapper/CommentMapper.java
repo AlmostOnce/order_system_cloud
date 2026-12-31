@@ -6,6 +6,7 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.util.Collection;
 import java.util.List;
 
 @Mapper
@@ -126,6 +127,142 @@ public interface CommentMapper {
     int countScopedCursor(@Param("before") String before, @Param("userId") Long userId,
                           @Param("productId") Long productId, @Param("score") Integer score,
                           @Param("hasImages") Boolean hasImages);
+
+    /**
+     * 管理端按档口范围读取菜品评价页。
+     *
+     * <p>两种范围互斥使用：传 {@code windowId} 时按单个档口精确过滤；未传时若
+     * {@code windowIds} 非空则按可见档口集合过滤，二者都为空表示全平台不限档口
+     * （仅总经理平台范围）。服务层必须保证集合非空时才传入，避免生成 {@code IN ()}；
+     * 游标子查询复用同一组范围与筛选条件，防止跨范围或跨筛选分页。<p>
+     *
+     * @param windowId  单个档口编号，可空
+     * @param windowIds 多个可见档口编号，可空；调用方保证非空集合
+     * @param before    游标（评价公开标识），可空
+     * @param size      查询条数（服务层传 limit + 1 用于判断是否还有下一页）
+     * @param score     评分筛选，可空
+     * @param hasImages 是否只看带图，可空
+     * @return 评价元数据行，按内部自增 ID 倒序
+     */
+    @Select("""
+            <script>
+            SELECT comment_id, user_id, author_name, order_id, product_id, window_id,
+                   score, request_key, request_hash, created_at, has_images, anonymous
+            FROM comments
+            WHERE status = 1
+              <if test="windowId != null">
+                AND window_id = #{windowId}
+              </if>
+              <if test="windowIds != null">
+                AND window_id IN
+                <foreach collection="windowIds" item="windowIdItem" open="(" separator="," close=")">#{windowIdItem}</foreach>
+              </if>
+              <if test="score != null">
+                AND score = #{score}
+              </if>
+              <if test="hasImages != null and hasImages">
+                AND has_images = 1
+              </if>
+              <if test="before != null">
+                AND id &lt; (
+                    SELECT cursor_row.id
+                    FROM comments cursor_row
+                    WHERE cursor_row.comment_id = #{before}
+                      AND cursor_row.status = 1
+                      <if test="windowId != null">
+                        AND cursor_row.window_id = #{windowId}
+                      </if>
+                      <if test="windowIds != null">
+                        AND cursor_row.window_id IN
+                        <foreach collection="windowIds" item="windowIdItem" open="(" separator="," close=")">#{windowIdItem}</foreach>
+                      </if>
+                      <if test="score != null">
+                        AND cursor_row.score = #{score}
+                      </if>
+                      <if test="hasImages != null and hasImages">
+                        AND cursor_row.has_images = 1
+                      </if>
+                )
+              </if>
+            ORDER BY id DESC
+            LIMIT #{size}
+            </script>
+            """)
+    List<CommentRowDO> pageAdmin(@Param("windowId") Long windowId,
+                                 @Param("windowIds") Collection<Long> windowIds,
+                                 @Param("before") String before,
+                                 @Param("size") int size,
+                                 @Param("score") Integer score,
+                                 @Param("hasImages") Boolean hasImages);
+
+    /**
+     * 校验管理端分页游标是否仍属于当前可见范围与筛选条件。
+     *
+     * <p>与 {@link #pageAdmin} 使用完全一致的范围和筛选谓词，返回 0 表示游标已删除、
+     * 不在操作者范围内或筛选已变化；服务层据此提示重新加载，而不是静默返回空页。</p>
+     *
+     * @param before    游标（评价公开标识）
+     * @param windowId  单个档口编号，可空
+     * @param windowIds 多个可见档口编号，可空；调用方保证非空集合
+     * @param score     评分筛选，可空
+     * @param hasImages 是否只看带图，可空
+     * @return 命中条数，0 表示不匹配
+     */
+    @Select("""
+            <script>
+            SELECT COUNT(*)
+            FROM comments
+            WHERE comment_id = #{before}
+              AND status = 1
+              <if test="windowId != null">
+                AND window_id = #{windowId}
+              </if>
+              <if test="windowIds != null">
+                AND window_id IN
+                <foreach collection="windowIds" item="windowIdItem" open="(" separator="," close=")">#{windowIdItem}</foreach>
+              </if>
+              <if test="score != null">
+                AND score = #{score}
+              </if>
+              <if test="hasImages != null and hasImages">
+                AND has_images = 1
+              </if>
+            </script>
+            """)
+    int countAdminCursor(@Param("before") String before,
+                         @Param("windowId") Long windowId,
+                         @Param("windowIds") Collection<Long> windowIds,
+                         @Param("score") Integer score,
+                         @Param("hasImages") Boolean hasImages);
+
+    /**
+     * 检查管理端可见范围内是否存在图片标记尚未回填的历史评价。
+     *
+     * <p>{@code has_images IS NULL} 不能当作无图处理，否则带图筛选会静默漏掉历史评价；
+     * 范围口径与 {@link #pageAdmin} 一致，命中时由服务层返回 503 提示稍后重试。</p>
+     *
+     * @param windowId  单个档口编号，可空
+     * @param windowIds 多个可见档口编号，可空
+     * @return 存在未知标记时返回 true
+     */
+    @Select("""
+            <script>
+            SELECT EXISTS(
+                SELECT 1 FROM comments
+                WHERE status = 1 AND has_images IS NULL
+                  <if test="windowId != null">
+                    AND window_id = #{windowId}
+                  </if>
+                  <if test="windowIds != null">
+                    AND window_id IN
+                    <foreach collection="windowIds" item="windowIdItem" open="(" separator="," close=")">#{windowIdItem}</foreach>
+                  </if>
+                LIMIT 1
+            )
+            </script>
+            """)
+    boolean hasUnknownImagesAdmin(@Param("windowId") Long windowId,
+                                  @Param("windowIds") Collection<Long> windowIds);
 
     /**
      * 按本人和订单读取已提交且未删除的商品评论，并按评论 ID 稳定排序。
