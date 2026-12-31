@@ -5,7 +5,7 @@
 ## 模块定位与职责边界
 
 - 拥有库存事实：可用量、扣减/回补/调整流水、版本号。
-- 不含顾客端接口与网关路由；所有调用方为订单（扣减/回补/退款回补）、商品（库存聚合）、推荐（候选复核）。
+- 不含顾客端接口与网关路由；所有调用方为订单（扣减/回补/退款回补）、商品（库存聚合、管理端库存读取与店主调整转发）、推荐（候选复核）。
 - Redis 快照丢失或漂移均可由数据库重建，事件只做缓存失效通知，不承载库存事实。
 
 ## 技术栈与运行参数
@@ -20,13 +20,13 @@
 
 - `spring.profiles.default: stock-mq`；出绑定 `stockChanged-out-0` 与入绑定 `stockChanged-in-0` 共用 topic `stock-changed-v1`（生产组 `stock-change-outbox-v1`，消费组 `stock-cache-invalidator-v1`）；消息键 = eventId 保证按库存行有序。
 - 定时对账默认开启（延迟 60 秒、间隔 600 秒）；共享令牌 `internal.scope.token`。
-- `stock-api`：`StockServiceClient`、`StockRefundClient`、降级工厂与 DTO；错误码枚举区分「库存不足」与「服务不可用」，供订单服务识别。
+- `stock-api`：`StockServiceClient`、`StockRefundClient`、`StockAdminClient`（管理端库存调整）、降级工厂与 DTO；错误码枚举区分「库存不足」与「服务不可用」，供订单服务识别。
 
 ## 代码结构与分层
 
 | 类 | 职责 |
 |---|---|
-| `StockInternalController` | 扣减、回补、库存查询、推荐批量查询 |
+| `StockInternalController` | 扣减、回补、库存查询、推荐批量查询、管理端库存调整（店主经商品服务转发） |
 | `StockRefundInternalController` | 部分退款回补 |
 | `StockServiceImpl` | 扣减/回补的「三防线」实现 |
 | `StockRefundServiceImpl` | 退款回补（幂等 + 余额校验 + 提交后快照对齐） |
@@ -171,6 +171,7 @@
 | GET | `/internal/stocks/{windowId}/{productId}` | 单品库存（无记录返回空数据） |
 | GET | `/internal/stocks/windows/{windowId}` | 窗口全部库存（商品服务聚合） |
 | POST | `/internal/stocks/recommendations/batch` | 批量库存复核（1–50 组合；缺失行不返回，零库存如实返回） |
+| PUT | `/internal/stocks/admin/windows/{windowId}/products/{productId}` | 管理端调整库存：仅经商品服务在完成角色与窗口范围校验后携带操作者 ID 转发；支持 `SET`/`DELTA`、首次初始化、`ADMIN_ADJUST` 流水与 `requestId` 幂等 |
 
 ## 消息、异步与缓存设计
 
@@ -216,7 +217,8 @@
 
 ## 已知限制与未验证项
 
-- 管理端人工调整库存（ADMIN_ADJUST）有流水类型但无管理接口。
+- 管理端库存调整不提供流水查询页与库存告警（不在 G1 范围）；调整仅开放给店主，经商品服务完成角色与窗口范围校验后转发。
+- 管理调整在事务内以行锁串行化并写 `ADMIN_ADJUST` 流水：未配置库存的菜品首次设置同时初始化 `total_qty` 与 `available_qty` 并写 `change_qty=0` 基线流水；后续 `SET`/`DELTA` 不改 `total_qty`、流水记录实际差值；结果小于 0 拒绝，同一 `requestId` 重复提交返回首次结果不重复写流水；提交后失效快照并发布变更事件。库存 `0` 只表示售罄，不联动菜品上下架。
 - 快照 Lua 预扣为行级原子，跨行整单原子性由数据库事务与 Seata 保证。
 - 大促场景 Redis 预扣的容量收益未做压测验证。
 

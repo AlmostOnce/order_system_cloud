@@ -1,6 +1,6 @@
 # product-service 商品服务
 
-> 商品目录域服务：餐厅、档口、分类、菜品与单选规格的管理，顾客菜单查询，订单核价（报价），评分投影消费，搜索/推荐数据源。默认端口 `9093`，数据库 `product_db`。缓存 + 布隆过滤器加速菜单读取；目录变更经本地消息表驱动搜索/推荐刷新。不接入 Seata；库存事实只读转发库存服务。
+> 商品目录域服务：餐厅、档口、分类、菜品与单选规格的管理，顾客菜单查询，管理端库存只读与店主调整转发，订单核价（报价），评分投影消费，搜索/推荐数据源。默认端口 `9093`，数据库 `product_db`。缓存 + 布隆过滤器加速菜单读取；目录变更经本地消息表驱动搜索/推荐刷新。不接入 Seata；库存事实只读或调整转发至库存服务。
 
 ## 模块定位与职责边界
 
@@ -33,6 +33,7 @@
 | `ProductSpecificationController/Impl` | 规格完整替换（行锁串行 + 全量校验） |
 | `ProductMenuController/Impl` | 顾客餐厅/窗口/菜单查询（多级缓存与回源） |
 | `ProductStockController/Impl` | 聚合窗口库存（Feign 转发库存服务） |
+| `ProductStockAdministrationController` / `ProductStockAdminServiceImpl` | 管理端档口库存视图（店主/食堂经理只读）与菜品库存调整（仅店主，Feign 转发 `StockAdminClient`，校验窗口范围与菜品归属，映射库存服务错误码并记 `STOCK_ADJUST` 审计） |
 | `ProductRatingController` | 商品评分快照查询（投影表） |
 | `ProductQuoteServiceImpl` | 核价与规格加价计算（只读事务，REPEATABLE_READ） |
 | `ProductInternalController` / `InternalCatalogController` / 推荐源控制器 | 报价、搜索文档快照、推荐快照与候选复核、档口/餐厅内部查询 |
@@ -224,9 +225,15 @@
 | GET | `/products/windows/{windowId}` | 单个窗口摘要（含取餐地点，历史订单回看用，不按营业状态过滤） |
 | GET | `/products/images?productIds=` | 菜品图片（1–50） |
 | GET | `/products/windows/{windowId}/stocks` | 窗口库存聚合 |
-| GET | `/products/{productId}/rating` | 商品评分 |
 
-管理端（`/products/admin/**`，STALL_MANAGER / RESTAURANT_MANAGER；餐厅管理另含 GENERAL_MANAGER）：窗口、分类、菜品的 CRUD，图片与图库替换，规格读取与完整替换，餐厅 CRUD；数据范围由服务层收敛。
+管理端（`/products/admin/**`，STALL_MANAGER / RESTAURANT_MANAGER；餐厅管理另含 GENERAL_MANAGER）：窗口、分类、菜品的 CRUD，图片与图库替换，规格读取与完整替换，餐厅 CRUD；数据范围由服务层收敛。管理端库存另分权限：
+
+| 方法 | 路径 | 权限与行为 |
+|---|---|---|
+| GET | `/products/admin/windows/{windowId}/stocks` | `STALL_MANAGER` / `RESTAURANT_MANAGER`；校验窗口范围后转发库存服务，返回档口全部菜品库存（含未配置，`configured=false`） |
+| PUT | `/products/admin/windows/{windowId}/products/{productId}/stock` | 仅 `STALL_MANAGER`；校验窗口范围与菜品归属后透传操作者 ID 调库存服务；`SET`/`DELTA`、`requestId` 幂等；审计动作 `STOCK_ADJUST`（`PRODUCT`）；库存为 0 不联动菜品上下架 |
+
+库存服务失败按业务码映射：`STOCK_CONFLICT` / `COMMON_409` / `STOCK_NOT_FOUND` / `COMMON_503` 等，不伪报成功；返回库存必须属于目标档口与菜品，否则按服务不可用失败关闭。
 
 内部接口（`X-Internal-Token`，网关不路由）：
 
@@ -251,7 +258,7 @@
 
 ## 安全设计
 
-JWT 验签 + Redis 黑名单 fail-closed；管理端角色门禁 + 数据范围（用户服务事实，查询失败不放行）；库存聚合失败统一服务不可用，不伪报零库存；Redis 写失败只记日志不影响业务。
+JWT 验签 + Redis 黑名单 fail-closed；管理端角色门禁 + 数据范围（用户服务事实，查询失败不放行）；库存聚合与库存调整失败按错误码映射、服务不可用统一失败不放行，不伪报零库存或调整成功；库存调整仅店主可写且操作者 ID 只取自 JWT；Redis 写失败只记日志不影响业务。
 
 ## 配置项清单
 
@@ -289,6 +296,7 @@ JWT 验签 + Redis 黑名单 fail-closed；管理端角色门禁 + 数据范围�
 ## 已知限制与未验证项
 
 - 仅支持单选规格；无多规格组合库存。
+- 管理端库存只提供档口菜品库存读取与店主调整，不含库存流水查询页与库存告警；库存事实由 stock-service 持有。
 - 布隆过滤器容量为预估固定值，目录超预期后误判率上升。
 - 评分投影仅存均分聚合，不存评分分布。
 

@@ -3,6 +3,8 @@ package com.hbue.ordering.stock.service.impl;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.hbue.ordering.common.core.error.CommonErrorCode;
 import com.hbue.ordering.common.core.exception.BusinessException;
+import com.hbue.ordering.stock.api.dto.StockAdminAdjustRequest;
+import com.hbue.ordering.stock.api.dto.StockAdjustMode;
 import com.hbue.ordering.stock.api.dto.StockBatchQueryRequest;
 import com.hbue.ordering.stock.api.dto.StockDeductRequest;
 import com.hbue.ordering.stock.api.dto.StockItemRequest;
@@ -19,8 +21,11 @@ import com.hbue.ordering.stock.support.StockFlowTypes;
 import com.hbue.ordering.stock.support.StockRedisScript;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -209,6 +214,216 @@ public class StockServiceImpl extends ServiceImpl<StockMapper, StockDO> implemen
                 .productId(stock.getProductId())
                 .totalQty(stock.getTotalQty())
                 .availableQty(stock.getAvailableQty())
+                .build();
+    }
+
+    /**
+     * 管理端调整指定档口菜品库存。
+     *
+     * <p>事务内先对库存行加 {@code SELECT ... FOR UPDATE} 行锁，使同一库存行的管理调整、
+     * 下单扣减与回补串行执行。未配置库存的菜品允许首次设置：新行以最终可售数量同时初始化
+     * {@code total_qty} 与 {@code available_qty}，并在流水中记录 0 变动基线，保证
+     * 「total_qty + 流水累计 = available_qty」对账恒等。已有库存行只改可售数量并自增版本，
+     * 最终数量小于 0 或发生整数溢出时整笔事务回滚。</p>
+     *
+     * <p>幂等由 {@code stock_flow} 唯一键 {@code (biz_type, biz_ref, stock_id)} 配合行锁保证：
+     * 同一 {@code requestId} 重复提交时直接返回首次调整后的数量，不再修改库存、写流水或发事件。
+     * 库存事件与流水同事务写入 Outbox，提交后由 MQ 失效 Redis 快照；另在事务提交后主动对齐快照，
+     * 使下一次读取立即看到新值，快照失败不影响已提交的数据库事实。</p>
+     *
+     * @param windowId  档口 ID
+     * @param productId 菜品 ID
+     * @param request   调整请求
+     * @return 调整后的库存视图
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public StockVO adjust(Long windowId, Long productId, StockAdminAdjustRequest request) {
+        validateAdjustRequest(windowId, productId, request);
+
+        // 行锁把同一库存行的「判重 → 计算 → 更新 → 写流水」串行化，避免并发调整互相覆盖。
+        StockDO stock = stockMapper.selectByWindowProductForUpdate(windowId, productId);
+        boolean created = false;
+        int beforeQty;
+        int afterQty;
+        int newVersion;
+
+        if (stock == null) {
+            // 未配置库存的菜品允许首次设置：SET 直接以目标值初始化，DELTA 以 0 为起点计算。
+            int initialQty = resolveAdjustedQty(0, request);
+            StockDO newStock = new StockDO();
+            newStock.setWindowId(windowId);
+            newStock.setProductId(productId);
+            newStock.setTotalQty(initialQty);
+            newStock.setAvailableQty(initialQty);
+            newStock.setVersion(1);
+            newStock.setIsDeleted(0);
+            LocalDateTime now = LocalDateTime.now();
+            newStock.setCreatedAt(now);
+            newStock.setUpdatedAt(now);
+            try {
+                stockMapper.insert(newStock);
+                stock = newStock;
+                created = true;
+            } catch (DuplicateKeyException exception) {
+                // 两个首次设置请求并发插入时，后到者由唯一键拦截；重新加锁读取已提交行后按普通调整/幂等处理。
+                stock = stockMapper.selectByWindowProductForUpdate(windowId, productId);
+                if (stock == null) {
+                    throw new BusinessException(StockErrorCode.STOCK_CONFLICT, "库存记录并发初始化冲突，请重试");
+                }
+            }
+        }
+
+        if (created) {
+            beforeQty = 0;
+            afterQty = stock.getAvailableQty();
+            newVersion = stock.getVersion();
+        } else {
+            // 幂等预检：同一 requestId 已对同一库存行记过 ADMIN_ADJUST 流水时，返回首次调整结果。
+            StockFlowDO existingFlow = stockFlowMapper.selectByBiz(
+                    StockFlowTypes.ADMIN_ADJUST,
+                    request.getRequestId().trim(),
+                    stock.getStockId()
+            );
+            if (existingFlow != null) {
+                log.info(
+                        "库存管理调整 requestId={} 对库存 {} 已生效，按幂等返回首次结果",
+                        request.getRequestId(),
+                        stock.getStockId()
+                );
+                return buildStockVO(stock, existingFlow.getAfterQty());
+            }
+            beforeQty = stock.getAvailableQty();
+            afterQty = resolveAdjustedQty(beforeQty, request);
+            int affected = stockMapper.updateAdminAvailable(
+                    stock.getStockId(),
+                    stock.getVersion(),
+                    afterQty
+            );
+            if (affected != 1) {
+                throw new BusinessException(StockErrorCode.STOCK_CONFLICT, "库存已被并发修改，请刷新后重试");
+            }
+            newVersion = stock.getVersion() + 1;
+        }
+
+        // 首次初始化把 total_qty 作为基线，流水变动记 0；已有库存行把实际增减写入流水，
+        // 两种情况下都满足「total_qty + 全部流水 change_qty 之和 = available_qty」。
+        int changeQty = created ? 0 : afterQty - beforeQty;
+        StockFlowDO flow = buildFlow(
+                StockFlowTypes.ADMIN_ADJUST,
+                request.getRequestId().trim(),
+                stock,
+                changeQty,
+                beforeQty,
+                afterQty,
+                request.getOperatorId(),
+                normalizeReason(request.getReason())
+        );
+        int inserted = stockFlowMapper.insert(flow);
+        if (inserted != 1) {
+            throw new IllegalStateException("管理端库存流水保存失败");
+        }
+        stockEventOutboxWriter.write(flow, newVersion, afterQty);
+
+        // 提交后再对齐本机 Redis 快照；事务回滚时不会暴露未生效数量，失败时由 MQ 失效与对账任务兜底。
+        Runnable resetSnapshot = () -> resetSnapshotQuietly(windowId, productId, afterQty);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    resetSnapshot.run();
+                }
+            });
+        } else {
+            resetSnapshot.run();
+        }
+        log.info(
+                "管理调整库存：档口 {} 菜品 {} requestId={} 操作者 {} 可售 {} -> {}",
+                windowId,
+                productId,
+                request.getRequestId(),
+                request.getOperatorId(),
+                beforeQty,
+                afterQty
+        );
+        return buildStockVO(stock, afterQty);
+    }
+
+    /**
+     * 校验管理端库存调整参数，防止内部调用绕过 Controller 校验形成非法写入。
+     *
+     * @param windowId  档口 ID
+     * @param productId 菜品 ID
+     * @param request   调整请求
+     */
+    private void validateAdjustRequest(Long windowId, Long productId, StockAdminAdjustRequest request) {
+        if (windowId == null || windowId <= 0 || productId == null || productId <= 0) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "档口和菜品编号必须为正整数");
+        }
+        if (request == null || request.getMode() == null || request.getQuantity() == null
+                || request.getOperatorId() == null || request.getOperatorId() <= 0) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "库存调整参数不完整");
+        }
+        String requestId = request.getRequestId() == null ? "" : request.getRequestId().trim();
+        if (!requestId.matches("[A-Za-z0-9_-]{1,64}")) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "库存调整幂等键格式不正确");
+        }
+        String reason = request.getReason();
+        if (reason != null && reason.length() > 255) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "库存调整原因最多 255 个字符");
+        }
+        if (request.getMode() == StockAdjustMode.SET && request.getQuantity() < 0) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "设为指定库存时数量不能小于 0");
+        }
+    }
+
+    /**
+     * 根据调整语义计算最终可售数量。
+     *
+     * @param beforeQty 调整前可售数量
+     * @param request   调整请求
+     * @return 调整后可售数量，保证不小于 0 且不超过 INT 上限
+     */
+    private int resolveAdjustedQty(int beforeQty, StockAdminAdjustRequest request) {
+        long calculated = request.getMode() == StockAdjustMode.SET
+                ? request.getQuantity().longValue()
+                : (long) beforeQty + request.getQuantity().longValue();
+        if (calculated < 0) {
+            throw new BusinessException(CommonErrorCode.CONFLICT, "调整后的可售库存不能小于 0");
+        }
+        if (calculated > Integer.MAX_VALUE) {
+            throw new BusinessException(CommonErrorCode.BAD_REQUEST, "调整后的可售库存超出允许范围");
+        }
+        return (int) calculated;
+    }
+
+    /**
+     * 将空白原因转为 null，避免向流水写入无意义空白；保留原因原文用于追溯。
+     *
+     * @param reason 调整原因
+     * @return 规范化后的原因
+     */
+    private String normalizeReason(String reason) {
+        if (reason == null || reason.isBlank()) {
+            return null;
+        }
+        return reason.trim();
+    }
+
+    /**
+     * 按指定可售数量和库存上当前总上限组装库存视图。
+     *
+     * @param stock        库存记录
+     * @param availableQty 可售数量（首次调整结果或当前值）
+     * @return 库存视图
+     */
+    private StockVO buildStockVO(StockDO stock, Integer availableQty) {
+        return StockVO.builder()
+                .stockId(stock.getStockId())
+                .windowId(stock.getWindowId())
+                .productId(stock.getProductId())
+                .totalQty(stock.getTotalQty())
+                .availableQty(availableQty)
                 .build();
     }
 

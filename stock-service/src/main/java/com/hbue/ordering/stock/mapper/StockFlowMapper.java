@@ -34,6 +34,25 @@ public interface StockFlowMapper extends BaseMapper<StockFlowDO> {
     );
 
     /**
+     * 按业务类型、业务单据号与库存行定位唯一流水。
+     *
+     * <p>用于管理端调整的幂等返回：命中既有 ADMIN_ADJUST 流水时直接返回首次调整后的数量，
+     * 不重复修改库存或写入新流水。</p>
+     *
+     * @param bizType 业务类型，例如 ADMIN_ADJUST
+     * @param bizRef  业务单据号（管理调整的 requestId）
+     * @param stockId 库存记录 ID
+     * @return 匹配的流水；不存在时返回 null
+     */
+    @Select("SELECT * FROM stock_flow WHERE biz_type = #{bizType} "
+            + "AND biz_ref = #{bizRef} AND stock_id = #{stockId}")
+    StockFlowDO selectByBiz(
+            @Param("bizType") String bizType,
+            @Param("bizRef") String bizRef,
+            @Param("stockId") Long stockId
+    );
+
+    /**
      * 汇总某条库存的全部流水变动数量，供定时对账校验主表与流水是否自洽。
      *
      * <p>扣减为负、回补为正，因此「总可售上限 + 流水累计」应等于当前可售数量。</p>

@@ -140,4 +140,26 @@ public interface StockMapper extends BaseMapper<StockDO> {
             @Param("stockId") Long stockId,
             @Param("quantity") Integer quantity
     );
+
+    /**
+     * 按版本号更新管理端调整后的可售数量。
+     *
+     * <p>管理端 SET/DELTA 调整已在行锁内算出最终值，这里保留版本号条件作为并发防线：
+     * 版本不一致时返回 0，由业务层按并发冲突拒绝，绝不用覆盖写绕过乐观锁。
+     * {@code total_qty} 是对账初始基线，管理调整只通过 ADMIN_ADJUST 流水反映差异，
+     * 因此这里不修改 {@code total_qty}，保持「total_qty + 流水累计 = available_qty」自洽。</p>
+     *
+     * @param stockId      库存记录 ID
+     * @param version      本事务读到的版本号
+     * @param availableQty 调整后的可售数量，必须大于等于 0
+     * @return 受影响行数：1 表示更新成功，0 表示版本冲突
+     */
+    @Update("UPDATE stock SET available_qty = #{availableQty}, version = version + 1, "
+            + "updated_at = NOW() WHERE stock_id = #{stockId} AND version = #{version} "
+            + "AND is_deleted = 0")
+    int updateAdminAvailable(
+            @Param("stockId") Long stockId,
+            @Param("version") Integer version,
+            @Param("availableQty") Integer availableQty
+    );
 }

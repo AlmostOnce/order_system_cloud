@@ -2,6 +2,7 @@ package com.hbue.ordering.stock.service;
 
 import com.baomidou.mybatisplus.spring.service.IService;
 import com.hbue.ordering.stock.model.StockDO;
+import com.hbue.ordering.stock.api.dto.StockAdminAdjustRequest;
 import com.hbue.ordering.stock.api.dto.StockBatchQueryRequest;
 import com.hbue.ordering.stock.api.dto.StockDeductRequest;
 import com.hbue.ordering.stock.api.dto.StockRestoreRequest;
@@ -66,4 +67,19 @@ public interface StockService extends IService<StockDO> {
      * @return 库存视图；无库存记录时返回 null
      */
     StockVO getStock(Long windowId, Long productId);
+
+    /**
+     * 管理端调整指定档口菜品的可售库存。
+     *
+     * <p>调用方已完成管理角色与窗口范围校验；本方法仍在数据库事务内通过行锁串行化调整，
+     * 校验最终数量不小于 0，写入 {@code ADMIN_ADJUST} 流水并发布变更事件。
+     * 同一库存行上相同 {@code requestId} 重复提交返回首次调整结果，不重复写流水。</p>
+     *
+     * @param windowId  档口 ID
+     * @param productId 菜品 ID
+     * @param request   调整方式、数量、原因、幂等键与操作者
+     * @return 调整后的库存视图
+     * @throws com.hbue.ordering.common.core.exception.BusinessException 参数非法、数量为负或并发冲突时抛出
+     */
+    StockVO adjust(Long windowId, Long productId, StockAdminAdjustRequest request);
 }

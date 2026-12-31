@@ -3,6 +3,7 @@ package com.hbue.ordering.stock.controller;
 import com.hbue.ordering.common.core.exception.BusinessException;
 import com.hbue.ordering.common.response.ApiResponse;
 import com.hbue.ordering.common.web.security.InternalScopeTokenVerifier;
+import com.hbue.ordering.stock.api.dto.StockAdminAdjustRequest;
 import com.hbue.ordering.stock.api.dto.StockBatchQueryRequest;
 import com.hbue.ordering.stock.api.dto.StockDeductRequest;
 import com.hbue.ordering.stock.api.dto.StockRestoreRequest;
@@ -163,12 +164,43 @@ public class StockInternalController {
     }
 
     /**
+     * 管理端调整指定档口菜品库存。
+     *
+     * <p>仅供 product-service 在完成 {@code STALL_MANAGER} 角色与窗口数据范围校验后调用；
+     * 控制器仅校验内部共享令牌与请求体，不解析用户 JWT。业务失败（如调整后数量为负、
+     * 并发冲突）按统一响应体返回具体错误码，调用方必须按失败处理，不能当作调整成功。</p>
+     *
+     * @param windowId      档口 ID
+     * @param productId     菜品 ID
+     * @param request       调整请求，含幂等键与操作者
+     * @param internalToken 服务间共享密钥
+     * @return 调整后的库存视图；业务失败返回携带原始错误码的失败响应
+     */
+    @PutMapping("/admin/windows/{windowId}/products/{productId}")
+    public ApiResponse<StockVO> adjustStock(
+            @PathVariable("windowId") @Positive Long windowId,
+            @PathVariable("productId") @Positive Long productId,
+            @Valid @RequestBody StockAdminAdjustRequest request,
+            @RequestHeader(value = "X-Internal-Token", required = false) String internalToken
+    ) {
+        // 内部调用必须携带正确的共享密钥，失败时统一返回 401。
+        internalScopeTokenVerifier.verify(internalToken);
+        try {
+            return ApiResponse.success(stockService.adjust(windowId, productId, request));
+        } catch (BusinessException exception) {
+            // 业务拒绝保留原始错误码与提示，让商品管理端能把真实原因展示给操作者。
+            return businessFailure(exception);
+        }
+    }
+
+    /**
      * 把业务异常转换为带错误码的失败响应。
      *
      * @param exception 业务异常
+     * @param <T>       响应数据类型
      * @return 携带原始错误码与提示的失败响应
      */
-    private ApiResponse<Void> businessFailure(BusinessException exception) {
+    private <T> ApiResponse<T> businessFailure(BusinessException exception) {
         // 保留库存服务抛出的原始错误码与提示，供调用方区分库存不足与库存记录缺失等情况。
         return ApiResponse.failure(
                 exception.getErrorCode(),
