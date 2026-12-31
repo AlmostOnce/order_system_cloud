@@ -189,10 +189,11 @@
 
 ## 8. 数据库迁移
 
-现状：迁移为 `docs/database/migrations/{库名}/V*.sql` 的逐文件脚本，未引入 Flyway；统一入口由 Windows 部署脚本 `scripts/deploy` 提供（每库 `schema_migration` 记录表 + SHA-256 校验，见 §10.1）。
+现状：迁移为 `docs/database/migrations/{库名}/V*.sql` 的逐文件脚本（全部按库归档，迁移根目录不放散装 SQL），未引入 Flyway；统一入口由 Windows 部署脚本 `scripts/deploy` 提供（每库 `schema_migration` 记录表 + SHA-256 校验，见 §10.1）。
 
 - 迁移记录表（每库一张 `schema_migration(version, name, applied_at, checksum)`）已实现：已执行且校验和一致则跳过；**校验和不一致直接中止**（已应用的迁移不可修改，需人工核对后同步记录，相当于 Flyway repair）。
-- 统一执行脚本按来源目录顺序、目录内按版本号排序逐一执行；**每个脚本首条可执行语句必须是 `SET NAMES utf8mb4;`**（项目强制约定，否则中文注释落库乱码），当前全部迁移脚本已满足。
+- 统一执行脚本按来源目录顺序、目录内按版本号排序逐一执行；同一库内版本号重复会直接中止；**每个脚本首条可执行语句必须是 `SET NAMES utf8mb4;`**（项目强制约定，否则中文注释落库乱码），当前全部迁移脚本已满足。
+- **存量库接入**：库内已有业务表但 `schema_migration` 记录为空时，`install`/`update`/`migrate` 会先统一中止并列出存量库，避免把未执行过的迁移当作已完成或跑到一半失败；运维确认存量结构已与当前发布包一致后，执行 `order-system.ps1 adopt`（或为上述命令附加 `-AdoptExisting`），将当前包内该库全部脚本的相对路径、版本与 SHA-256 以单条语句写入记录表作为基线，**不重复执行历史脚本**。全新空库仍按正常流程执行全部脚本；未核对结构时不要登记基线，否则未执行的脚本会被跳过。
 - 建库、建服务账号与授权由部署工具按 `deploy.env` 统一执行（`ALTER USER` 强制对齐密码；audit_db 仅授 INSERT/SELECT）；迁移脚本不再硬编码账号与密码。
 - 执行前对目标库做备份（`backup/` 已有备份脚本可复用）。
 - 迁移脚本里避免不可逆操作；删除类改动延后一个版本。
@@ -221,6 +222,7 @@
 | `update` | §7.1 | 保留上一版；健康检查失败自动回滚 |
 | `rollback` | §7.2 | Linux 重装旧 `.deb` / 切 `current` 软链接；Windows 换回旧 jar |
 | `migrate` | §8 | 按记录表增量执行；先备份 |
+| `adopt` | §8 存量库接入 | 仅为已有业务表且无迁移记录的库登记当前脚本基线，不执行历史脚本 |
 | `status` / `health` | 各服务端口与 `/actuator/health` 巡检 | 供人工核对与 update 判断 |
 
 > 这些脚本尚未编写。§2.3 的 D1–D5 已定案，可按此落实现。
@@ -232,9 +234,9 @@
 - **交付物**：自包含压缩包 `order-system-windows-<版本>.zip`，由 Maven assembly 在 `deploy-package` 模块打出（`mvn -Pwindows-package package`，产物在 `deploy-package\target\`）。
 - **安装形态**：**就地安装**——解压目录即部署目录，服务指向该目录，路径用相对量，整包替换即升级。
 - **服务封装**：**WinSW**，每个服务一个 `<服务名>.exe` + `<服务名>.xml`，共 **18 个独立 Windows 服务**。
-- **入口**：包内 `order-system.ps1 <install|update|rollback|migrate|status|start|stop|restart|uninstall>`（单入口 + 子命令）。
-- **数据库初始化**：包内无内建 InstallApplication（与 TB 的差异），由 `order-system.ps1` 建库建号 + 跑 `docs/database/migrations` 的散装 SQL 增量迁移（`schema_migration` 记录表）。
-- **与 TB 的异同**：同——自包含包、就地安装、WinSW 服务、install/upgrade/uninstall 脚本；异——TB 单体单服务、由 jar 内 `ThingsboardInstallApplication` 建表，本项目 18 服务、用散装 SQL。
+- **入口**：包内 `order-system.ps1 <install|update|rollback|adopt|migrate|status|start|stop|restart|uninstall>`（单入口 + 子命令）。
+- **数据库初始化**：包内无内建 InstallApplication（与 TB 的差异），由 `order-system.ps1` 建库建号 + 跑 `docs/database/migrations/{库名}/` 的分库 SQL 增量迁移（`schema_migration` 记录表）；存量库用 `adopt`（或 `-AdoptExisting`）登记基线后继续增量迁移。
+- **与 TB 的异同**：同——自包含包、就地安装、WinSW 服务、install/upgrade/uninstall 脚本；异——TB 单体单服务、由 jar 内 `ThingsboardInstallApplication` 建表，本项目 18 服务、用按库归档的 SQL 迁移脚本。
 
 包内结构：
 
@@ -246,7 +248,7 @@ order-system-windows-<版本>\
 ├─ services\<服务名>\         <服务名>.jar（安装后在同目录生成 <服务名>.exe/.xml）
 ├─ config\deploy.env.example  变量模板（首次安装据此生成 deploy.env）
 ├─ assets\WinSW.exe、gateway-service.yaml
-└─ sql\migrations\           全部迁移 SQL
+└─ sql\migrations\<库名>\    全部迁移 SQL（按库名分目录）
 ```
 
 出包件（2026-12-31 已就位）：

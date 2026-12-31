@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Windows 发布包（order-system-windows）共享配置：目录、工具路径、服务清单与数据库清单。
 
@@ -99,13 +99,14 @@ $Services = @(
 $HealthPath = '/actuator/health'
 
 # 数据库清单（库名 → 服务账号 → 密码变量 → 迁移来源子目录 → 授权范围）。
-#   Sources 中的 '.' 表示迁移根目录（order_db 的历史 V1~V4 直挂在根目录），其余为库名子目录。
+#   所有迁移脚本统一放在 <迁移根目录>\<库名>\ 下，Sources 只写本库子目录名，不再有根目录散装脚本。
+#   同一库内版本号必须唯一；部署脚本按版本号数字升序执行，重复版本会直接中止。
 #   密码变量名与各服务 application.yml 中 ${XXX_DB_PASSWORD} 的变量名保持一致。
 #   Privileges 为建号时授予的库内权限，缺省为 ALL PRIVILEGES；audit_db 例外，只给 INSERT/SELECT，
 #   确保写审计的账号删不掉审计记录（该库的设计底线）。建号与授权由部署工具统一执行，
 #   迁移脚本不再硬编码账号与密码。
 $Databases = @(
-    [pscustomobject]@{ Name = 'order_db';          Account = 'order_user';           PasswordVar = 'MYSQL_PASSWORD';               Sources = @('.', 'order_db') }
+    [pscustomobject]@{ Name = 'order_db';          Account = 'order_user';           PasswordVar = 'MYSQL_PASSWORD';               Sources = @('order_db') }
     [pscustomobject]@{ Name = 'user_db';           Account = 'user_service';         PasswordVar = 'USER_DB_PASSWORD';             Sources = @('user_db') }
     [pscustomobject]@{ Name = 'product_db';        Account = 'product_service';      PasswordVar = 'PRODUCT_DB_PASSWORD';          Sources = @('product_db') }
     [pscustomobject]@{ Name = 'payment_db';        Account = 'payment_service';      PasswordVar = 'PAYMENT_DB_PASSWORD';          Sources = @('payment_db') }
@@ -129,6 +130,7 @@ $MySqlAdminUser = 'root'
 $MySqlAdminPasswordVar = 'MYSQL_ROOT_PASSWORD'
 
 # 迁移记录表：每个库内维护一张，避免重复执行非幂等迁移（如 product_db/V2 的裸 ADD COLUMN）。
+# 存量库首次接入时也使用同一张表登记基线，记录 name 为相对迁移根目录的路径（例如 order_db/V1__create_orders_table.sql）。
 $MigrationTable = 'schema_migration'
 
 <#
@@ -183,7 +185,8 @@ function Get-ServiceJvmOpts {
 .SYNOPSIS
     返回指定数据库在包内的迁移来源目录（绝对路径，按执行顺序）。
 .DESCRIPTION
-    order_db 的历史迁移 V1~V4 直挂在迁移根目录，其余库各自在 <库名> 子目录，故用 Sources 描述。
+    每个库的迁移脚本都放在 <迁移根目录>\<库名> 子目录，Sources 描述一个或多个来源目录；
+    当前每个库只有一个来源目录，保留数组结构便于将来扩展。
 #>
 function Get-MigrationSourceDirs {
     param([Parameter(Mandatory)]$Database)

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     order-system-cloud 后端服务的 Windows 单机部署入口（发布包内脚本）。
 
@@ -10,6 +10,7 @@
       install    初始化部署目录与变量文件 → 建库建号并跑迁移 → 发布 Nacos 路由 → 安装并启动服务
       update     备份当前 jar → 跑增量迁移 → 覆盖 jar 并重启 → 健康检查失败自动回滚
       rollback   回退到上一版 jar 并重启
+      adopt      接入存量库：为已有业务表且无迁移记录的库登记当前迁移脚本基线（不执行历史脚本）
       migrate    只执行数据库迁移
       status     查看服务状态、端口与健康检查结果
       start/stop/restart   批量启动/停止/重启目标服务
@@ -20,6 +21,7 @@
       -Only <服务名...>   只对指定服务执行（默认全部 18 个）
       -SkipDb            跳过数据库建库与迁移
       -SkipNacos         跳过 Nacos 路由自动发布
+      -AdoptExisting     允许 install/update/migrate 将存量库按当前包全部脚本登记为已执行（仅确认结构一致时使用）
       -HealthTimeout <秒> 单服务健康检查等待上限（默认 180）
 
 .NOTES
@@ -27,11 +29,12 @@
 #>
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('install', 'update', 'rollback', 'migrate', 'status', 'start', 'stop', 'restart', 'uninstall', 'help')]
+    [ValidateSet('install', 'update', 'rollback', 'adopt', 'migrate', 'status', 'start', 'stop', 'restart', 'uninstall', 'help')]
     [string]$Action = 'help',
     [string[]]$Only = @(),
     [switch]$SkipDb,
     [switch]$SkipNacos,
+    [switch]$AdoptExisting,
     [int]$HealthTimeout = 180
 )
 
@@ -163,19 +166,121 @@ function Get-MigrationVersion {
 
 <#
 .SYNOPSIS
-    建库建号 + 按记录表增量执行各库迁移。
+    收集指定数据库的全部版本迁移脚本，校验版本唯一后按版本号升序返回。
 .DESCRIPTION
-    每个库先做幂等的"建库 + 建服务账号 + 授权"，再建立迁移记录表，随后按来源目录顺序、目录内按版本号顺序执行未执行过的脚本。
-    已记录且校验和一致 → 跳过；校验和不同 → 直接中止（已应用的迁移不可修改，需人工核对后同步记录表）；
-    未记录 → 执行并写入记录。失败即抛出，交由调用方决定是否中止。
+    每个来源目录只接收 V<数字>__<描述>.sql；其他 SQL（例如运维用的 rebuild_preagg.sql）不参与自动迁移。
+    同一库内版本号必须唯一：重复版本会让执行顺序不确定，因此发现重复直接抛错，避免带着歧义跑迁移。
+    返回对象字段：File（FileInfo）、RelativePath（相对迁移根目录、统一用 /）、Version（V<数字>）、
+    Checksum（脚本原始字节的 SHA-256 小写值）。记录表以相对路径作为 name 主键，因此路径也是迁移身份的一部分。
+.NOTES
+    校验和按文件原始内容计算；脚本登记进 schema_migration 后不可再修改，否则后续执行会因校验和不一致中止。
+#>
+function Get-DatabaseMigrationRecords {
+    param([Parameter(Mandatory)]$Database)
+    $entries = @()
+    $seenVersions = @{}
+    foreach ($dir in (Get-MigrationSourceDirs -Database $Database)) {
+        if (-not (Test-Path -LiteralPath $dir)) {
+            throw "数据库 $($Database.Name) 的迁移目录不存在：$dir"
+        }
+        foreach ($file in (Get-ChildItem -LiteralPath $dir -File -Filter '*.sql')) {
+            $versionNumber = Get-MigrationVersion -FileName $file.Name
+            if ($versionNumber -lt 0) { continue }
+            if ($seenVersions.ContainsKey($versionNumber)) {
+                throw "数据库 $($Database.Name) 存在重复迁移版本 V${versionNumber}：$($seenVersions[$versionNumber]) 与 $($file.Name)。同一库内版本号必须唯一。"
+            }
+            $seenVersions[$versionNumber] = $file.Name
+            $entries += [pscustomobject]@{
+                VersionNumber = $versionNumber
+                File = $file
+            }
+        }
+    }
+
+    $records = @()
+    # 按数字版本号排序，避免字符串排序出现 V10 跑到 V2 前面的问题。
+    foreach ($entry in ($entries | Sort-Object VersionNumber)) {
+        $relative = $entry.File.FullName.Substring($MigrationsRoot.Length + 1).Replace('\', '/')
+        $records += [pscustomobject]@{
+            File = $entry.File
+            RelativePath = $relative
+            Version = "V$($entry.VersionNumber)"
+            Checksum = (Get-FileHash -LiteralPath $entry.File.FullName -Algorithm SHA256).Hash.ToLower()
+        }
+    }
+    return $records
+}
+
+<#
+.SYNOPSIS
+    读取数据库的迁移接入状态：业务表数量与已登记迁移记录数。
+.DESCRIPTION
+    必须在 schema_migration 记录表创建后调用。业务表数量排除 schema_migration 本身，用于区分全新空库与存量库；
+    已登记记录数用于判断库里是否已经有迁移历史。该函数只执行只读查询，失败时抛出异常，
+    避免在状态不明时继续执行或登记迁移。
+#>
+function Get-DatabaseMigrationState {
+    param([Parameter(Mandatory)][string]$Password, [Parameter(Mandatory)]$Database)
+    $schemaLiteral = $Database.Name.Replace("'", "''")
+    $tableCount = [int](Invoke-MySqlScalar -Password $Password -Database $Database.Name `
+        -Query "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$schemaLiteral' AND table_name <> '$MigrationTable';")
+    $recordCount = [int](Invoke-MySqlScalar -Password $Password -Database $Database.Name `
+        -Query "SELECT COUNT(*) FROM ``$MigrationTable``;")
+    return [pscustomobject]@{
+        ExistingTables = $tableCount
+        AppliedRecords = $recordCount
+    }
+}
+
+<#
+.SYNOPSIS
+    建库建号 + 按记录表增量执行各库迁移，并支持存量库一次性接入基线。
+.DESCRIPTION
+    分两阶段执行，避免处理到中途才发现某个存量库无法接入而留下半迁移状态：
+      1. 预检与初始化：先完整收集并校验各库迁移脚本（目录存在、版本号唯一），再幂等建库、建服务账号、授权、
+         创建 schema_migration 记录表，并读取每个库的业务表数量与已有记录数。
+      2. 迁移/接入：全新库（无业务表）按版本号执行全部脚本并逐条登记；已接入库按记录表跳过已执行项，
+         仅执行新增脚本；存量库（已有业务表但记录数为 0）默认直接抛错，必须由运维显式使用 adopt 命令
+         或 -AdoptExisting 确认库结构已与当前发布包一致后，才把当前全部脚本的路径、版本与 SHA-256
+         写入记录表作为基线（不重复执行历史脚本）。
+
+    校验和规则：已登记且 checksum 一致 → 跳过；checksum 不一致 → 直接中止。已应用的迁移不可修改，
+    需人工核对库结构后同步记录表（相当于 Flyway repair）。脚本执行失败立即抛出，后续数据库不再处理；
+    数据库迁移不做自动回滚，执行前应按部署流程备份。
+
+    幂等与并发边界：建库、建号、授权、建记录表可重复执行；基线写入前通过状态检查确保只在记录为空时发生，
+    主键 name 也会阻止重复基线。数据库迁移整体不是并发安全的，同一目标库不应同时运行两个 migrate/adopt
+    进程，否则可能在脚本执行后写记录时触发主键冲突，需要人工核对已执行内容后再重试。
 #>
 function Invoke-DatabaseMigrations {
-    param([Parameter(Mandatory)]$EnvMap)
+    param(
+        [Parameter(Mandatory)]$EnvMap,
+        [switch]$AdoptExisting
+    )
     $rootPassword = Get-EnvValue -Map $EnvMap -Key $MySqlAdminPasswordVar
     if ($rootPassword -eq '') { throw "deploy.env 缺少 $MySqlAdminPasswordVar，无法初始化数据库。" }
 
     Write-Step '数据库：建库建号与迁移'
+
+    # 预检阶段：先完整收集脚本并校验版本唯一，避免已经改过部分库之后才因脚本命名问题失败。
+    $plans = @()
     foreach ($db in $Databases) {
+        $records = @(Get-DatabaseMigrationRecords -Database $db)
+        if ($records.Count -eq 0) {
+            throw "数据库 $($db.Name) 未找到任何 V<n>__*.sql 迁移脚本，请检查发布包 sql\migrations\$($db.Name) 是否完整。"
+        }
+        $plans += [pscustomobject]@{
+            Database = $db
+            Records = $records
+            ExistingTables = 0
+            AppliedRecords = 0
+            NeedsAdoption = $false
+        }
+    }
+
+    # 第一阶段：建库建号、创建记录表并探测每个库的状态；本阶段只做幂等初始化，不执行任何业务迁移。
+    foreach ($plan in $plans) {
+        $db = $plan.Database
         $account = $db.Account
         $password = Get-EnvValue -Map $EnvMap -Key $db.PasswordVar
         if ($password -eq '') { throw "deploy.env 缺少 $($db.PasswordVar)，无法为 $($db.Name) 建号。" }
@@ -209,36 +314,57 @@ CREATE TABLE IF NOT EXISTS ``$MigrationTable`` (
 "@
         Invoke-MySql -Password $rootPassword -Database $db.Name -Query $createTable
 
-        # 按来源目录顺序收集脚本（order_db 的历史 V1~V4 在根目录，需先于 order_db 子目录执行）。
-        $files = @()
-        foreach ($dir in (Get-MigrationSourceDirs -Database $db)) {
-            if (-not (Test-Path -LiteralPath $dir)) { continue }
-            $dirFiles = Get-ChildItem -LiteralPath $dir -File -Filter '*.sql' |
-                Where-Object { (Get-MigrationVersion -FileName $_.Name) -ge 0 } |
-                Sort-Object { Get-MigrationVersion -FileName $_.Name }
-            $files += $dirFiles
+        $state = Get-DatabaseMigrationState -Password $rootPassword -Database $db
+        $plan.ExistingTables = $state.ExistingTables
+        $plan.AppliedRecords = $state.AppliedRecords
+        # 存量库判定：已有业务表但一条迁移记录都没有，说明库不是由部署工具迁移出来的。
+        # 若已有部分记录，则视为已接入，后续按正常增量规则补齐未登记脚本。
+        $plan.NeedsAdoption = ($state.ExistingTables -gt 0 -and $state.AppliedRecords -eq 0)
+    }
+
+    # 存量库接入闸门：未显式确认时在真正执行任何迁移前统一中止，避免部分库已执行、部分库报错。
+    $unadopted = @($plans | Where-Object { $_.NeedsAdoption })
+    if ($unadopted.Count -gt 0 -and -not $AdoptExisting) {
+        $names = ($unadopted | ForEach-Object { "$($_.Database.Name)（$($_.ExistingTables) 张业务表）" }) -join '、'
+        throw "检测到存量库但迁移记录为空：$names。请先确认库内结构已与当前发布包一致，再执行 order-system.ps1 adopt 登记基线（或在 install/update/migrate 上附加 -AdoptExisting）；结构未核对时不要直接登记，否则未执行的迁移会被跳过。"
+    }
+
+    # 第二阶段：执行增量迁移；存量库仅在显式选择接入时登记基线，不重复执行历史脚本。
+    foreach ($plan in $plans) {
+        $db = $plan.Database
+        if ($plan.NeedsAdoption) {
+            # 接入基线：把当前包内该库的全部版本脚本登记为已应用，applied_at 统一记为接入时间。
+            # 这里不执行 SQL，只写记录；用一条多值 INSERT 让全量基线登记在单条语句内原子完成，
+            # 若主键 name 冲突（并发接入或重复登记）整条语句失败回滚，不会留下部分基线记录，
+            # 也不会覆盖已有 checksum。接入后下一次 migrate 会按 checksum 校验并继续执行未来新增脚本。
+            $values = @()
+            foreach ($record in $plan.Records) {
+                $escapedName = $record.RelativePath.Replace("'", "''")
+                $values += "('$($record.Version)','$escapedName',NOW(),'$($record.Checksum)')"
+            }
+            $insert = "INSERT INTO ``$MigrationTable`` (version, name, applied_at, checksum) VALUES $($values -join ',');"
+            Invoke-MySql -Password $rootPassword -Database $db.Name -Query $insert
+            Write-Ok "$($db.Name) 存量库已接入迁移基线（登记 $($plan.Records.Count) 个脚本，未重复执行）"
+            continue
         }
 
-        foreach ($file in $files) {
-            $relative = $file.FullName.Substring($MigrationsRoot.Length + 1).Replace('\', '/')
-            $checksum = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLower()
-            $version = 'V' + (Get-MigrationVersion -FileName $file.Name)
-
+        foreach ($record in $plan.Records) {
+            $escapedName = $record.RelativePath.Replace("'", "''")
             $existing = Invoke-MySqlScalar -Password $rootPassword -Database $db.Name `
-                -Query "SELECT checksum FROM ``$MigrationTable`` WHERE name='$relative' LIMIT 1;"
+                -Query "SELECT checksum FROM ``$MigrationTable`` WHERE name='$escapedName' LIMIT 1;"
             if ($existing -ne '') {
-                if ($existing -ne $checksum) {
+                if ($existing -ne $record.Checksum) {
                     # 已应用的迁移不可修改：文件被改过意味着「库里的结构」与「脚本描述的结构」已不一致，
                     # 继续执行只会让差异扩大。这里直接中止，交由人工核对后同步记录表（相当于 Flyway repair）。
-                    throw "$($db.Name)/$relative 已执行但文件内容已变更（记录 checksum=$existing，当前=$checksum）。已应用的迁移不可修改；如确认为人工修复，请先核对库内结构并同步 $MigrationTable 中该行 checksum 后再执行。"
+                    throw "$($db.Name)/$($record.RelativePath) 已执行但文件内容已变更（记录 checksum=$existing，当前=$($record.Checksum)）。已应用的迁移不可修改；如确认为人工修复，请先核对库内结构并同步 $MigrationTable 中该行 checksum 后再执行。"
                 }
                 continue
             }
 
-            Invoke-MySql -Password $rootPassword -Database $db.Name -InputFile $file.FullName
-            $insert = "INSERT INTO ``$MigrationTable`` (version, name, applied_at, checksum) VALUES ('$version','$relative',NOW(),'$checksum');"
+            Invoke-MySql -Password $rootPassword -Database $db.Name -InputFile $record.File.FullName
+            $insert = "INSERT INTO ``$MigrationTable`` (version, name, applied_at, checksum) VALUES ('$($record.Version)','$escapedName',NOW(),'$($record.Checksum)');"
             Invoke-MySql -Password $rootPassword -Database $db.Name -Query $insert
-            Write-Ok "$($db.Name) 已执行 $relative"
+            Write-Ok "$($db.Name) 已执行 $($record.RelativePath)"
         }
     }
 }
@@ -324,7 +450,7 @@ function Invoke-Install {
     Assert-JavaVersion
     Initialize-DeployLayout
     $envMap = Get-DeployEnv
-    if (-not $SkipDb) { Invoke-DatabaseMigrations -EnvMap $envMap }
+    if (-not $SkipDb) { Invoke-DatabaseMigrations -EnvMap $envMap -AdoptExisting:$AdoptExisting }
     if (-not $SkipNacos) { Publish-NacosRoute -EnvMap $envMap }
 
     Write-Step '安装业务服务'
@@ -348,7 +474,7 @@ function Invoke-Update {
     $envMap = Get-DeployEnv
     $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 
-    if (-not $SkipDb) { Invoke-DatabaseMigrations -EnvMap $envMap }
+    if (-not $SkipDb) { Invoke-DatabaseMigrations -EnvMap $envMap -AdoptExisting:$AdoptExisting }
 
     Write-Step "更新业务服务（备份标记 $timestamp）"
     $targets = Resolve-TargetServices -Names $Only
@@ -402,7 +528,22 @@ function Invoke-Rollback {
 function Invoke-Migrate {
     Initialize-DeployLayout
     $envMap = Get-DeployEnv
-    Invoke-DatabaseMigrations -EnvMap $envMap
+    Invoke-DatabaseMigrations -EnvMap $envMap -AdoptExisting:$AdoptExisting
+}
+
+<#
+.SYNOPSIS
+    接入存量库：为已有业务表但迁移记录为空的库登记当前迁移基线。
+.DESCRIPTION
+    adopt 只允许显式调用，等价于 migrate -AdoptExisting；它仍会执行幂等建库/建号/授权与记录表创建，
+    但不会执行存量库的历史迁移脚本，只按当前发布包内脚本写入 schema_migration 基线记录。
+    调用前必须确认这些库的结构已与当前发布包一致，否则未执行的脚本会被误标为已应用。
+    全新空库在这个命令下仍按正常流程执行全部迁移。
+#>
+function Invoke-Adopt {
+    Initialize-DeployLayout
+    $envMap = Get-DeployEnv
+    Invoke-DatabaseMigrations -EnvMap $envMap -AdoptExisting
 }
 
 function Show-Status {
@@ -488,6 +629,7 @@ switch ($Action) {
     'install'   { Invoke-Install }
     'update'    { Invoke-Update }
     'rollback'  { Invoke-Rollback }
+    'adopt'     { Invoke-Adopt }
     'migrate'   { Invoke-Migrate }
     'status'    { Show-Status }
     'start'     { Invoke-Start }
