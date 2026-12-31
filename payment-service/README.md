@@ -34,6 +34,8 @@
 | `MockChannelNotifier` | 虚拟线程异步回调，最多 3 次重试 |
 | `NotifySignatureUtils` | HMAC-SHA256 规范串验签，300 秒时间窗 + 常量时间比较 |
 | `PaymentController` | 学生端支付单创建与查询 |
+| `PaymentAdministrationController` / `PaymentAdminQueryServiceImpl` | 管理端按订单只读查询支付单（2026-12-30 新增） |
+| `DefaultDataScopeService` | 支付服务的数据范围判定：范围事实取自 user-service，档口归属取自 product-service |
 | `PaymentNotifyController` / `PaymentCloseInternalController` / `PaymentRefundInternalController` | 渠道回调与内部关单/退款接口 |
 | `OrderInternalClient` | 订单内部调用（刻意不配 fallback：推进失败必须显式留痕） |
 
@@ -136,8 +138,8 @@
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
 | POST | `/payments` | CUSTOMER | 创建支付单（订单号、渠道、余额支付需支付密码） |
-| GET | `/payments/{paymentId}` | CUSTOMER | 支付单状态（归属校验） |
 | GET | `/payments/order/{orderId}` | CUSTOMER | 按订单查最近支付单（前端轮询） |
+| GET | `/payments/admin/orders/{orderId}` | SYSTEM_ADMIN、GENERAL_MANAGER | 管理端按订单查全部支付单（只读）；订单不在操作者范围内按 404 处理 |
 | POST | `/internal/payments/notify` | 渠道验签 | HMAC 签名回调（网关不暴露） |
 | POST | `/internal/payments/orders/{orderId}/close` | X-Internal-Token | 超时关单编排 |
 | GET | `/internal/payments/orders/{orderId}/refund-fact` | X-Internal-Token | 退款事实 |
@@ -145,6 +147,29 @@
 | GET/POST | `/mock/channel/*` | dev profile | 模拟渠道收银台与支付触发（仅本地） |
 
 顾客侧**没有**「标记支付成功」端点——支付状态只能由回调或余额结算驱动。
+管理端同样**没有**任何支付单写接口：不提供关单、补偿重推或人工改状态。
+
+原 `GET /payments/{paymentId}`（按内部支付单 ID 查询）已随 G10（2026-12-30）下线，学生端统一走 `/payments/order/{orderId}`，管理端只读核对走 `/payments/admin/orders/{orderId}`。
+
+### 管理端支付单只读查询（2026-12-30）
+
+按决策 D4，可见角色为系统管理员与总经理，用于退款核对与掉单排障。
+
+- **唯一入口是订单**：`GET /payments/admin/orders/{orderId}` 按订单返回全部支付单（按创建时间升序）。
+  不提供按学生、按时间范围的自由检索，避免越权拉取；同一订单因换渠道或重试产生的多笔支付单会全部返回。
+- **可见性双重判定**：角色门禁在控制器层（`@PreAuthorize`），数据范围在服务层——
+  先向订单服务确认订单存在并取得所属档口，再按操作者的数据范围判定该订单是否可见。
+  订单与支付单都是私有数据，越权与不存在对外表现一致，统一返回 404「订单不存在」，
+  避免调用方靠错误码差异探测订单是否存在。
+- **系统管理员按平台级只读**：与举报受理同一口径，系统管理员不受业务数据范围约束；
+  总经理仍按数据范围判定，全平台范围可见全部订单。
+- **范围事实不可确认即拒绝**：范围查询失败、订单缺少档口归属或依赖服务不可用时一律失败，
+  绝不把「查不到」当成「没有支付单」放行。
+- **只读不写审计**：读操作不是处置动作，不写管理操作审计。
+- **不暴露付款人**：返回视图刻意不含 `userId`，管理端核对支付事实只需要渠道、金额、状态与回调次数。
+
+已知限制：系统管理员目前没有订单页面入口（管理端订单页仅对档口负责人、餐厅经理与总经理开放），
+因此该角色的支付单只读能力目前只能通过接口调用，管理端页面入口待后续补充。
 
 ## 消息、异步与缓存设计
 

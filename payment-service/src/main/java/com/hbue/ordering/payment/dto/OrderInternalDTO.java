@@ -28,6 +28,14 @@ public class OrderInternalDTO {
     private String orderNo;
 
     /**
+     * 订单所属档口 ID。
+     *
+     * <p>管理端只读查询支付单时，用它按操作者的数据范围判断订单是否可见。
+     * 该字段由订单服务内部接口提供，支付服务不自行推断订单归属。</p>
+     */
+    private Long windowId;
+
+    /**
      * 下单用户 ID。
      */
     private Long userId;

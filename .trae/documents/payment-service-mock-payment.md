@@ -51,8 +51,9 @@ CLI，运维命令走 `wsl --`）。
 | 方法 | 路径                        | 说明                                                                                                                              |
 |------|-----------------------------|-----------------------------------------------------------------------------------------------------------------------------------|
 | POST | `/payments`                 | body `{orderId}`，创建支付单；金额取订单快照绝不取客户端；已有 CREATED 单幂等返回；归属不符按 404 防泄露（沿用 cancelOrder 模式） |
-| GET  | `/payments/{paymentId}`     | 查支付状态（校验归属）                                                                                                            |
 | GET  | `/payments/order/{orderId}` | 按订单查最新支付单（前端轮询用）                                                                                                  |
+
+> 原 `GET /payments/{paymentId}`（查支付状态、校验归属）已随 G10（2026-12-30）下线，学生端统一走 `/payments/order/{orderId}`；本文保留为初版设计记录。
 
 **渠道回调**（无 JWT，验签）：`POST /internal/payments/notify`，Header `X-Channel-Signature`(HMAC-SHA256 hex) +
 `X-Channel-Timestamp`；body 含 `paymentNo/channelTradeNo/paidAmount(字符串!)/status/timestamp`。

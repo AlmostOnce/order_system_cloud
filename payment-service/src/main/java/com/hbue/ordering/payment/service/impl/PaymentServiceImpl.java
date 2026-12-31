@@ -361,18 +361,6 @@ public class PaymentServiceImpl
     }
 
     /**
-     * 查询支付单状态（校验归属）。
-     *
-     * @param userId    当前登录顾客 ID
-     * @param paymentId 支付单 ID
-     * @return 支付单状态视图
-     */
-    @Override
-    public PaymentStatusVO getPaymentStatus(Long userId, Long paymentId) {
-        return PaymentStatusVO.from(getOwnedPayment(userId, paymentId));
-    }
-
-    /**
      * 按订单查询最近一笔支付单（校验归属）。
      *
      * @param userId  当前登录顾客 ID
@@ -648,24 +636,6 @@ public class PaymentServiceImpl
             );
         }
         return order;
-    }
-
-    /**
-     * 查询归属校验后的支付单。
-     *
-     * @param userId    当前登录顾客 ID
-     * @param paymentId 支付单 ID
-     * @return 支付单
-     */
-    private PaymentDO getOwnedPayment(Long userId, Long paymentId) {
-        PaymentDO paymentDO = getById(paymentId);
-        if (paymentDO == null || !userId.equals(paymentDO.getUserId())) {
-            throw new BusinessException(
-                    CommonErrorCode.NOT_FOUND,
-                    "支付单不存在"
-            );
-        }
-        return paymentDO;
     }
 
     /**

@@ -60,25 +60,9 @@ public class PaymentController {
         );
     }
 
-    /**
-     * 查询支付单状态。
-     *
-     * @param jwt       当前登录顾客 JWT
-     * @param paymentId 支付单 ID
-     * @return 支付单状态
-     * @throws NumberFormatException JWT subject 不是数值格式时抛出
-     */
-    @GetMapping("/{paymentId}")
-    @PreAuthorize("hasRole('CUSTOMER')")
-    public ApiResponse<PaymentStatusVO> getPaymentStatus(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable("paymentId") Long paymentId
-    ) {
-        Long userId = Long.valueOf(jwt.getSubject());
-        return ApiResponse.success(
-                paymentService.getPaymentStatus(userId, paymentId)
-        );
-    }
+    // 原 GET /payments/{paymentId}（按内部支付单 ID 查询）已随 G10（2026-12-30）下线：
+    // 全仓检索确认学生端、管理端与其它服务均无调用方，学生端统一走 /order/{orderId}；
+    // 管理端只读核对走 PaymentAdministrationController 的 /admin/orders/{orderId}。
 
     /**
      * 按订单查询最近一笔支付单（前端轮询用）。

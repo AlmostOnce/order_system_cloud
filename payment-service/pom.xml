@@ -50,6 +50,16 @@
             <version>1.0.0-SNAPSHOT</version>
         </dependency>
 
+        <!--
+            商品服务契约：管理端只读查询支付单时按操作者数据范围判定订单可见性，
+            需要把订单所属档口换算为所属餐厅。
+        -->
+        <dependency>
+            <groupId>com.hbue.ordering</groupId>
+            <artifactId>product-api</artifactId>
+            <version>1.0.0-SNAPSHOT</version>
+        </dependency>
+
         <!-- 提供支付服务的 Spring Boot Web 运行环境。 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

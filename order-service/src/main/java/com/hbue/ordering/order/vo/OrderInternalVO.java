@@ -37,6 +37,14 @@ public class OrderInternalVO {
     private String orderNo;
 
     /**
+     * 订单所属档口 ID。
+     *
+     * <p>新增字段：支付服务的管理端只读查询需要据此按操作者的数据范围判断
+     * 订单是否可见。仅做数据范围换算，不对外暴露。</p>
+     */
+    private Long windowId;
+
+    /**
      * 下单用户 ID。
      */
     private Long userId;
@@ -73,6 +81,7 @@ public class OrderInternalVO {
                 .paymentExpiresAt(com.hbue.ordering.order.util.OrderPaymentDeadline.epochMillis(orderDO))
                 .serverTime(System.currentTimeMillis())
                 .orderNo(orderDO.getOrderNo())
+                .windowId(orderDO.getWindowId())
                 .userId(orderDO.getUserId())
                 .totalAmount(orderDO.getTotalAmount())
                 .discountAmount(orderDO.getDiscountAmount() == null ? BigDecimal.ZERO : orderDO.getDiscountAmount())

@@ -134,6 +134,26 @@ public interface PaymentMapper extends BaseMapper<PaymentDO> {
             @Param("failReason") String failReason
     );
 
+    /**
+     * 查询订单的全部支付单，供管理端只读核对使用。
+     *
+     * <p>按创建时间升序返回，同一订单可能因换渠道或重试产生多笔支付单，
+     * 管理端需要看到全部尝试而不是只看最后一笔。显式列出列名，
+     * 避免把虚拟列 active_flag 一并查出。</p>
+     *
+     * @param orderId 订单 ID
+     * @return 支付单列表；该订单没有支付单时返回空列表
+     */
+    @Select("""
+            SELECT payment_id, payment_no, order_id, order_no, channel_code, amount, paid_amount,
+                   channel_trade_no, status, fail_reason, notify_count, last_notify_at, success_time,
+                   created_at, updated_at
+            FROM payments
+            WHERE order_id = #{orderId}
+            ORDER BY created_at ASC, payment_id ASC
+            """)
+    java.util.List<PaymentDO> selectAdminListByOrderId(@Param("orderId") Long orderId);
+
     @Select("SELECT * FROM payments WHERE order_id=#{id} ORDER BY payment_id")
     java.util.List<PaymentDO> selectAllByOrderId(@Param("id") Long id);
 

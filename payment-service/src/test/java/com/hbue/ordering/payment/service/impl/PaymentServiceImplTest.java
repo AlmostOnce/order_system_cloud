@@ -510,10 +510,12 @@ class PaymentServiceImplTest {
 
     @Test
     void shouldHideOtherUsersPaymentAsNotFound() {
-        when(paymentMapper.selectById(9L)).thenReturn(payment("SUCCESS"));
+        // 原按 paymentId 查询接口已于 G10 下线；归属隔离语义保留在按订单查询路径上。
+        PaymentDO paymentDO = payment("SUCCESS");
+        when(paymentMapper.selectLatestByOrderId(ORDER_ID)).thenReturn(paymentDO);
 
         BusinessException exception = assertThrows(BusinessException.class,
-                () -> paymentService.getPaymentStatus(999L, 9L));
+                () -> paymentService.getLatestByOrder(999L, ORDER_ID));
 
         assertEquals(
                 CommonErrorCode.NOT_FOUND.code(),

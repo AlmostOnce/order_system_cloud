@@ -41,16 +41,6 @@ public interface PaymentService extends IService<PaymentDO> {
     PaymentCreateVO createPayment(Long userId, PaymentCreateRequest request);
 
     /**
-     * 查询支付单状态（校验归属，非本人按不存在处理）。
-     *
-     * @param userId    当前登录顾客 ID
-     * @param paymentId 支付单 ID
-     * @return 支付单状态视图
-     * @throws com.hbue.ordering.common.core.exception.BusinessException 支付单不存在或不属于当前用户时按 404 处理
-     */
-    PaymentStatusVO getPaymentStatus(Long userId, Long paymentId);
-
-    /**
      * 按订单查询最近一笔支付单（前端轮询用，校验归属）。
      *
      * @param userId  当前登录顾客 ID
