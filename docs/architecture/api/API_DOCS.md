@@ -654,5 +654,279 @@ GET/PUT成功时 `data` 为如下数组（示例编号以实际返回值为准�
 | 编号 | 结论 | 原因 |
 | --- | --- | --- |
 | B6 支付记录 | 暂不实施 | 支付库无窗口归属，按档口筛选需跨服务拼装订单事实；总经理全量支付流水涉及更多资金敏感字段，需单独设计脱敏与审计口径 |
-| B7 库存概览 | 暂不实施 | stock-service 当前只有内部接口，没有管理端安全配置与管理范围查询链路；引入需同步补齐服务间鉴权与范围校验，属于独立加固任务 |
+| B7 库存概览 | 已实施（2026-12-30 更新） | 管理端菜品库存读取（店主/食堂经理）与店主库存调整已通过商品服务转发库存服务落地，见下节「管理端菜品库存管理」；仍不含库存流水查询页、库存告警与多规格组合库存 |
 | B8 评价聚合队列 | 不新增 | 现有按档口分页评价接口已支持前端筛选未回复与低分评价，新增聚合接口会与评论服务重复 |
+
+## 学生端收藏榜与收藏事件内部导出（2026-12-30）
+
+### 学生端菜品收藏榜
+
+- `GET /api/statistics/rankings/favorites?period=ALL|MONTH|WEEK&limit=50`
+- 权限：`CUSTOMER`（未登录 401，非顾客 403）；网关转发至 `statistics-service`。
+- `period` 缺省 `ALL`（当前净收藏总榜），`MONTH` 为本月新增收藏去重人数，`WEEK` 为本周（ISO 自然周）新增收藏去重人数；忽略大小写与首尾空白，非法值 400「榜单周期仅支持 ALL、MONTH 或 WEEK」。
+- `limit` 缺省 50，范围 1-100，越界 400「榜单数量应在 1 到 100 之间」。
+- 响应 `data`：`{period, periodKey, updatedAt, items:[{rank, productId, favoriteCount}]}`；`periodKey` 为 `ALLTIME` / `YYYY-MM` / `YYYY-Www`，`updatedAt` 为 UTC ISO 时间；只返回聚合人数与菜品编号，不含用户标识；无收藏返回 `items: []`。
+
+### 用户服务收藏事件内部导出（仅服务间）
+
+- `GET /internal/users/favorite-events?afterId=0&watermark=&limit=200`
+- 仅直连 `user-service`，网关不路由；必须携带 `X-Internal-Token`，缺失或不匹配 401。
+- 供 `statistics-service` 收藏榜历史回填使用：`afterId` 为上一页末条发件箱编号（首屏 0），`watermark` 首屏省略、后续原样传回，`limit` 1-500（默认 200）。
+- 响应 `data`：`{watermark, items:[{id, userId, targetType, targetId, active, changedAt}], nextCursor, hasMore}`；含用户内部编号，只允许受信任内部服务消费，不得转发到学生端或管理端。
+
+## 管理端菜品库存管理（2026-12-30）
+
+### 管理端接口（product-service，经 Gateway 前缀 `/api`）
+
+| 方法与路径 | 权限及行为 |
+|---|---|
+| `GET /products/admin/windows/{windowId}/stocks` | `STALL_MANAGER` / `RESTAURANT_MANAGER` JWT；先校验窗口数据范围，再转发库存服务，返回该档口全部菜品的库存视图（含未配置库存的菜品） |
+| `PUT /products/admin/windows/{windowId}/products/{productId}/stock` | 仅 `STALL_MANAGER` JWT；校验窗口数据范围与菜品归属，透传操作者 ID 调用库存服务，审计动作 `STOCK_ADJUST`（目标类型 `PRODUCT`，目标为菜品 ID） |
+
+调整请求体：
+
+```json
+{
+  "mode": "SET",
+  "quantity": 20,
+  "reason": "午市补货",
+  "requestId": "stock-7f1c2a"
+}
+```
+
+- `mode`：`SET` 表示把可售数量设为 `quantity`（必须 ≥ 0，`0` 即售罄），`DELTA` 表示在当前可售数量上增减（正数补货、负数扣减，最终可售数量不得小于 0）。
+- `quantity`：整数，范围 `[-1000000, 1000000]`；`reason` 可空，最多 255 字符，写入库存流水备注。
+- `requestId`：非空、最多 64 字符，满足 `[A-Za-z0-9_-]{1,64}`，用于幂等；同一库存行相同 `requestId` 重复提交返回首次结果，不重复调整、不重复写流水。
+- 返回 `ProductAdminStockVO`：`{productId, windowId, productName, saleStatus, stockId, totalQty, availableQty, configured}`；未配置库存时 `stockId` / `totalQty` / `availableQty` 为 `null`、`configured=false`。
+- 未配置库存的菜品允许首次设置：以首次设置结果同时初始化 `total_qty` 与 `available_qty`，并写入一条 `change_qty=0` 的 `ADMIN_ADJUST` 基线流水；后续调整不改 `total_qty`，流水记录实际差值。
+- 库存为 `0` 只表示售罄，不改变菜品上下架（`saleStatus`）状态；学生端收货与下单扣减契约不变，下次刷新读取生效库存。
+- 跨窗口、非本窗口菜品、角色不符分别返回 403/404；库存服务不可用返回 `COMMON_503`；结果扣成负数或版本冲突返回对应业务错误码，管理端展示服务端原文。
+
+### 库存服务内部接口（stock-service，网关不路由）
+
+| 方法与路径 | 说明 |
+|---|---|
+| `PUT /internal/stocks/admin/windows/{windowId}/products/{productId}` | 仅服务间调用，必须携带 `X-Internal-Token`；请求体含 `mode`、`quantity`、`reason`、`requestId`、`operatorId`（由商品服务从 JWT 提取后透传）；返回调整后的 `StockVO` |
+
+事务内以行锁串行化同一库存行调整并校验结果非负，写 `stock_flow`（`biz_type=ADMIN_ADJUST`、`biz_ref=requestId`、`operator_id`、`remark`）与 `stock_event_outbox`，提交后失效 Redis 快照；业务失败以 HTTP 200 + 业务码返回（如 `STOCK_CONFLICT`、`COMMON_409`、`COMMON_503`），由商品服务映射后再返回管理端。
+
+## 管理端菜品评价与评价改删角色调整（2026-12-30）
+
+### 管理端菜品评价列表（comment-service，经 Gateway 前缀 `/api`）
+
+- `GET /comments/admin/products?windowId=&cursor=&limit=&score=&hasImages=`
+- 权限：`RESTAURANT_MANAGER`、`GENERAL_MANAGER`。服务层再次校验经理角色并解析数据范围；店主、系统管理员、学生直接调用返回 403。
+- `windowId` 可选：传入时先校验操作者范围，越范围 403；不传时按操作者可见档口集合过滤，总经理平台范围不限档口。餐厅经理的餐厅范围经商品服务 `/internal/windows/ids` 展开，展开失败返回 503 fail-closed。
+- `cursor` 可选（评价 UUID，绑定当前范围与筛选条件，不匹配返回 400）；`limit` 默认 20、范围 1–50；`score` 仅支持 1 或 5；`hasImages=true` 仅查带图，存在 `has_images IS NULL` 历史记录时返回 503。
+- 响应 `data`：`{items:[{commentId, productId, productName, windowId, windowName, authorName, authorAvatarUrl, score, content, images, tags, createdAt, discussionCount, discussions}], nextCursor, hasMore}`。匿名评价按公开脱敏口径返回；名称查询失败时 `productName` / `windowName` 为 null，前端回退显示编号；无可见档口时返回空页。
+
+### 评价修改/删除权限与审计
+
+- `PUT/DELETE /comments/{commentId}`：`CUSTOMER`（仅作者本人）、`RESTAURANT_MANAGER`（本餐厅范围）、`GENERAL_MANAGER`（全平台）；店主与系统管理员直接调用返回 403。
+- `PUT/DELETE /comments/window-reviews/{reviewId}`：同上，窗口评价删除已把总经理加回角色表达式与范围判定。
+- 审计动作：`COMMENT_UPDATE`、`COMMENT_DELETE`、`REVIEW_UPDATE`、`REVIEW_DELETE`；目标类型分别为 `COMMENT` / `REVIEW`，目标 ID 为公开评价标识，审计角色为 `RESTAURANT_MANAGER`、`GENERAL_MANAGER`。
+- 删除为软删除：学生端评价列表、详情、评分汇总立即不可见，评分事件按既有 Outbox 链路更新商品投影；记录保留用于追责，当前无恢复入口。
+- 店主保留讨论回复/隐藏：`GET/POST /comments/{commentId}/discussions`（菜品评价）、`GET/POST /comments/window-reviews/{reviewId}/discussions`（窗口评价）与 `POST /comments/discussions/{discussionId}/hide` 的角色口径不变。
+
+### 商品服务内部名称接口（comment-service 调用，网关不路由）
+
+- `GET /internal/products/names?productIds=1,2`：必须携带 `X-Internal-Token`；`productIds` 为 1–100 个正整数，返回 `{productId: productName}` 映射；不过滤上下架状态，缺失菜品不返回。
+- `GET /internal/windows/names?windowIds=1,2`：用途与参数限制同上，返回档口编号到名称映射。
+
+## 举报受理与违规处置（2026-12-30）
+
+举报受理归属 user-service（队列、状态、角色与数据范围），评论正文与隐藏状态归属 comment-service。
+两者通过 comment-service 的 `/internal/comments/**` 内部接口协作：提交举报时反查来源归属，受理时执行隐藏评论。
+
+### 管理端接口（user-service，经 Gateway 前缀 `/api`）
+
+| 方法与路径 | 权限及行为 |
+|---|---|
+| `GET /moderation/reports?status=&targetType=` | `SYSTEM_ADMIN` / `GENERAL_MANAGER` / `RESTAURANT_MANAGER`；按被举报次数倒序返回对象级聚合行，列表与摘要都按受理角色的类型与数据范围收敛 |
+| `GET /moderation/reports/summary` | 同上；返回待受理、处理中、今日处置与累计举报条数，前三项按对象去重，末项是明细条数 |
+| `PATCH /moderation/reports/status` | 同上；更新某对象的举报状态，可选携带处置动作；状态更新按对象整体生效，不逐条改明细 |
+
+- `status` 可选，取值 `PENDING` / `PROCESSING` / `RESOLVED` / `REJECTED`，非法值返回 400；`targetType` 可选，取值 `COMMENT` / `AVATAR` / `NICKNAME`。
+- 响应 `data`：`{targetType, targetTypeLabel, targetId, targetContent, targetUserUuid, targetUserName, reporterCount, reportTypes, reportCount, status, statusLabel, lastReportedAt}`。`reporterCount` 是参与举报的去重人数，`reportCount` 是累计条数；`targetUserUuid` 为空表示作者反查失败，未定位。
+- 审计动作 `CONTENT_REPORT_RESOLVE`，目标类型与目标 ID 取请求体。
+
+### 处置动作
+
+请求体在 `targetType` / `targetId` / `status` 之外可选携带 `action`：
+
+```json
+{
+  "targetType": "COMMENT",
+  "targetId": "讨论公开标识",
+  "status": "RESOLVED",
+  "action": "HIDE_COMMENT"
+}
+```
+
+| 动作 | 含义 | 允许的角色 | 允许的举报类型 |
+|---|---|---|---|
+| `HIDE_COMMENT` | 隐藏被举报的评论 | `SYSTEM_ADMIN`、`GENERAL_MANAGER`、`RESTAURANT_MANAGER` | 仅 `COMMENT` |
+| `RESET_AVATAR` | 重置被举报账号头像 | 仅 `SYSTEM_ADMIN` | 仅 `AVATAR` |
+| `RESET_NICKNAME` | 重置被举报账号昵称 | 仅 `SYSTEM_ADMIN` | 仅 `NICKNAME` |
+
+- 不携带 `action` 时只更新状态，请求体形状与改造前一致；携带未知动作返回 400，不做静默忽略。
+- 动作与举报类型不匹配返回 400（如对头像类举报执行 `HIDE_COMMENT`）；非系统管理员执行账号级动作返回 403。
+- **动作先执行、成功后才改状态**：动作失败抛异常回滚，不会出现「显示已处置但内容仍可见」的半状态。
+- 隐藏评论调用评论服务内部接口，来源标注 `REPORT:<reportId>`，评论服务据此写自己的审计；调用失败统一返回 `COMMON_503`「隐藏评论失败，请稍后重试」。
+- 角色只决定「能做什么动作」，数据范围决定「能操作哪些对象」，两者必须同时成立。受理接口会按最新一条举报快照复核范围，绕过列表直接构造请求同样受限。
+
+### 角色与数据范围矩阵
+
+| 受理角色 | 可见举报类型 | 可见数据范围 | 可执行动作 |
+|---|---|---|---|
+| `SYSTEM_ADMIN` | 全部（`COMMENT` / `AVATAR` / `NICKNAME`） | 全部 | 隐藏评论、重置头像、重置昵称 |
+| `GENERAL_MANAGER` | 仅 `COMMENT` | 平台范围：全平台评论类举报 | 隐藏评论 |
+| `RESTAURANT_MANAGER` | 仅 `COMMENT` | 本餐厅来源（`source_restaurant_id`）或本档口来源（`source_window_id`） | 隐藏评论 |
+
+- 持有全平台数据范围的经理可见全平台评论类举报；只持餐厅或档口范围的经理只能看到落在范围内的举报。
+- 来源归属为空的历史记录（迁移前提交，或来源反查失败）不向食堂经理开放，只对系统管理员与全平台范围的总经理可见。
+- 头像、昵称类举报与图片黑名单仍只由系统管理员处置，不向经理开放。
+
+### 来源归属固化
+
+学生提交评论类举报时，user-service 调用 comment-service 内部接口反查该讨论所属评价的档口与餐厅，
+写入 `content_report.source_window_id` 与 `source_restaurant_id`，供食堂经理按数据范围筛选与处置：
+
+- 反查失败或评论服务不可用时按来源留空保存，**不阻断举报受理**——队列里仍有内容快照与作者信息，只是该条记录不向食堂经理开放。
+- 头像与昵称类举报不指向某个餐厅的档口，来源字段保持为空。
+- 反查在举报事务内完成，只读一次内部调用；写入时固化来源，避免事后补查时评论已被撤回导致归属永久丢失。
+
+### 评论服务内部接口（comment-service，网关不路由）
+
+| 方法与路径 | 说明 |
+|---|---|
+| `GET /internal/comments/discussions/{discussionId}/source` | 仅服务间调用，必须携带 `X-Internal-Token`；返回 `{windowId, restaurantId}`；讨论不存在返回 404，档口缺失或商品服务调用失败返回 503 |
+| `POST /internal/comments/discussions/{discussionId}/hide` | 仅服务间调用，必须携带 `X-Internal-Token`；请求体 `{source, operatorId}`，`source` 固定为 `REPORT:<reportId>`；已隐藏的讨论按幂等成功返回，作者已撤回的讨论返回冲突 |
+
+## 支付管理端只读查询（2026-12-30）
+
+按决策 D4，系统管理员与总经理可在管理端按订单查看全部支付单，用于退款核对与掉单排障。
+本期**只读**：不提供关单、补偿重推、对账报表或人工改状态。
+
+### 管理端接口（payment-service，经 Gateway 前缀 `/api`）
+
+| 方法与路径 | 权限及行为 |
+|---|---|
+| `GET /payments/admin/orders/{orderId}` | `SYSTEM_ADMIN` / `GENERAL_MANAGER`；按订单返回全部支付单（按创建时间升序） |
+
+- `orderId` 必须为正整数，否则返回 400「订单 ID 必须为正整数」。
+- 响应 `data` 数组元素：`{paymentId, paymentNo, orderId, orderNo, channelCode, amount, paidAmount, status, channelTradeNo, successTime, createdAt, notifyCount, failReason}`。
+  `status` 取值 `CREATED`（待支付）/ `SUCCESS`（支付成功）/ `FAILED`（支付失败）/ `CLOSED`（已关闭）；
+  `channelCode` 取值 `MOCK`（模拟支付）/ `BALANCE`（余额支付）。
+  视图**不含 `userId`**：付款人属于学生个人信息，管理端核对支付事实不需要。
+- 订单存在但没有支付单时返回空数组；订单不存在或不在操作者范围内统一返回 404「订单不存在」。
+- 只读接口不写管理操作审计：读操作不是处置动作。
+
+### 可见性判定
+
+- **角色门禁**在控制器层（`@PreAuthorize("hasAnyRole('SYSTEM_ADMIN','GENERAL_MANAGER')")`）。
+- **数据范围**在服务层：先向订单服务确认订单存在并取得所属档口，再按操作者的数据范围判定该订单是否可见。
+  持有全平台范围的总经理可见全部订单；只持餐厅或档口范围的经理只能看到落在范围内的订单。
+- **系统管理员按平台级只读**：与举报受理同一口径，系统管理员不受业务数据范围约束。
+- 订单与支付单都是私有数据，**越权与不存在对外表现一致**（均为 404），避免用错误码差异探测订单是否存在。
+- 范围事实不可确认（范围服务不可用、订单缺少档口归属）时一律失败，不会把「查不到」当成「没有支付单」。
+
+### 管理端页面入口
+
+- 订单工作台（`OrdersView`）的行内「支付单」按钮，打开只读支付单对话框。
+- 退款审批（`RefundQueueView`）的审批弹窗内展示该订单的支付单，便于退款前核对收款事实。
+- 两处入口均只对系统管理员与总经理渲染；前端隐藏入口不是安全边界，后端仍按角色与数据范围复核。
+
+两个接口都不在网关 `/api/**` 路由内，外部不可达。角色与数据范围由用户服务受理侧校验，评论服务只负责凭据校验、参数校验与归属查询。
+
+## AI 长期记忆「对话确认」链路（2026-12-30）
+
+助手对话在回答结束后会判断用户本轮是否明确表达了一个值得长期记住、且尚未记录过的偏好。
+判断结果以「待确认提议」随响应下发，**不会自动写入记忆**；用户点「记住」后才会调用确认接口落库。
+
+### 对话响应新增字段（ai-service，经 Gateway 前缀 `/api`）
+
+| 方法与路径 | 权限及行为 |
+|---|---|
+| `POST /ai/chat` | `CUSTOMER`；响应 `data` 新增可选字段 `memoryProposal` |
+| `POST /ai/chat/stream` | `CUSTOMER`；`done` 事件的数据即 `AiChatResponse`，同样携带 `memoryProposal` |
+
+- `memoryProposal` 为 `null`（无提议）或 `{ "content": "一句话偏好" }`，例如 `{ "content": "不吃辣" }`。
+- 字段缺失或结构不合法时按无提议处理：旧客户端忽略未知字段即可，不影响原有解析分支。
+- 提议只表示「建议记住」，不代表已生效的记忆；真正写入仍走下面的确认接口。
+- 提议不会在每轮回答都出现：只有用户消息命中偏好表达词且模型判定存在可记偏好时才下发；
+  同一会话最多一条，同一用户相同内容不重复提议（与已有记忆归一化比对）。
+- 判定失败（Redis 不可用、模型不可用、输出不可解析、复核不通过）一律按无提议处理，不影响本轮回答返回。
+- 金额、库存、订单状态、账号与身份信息不进入提议；服务端在写入前再过一次长度与敏感校验，前端不参与判定。
+
+### 学生端确认写入接口（ai-service，经 Gateway 前缀 `/api`）
+
+| 方法与路径 | 权限及行为 |
+|---|---|
+| `POST /ai/memory/confirm` | `CUSTOMER`；写入一条长期偏好，来源固定记为 `BUSINESS_CONFIRMED` |
+
+- 请求体 `{ "content": "一句话偏好" }`，长度与内容校验与 `POST /ai/memory` 完全一致。
+- 内容含手机号、证件号、地址、订单号或金额时返回 `AI_400_05`；超出长度上限返回 `AI_400_02`。
+- 功能未开启或当前账号不在灰度白名单内时返回 `AI_503_11`，此时页面保留提议条并展示服务端原文，允许重试。
+- 同一用户相同内容按内容哈希幂等返回已有条目，不会产生重复记忆。
+- 该接口标注 `@AuditCoverageExempt`：写入事实由 `ai_user_memory` 台账的来源与时间承载，不进管理操作审计。
+
+### 相关接口
+
+| 方法与路径 | 权限及行为 |
+|---|---|
+| `GET /ai/memory` | `CUSTOMER`；读取本人已保存的长期偏好列表 |
+
+相关设计口径见 [AI_MEMORY_PLAN.md](../../plans/ai/AI_MEMORY_PLAN.md) §17。
+
+## 管理端知识库详情与检索测试（2026-12-30）
+
+管理端知识库页新增只读详情抽屉与检索测试入口，用于核对单篇台账状态与验证检索效果；两者都只读，不写台账或向量，不影响学生端帮助中心检索。
+
+### 接口（ai-service，经 Gateway 前缀 `/api`）
+
+| 方法与路径 | 权限及行为 |
+|---|---|
+| `GET /ai/admin/knowledge/documents/{id}` | `SYSTEM_ADMIN` / `GENERAL_MANAGER`；返回单篇文档台账详情 `AiKnowledgeDocumentVO`；文档不存在或已删除返回 404（`AI_404_03`）；只读豁免审计 |
+| `POST /ai/knowledge/search` | 任意已认证用户；请求体 `{query, topK?, minSimilarity?, category?}`，`query` 必填且最长 500，`topK` 1~100，`minSimilarity` 0~1，`category` 可选最长 64；返回 `{query, hits}`，`hits` 按相似度降序；向量库未启用或检索失败返回 503（`AI_503_05`）；只读豁免审计 |
+
+- 详情抽屉展示标题、原件来源、分类、格式与版本标签、启用状态、切块数、向量索引状态、最近索引时间、向量模型与索引结构，并提供原件下载入口（凭 `fileKey` 走文件服务）。
+- 文档索引状态不是 `READY` 时，抽屉提示「向量索引未就绪」，不作为错误处理；索引失败时额外展示服务端 `lastError` 摘要。
+- 检索测试只提交查询词与可选分类，`topK` 与相似度阈值取服务端默认值；命中片段展示标题、分类、章节/块序号、片段正文、相似度与向量写入时间。
+- 是否无结果以服务端返回 `hits` 是否为空为准，前端不按分数二次过滤；空结果展示「没有命中片段」。
+- 详情与检索测试入口仅对 `SYSTEM_ADMIN`、`GENERAL_MANAGER` 渲染（与 `AI_KNOWLEDGE_ALLOWED_ROLES` 一致）；其他角色调用管理详情接口由后端拒绝（403）。检索接口本身按任意已认证用户开放，供对话工具与帮助中心复用。
+
+## 工单向量索引回填管理入口（G8，2026-12-30）
+
+管理端工单页（`TicketsView.vue`）工具区新增「补齐向量索引」按钮，仅对 `SYSTEM_ADMIN`、`GENERAL_MANAGER` 渲染（常量 `TICKET_INDEX_BACKFILL_ALLOWED_ROLES`）；餐厅经理与店主不渲染按钮，直接调用接口也由后端拒绝（403）。单次点击只执行一批，页面不轮询、不自动续跑。
+
+| 方法与路径 | 权限及行为 |
+|---|---|
+| `POST /support/management/tickets/ai-index/backfill` | `SYSTEM_ADMIN` / `GENERAL_MANAGER`；参数经 **Query 查询参数**传递（`@RequestParam`，非请求体）：`beforeId`（可选 Long，扫描内部主键 `id < beforeId` 的工单，按 `id DESC` 排序；为空从最新工单开始）、`limit`（可选，默认取 `support.ai.index-sync-batch-size` 即 50，服务端夹取到 1~100）；审计 `TICKET_AI_INDEX_BACKFILL`（`targetType=TICKET`、`targetId=backfill`） |
+
+- 响应 `data`：`{scanned, changed, unchanged, failed, nextBeforeId, hasMore}`。`scanned` 为本批扫描工单数，`changed` 为实际重算向量并写入的条数，`unchanged` 为内容哈希未变化跳过的条数，`failed` 为单条索引异常计数（单条失败不中断整批）；`hasMore=true` 时 `nextBeforeId` 为本批最后一条工单内部主键，否则为 `null`。
+- 游标语义：游标是内部主键而非公开工单 UUID；重复以同一 `beforeId` 执行时内容未变的工单按 `unchanged` 跳过，不会重复写入向量，满足幂等要求。`nextBeforeId` 取本批截取后最后一条**已处理**工单的内部主键，下一批查询条件为 `id < nextBeforeId`（多取 1 条仅用于判断 `hasMore`，不参与处理），因此既不重复处理该条，也不会漏掉排在它后面的下一条；`hasMore=false` 时 `nextBeforeId` 为 `null`。
+- 失败与开关：`support.ai.enabled=false` 时返回 503 业务异常「工单 AI 功能未开启」；非授权角色返回 403。管理端失败时在确认弹窗内展示服务端原文，并保留原游标供原游标重试；成功后关闭弹窗，在工具栏下方展示「本次处理 N 条（更新 X、跳过 Y、失败 Z），下一批游标 W」。
+
+## 遗留 / 兼容接口收口（G10，2026-12-30）
+
+按 G10 的清理判据「只有无任何调用方、且无对外文档承诺的接口才删除」执行收口。删除前已全仓检索（后端各服务 `src/`、管理端 `src/`、学生端 `api/` 与 `pages/`、`docs/`、脚本与工具），确认无调用方后删除；涉及旧客户端兼容的保留不改行为，仅在此标注。
+
+### 已下线（无调用方）
+
+| 方法与路径 | 原属服务 | 下线依据 |
+|---|---|---|
+| `GET /products/{productId}/rating` | product-service | 与 comment-service 的 `GET /comments/products/{productId}/rating` 功能重复，全仓无调用方；评分权威口径统一走评论服务 |
+| `GET /payments/{paymentId}` | payment-service | 按内部支付单 ID 查询，学生端统一走 `/payments/order/{orderId}`，管理端只读核对走 `GET /payments/admin/orders/{orderId}`，全仓无其他调用方 |
+| `GET /search/products/semantic` | search-service | 语义能力已并入 `GET /search/products` 混合检索（`naturalQuery`），独立入口无前端或其他服务调用；`search.hybrid.enabled=false` 时该接口仍回落纯关键词检索，故整体下线不影响降级路径 |
+
+评分事件与 `product_rating_stats` 投影链路（comment-service 发布 `product-rating-changed-v1`、product-service 消费）不受影响，仅移除对外 HTTP 查询入口。
+
+### 保留（兼容接口，本期只做文档标注，不改行为）
+
+| 方法与路径 | 现状 | 保留原因与废弃计划 |
+|---|---|---|
+| `GET /orders/rankings/sales` | order-service 旧入口，`CUSTOMER` 可见，转发到 statistics-service 的 `/statistics/rankings/sales` 并透传原始 JWT | 兼容尚未切换的旧客户端；订单服务不重复查订单库、不缓存、不自算排名。废弃计划：待确认无旧客户端调用后下线，统一由统计服务直达；下线前保持行为不变 |
+| `POST /auth/account-activation/verify` | 历史验证码邮件兼容，匿名（网关与认证服务白名单） | 见上文「邀请开通账号与激活（2026-12-04）」章节——新开通与重发都不再生成验证码，仅兼容存量验证码邮件，不清理 |
+
+`.local/audit/endpoints.txt` 中的相关行是本地一次性审计产物，不属于对外契约，随下次重新导出覆盖，不单独维护。

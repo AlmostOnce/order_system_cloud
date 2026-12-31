@@ -270,8 +270,8 @@
   黑名单）、MyBatis-Plus 与独立数据库 `payment_db`；数据库账号 `payment_service` 仅授权本库。
 - 新建 `payments` 表迁移：金额为下单快照；`active_flag` 虚拟生成列 + `UNIQUE(order_id, active_flag)` 保证单订单仅一笔进行中支付单；
   `notify_count`/`last_notify_at` 记录回调轨迹。
-- 顾客侧接口（CUSTOMER）：`POST /api/payments`（同订单存在进行中支付单时幂等返回）、`GET /api/payments/{paymentId}`、
-  `GET /api/payments/order/{orderId}`；非本人订单按 404 处理防泄露。
+- 顾客侧接口（CUSTOMER）：`POST /api/payments`（同订单存在进行中支付单时幂等返回）、
+  `GET /api/payments/order/{orderId}`；非本人订单按 404 处理防泄露。（原 `GET /api/payments/{paymentId}` 已于 2026-12-30 随 G10 收口下线。）
 - 支付渠道采用策略模式：`PaymentChannel` 接口 + `MOCK` 模拟渠道实现；回调入口 `POST /internal/payments/notify` 使用
   HMAC-SHA256 验签（规范化串 + ±300 秒时间戳窗口 + 常量时间比较）。
 - 回调幂等双重防护：支付侧 `WHERE status='CREATED'` 条件更新（重复通知幂等返回，终态通知忽略），订单侧复用乐观锁条件更新；仅条件更新的赢家调用订单推进，Feign

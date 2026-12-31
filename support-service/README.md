@@ -154,6 +154,7 @@
 | POST | `/{ticketId}/reply` | 公开回复 |
 | POST | `/{ticketId}/notes` | 内部备注 |
 | POST | `/{ticketId}/close` | 关闭 |
+| POST | `/support/management/tickets/ai-index/backfill?beforeId=&limit=` | 补齐存量工单向量索引；仅 SYSTEM_ADMIN / GENERAL_MANAGER（餐厅经理 403）；审计 `TICKET_AI_INDEX_BACKFILL`；游标 `beforeId` 为上一批最后一条内部主键（按 `id` 倒序扫描），`limit` 默认 50、服务端夹取 1~100；返回 `{scanned, changed, unchanged, failed, nextBeforeId, hasMore}`；内容哈希未变跳过保证重复执行幂等；`support.ai.enabled=false` 时返回 503 |
 
 内部与公共：
 

@@ -47,6 +47,30 @@
 | remark        | varchar(255)    | 业务备注                                                   |
 | created_at    | datetime        | 记录创建时间                                               |
 
+## user_db.content_report：内容举报队列表，记录学生举报并按对象聚合累计次数
+
+| 字段              | 类型             | 中文说明                                                              |
+|-------------------|------------------|-----------------------------------------------------------------------|
+| id                | bigint unsigned  | 举报记录主键                                                          |
+| reporter_id       | bigint           | 举报人内部用户主键                                                    |
+| target_type       | varchar(24)      | 举报对象类型：COMMENT 评论 / AVATAR 头像 / NICKNAME 昵称               |
+| target_id         | varchar(512)     | 被举报对象的公开标识：评论 ID、头像地址或昵称文本，不存内部敏感主键     |
+| target_content    | varchar(1000)    | 举报时的内容快照：评论正文、头像地址或昵称文本，对象被编辑删除后仍可受理 |
+| target_user_uuid  | varchar(36)      | 被举报内容作者的对外标识；反查失败时为 NULL                            |
+| target_user_name  | varchar(128)     | 被举报内容作者的昵称快照，仅用于列表辨认，不作为处置依据                |
+| source_window_id  | bigint unsigned  | COMMENT 举报来源讨论所属档口 ID；非评论类或来源反查失败为 NULL          |
+| source_restaurant_id | bigint unsigned | COMMENT 举报来源档口所属餐厅 ID，用于食堂经理范围过滤，历史数据为 NULL  |
+| report_type       | varchar(32)      | 举报类型：SPAM 垃圾广告 / ABUSE 人身攻击 / OBSCENE 色情低俗 / ADVERTISING 引流广告 / OTHER 其他 |
+| reason            | varchar(500)     | 举报人补充说明，可空                                                  |
+| status            | varchar(16)      | 受理状态：PENDING 待受理 / PROCESSING 处理中 / RESOLVED 已处置 / REJECTED 已驳回 |
+| operator_id       | bigint           | 最后受理处置的管理员内部用户 ID，未处理时为 NULL                       |
+| created_at        | datetime         | 举报时间，累计排序的次要键                                            |
+| updated_at        | datetime         | 状态变更时间                                                          |
+
+- 唯一键 `uk_content_report_reporter_target(reporter_id, target_type, target_id)`：同一举报人对同一对象只记一次，累计次数由 COUNT(*) 聚合。
+- 索引 `idx_content_report_target(target_type, target_id)`、`idx_content_report_status_created(status, created_at)`、`idx_content_report_target_user(target_user_uuid)`、`idx_content_report_source_restaurant(source_restaurant_id, target_type, status)`。
+- `source_window_id` 与 `source_restaurant_id` 由用户服务在提交 COMMENT 举报时经评论服务内部接口反查写入，反查失败记 NULL 且不阻断举报受理；来源为空的记录不向食堂经理开放。
+
 ## product_db.restaurants：食堂资料表，维护食堂展示信息和启用状态
 
 | 字段            | 类型             | 中文说明                               |
@@ -396,3 +420,48 @@ migrations/IMAGE_FILE_KEYS.md 为准。
 
 > 上述表结构以 `docs/database/migrations/statistics_db/V6__create_preaggregation_tables.sql` 为准；
 > V4/V5 对 `statistics_sales_events` 追加的 `channel_code`/`line_amount` 及 `statistics_refund_events` 表见对应迁移脚本与 `statistics-service/README.md`。
+
+## statistics_db.statistics_favorite_states：菜品收藏当前状态投影（V8，2026-12-30）
+
+用于学生端收藏总榜「当前净收藏人数」；仅记录 `PRODUCT` 菜品收藏，不保存明文用户编号。
+
+| 字段           | 类型            | 中文说明                                                                 |
+|----------------|-----------------|--------------------------------------------------------------------------|
+| product_id     | bigint unsigned | 菜品编号（仅 PRODUCT 收藏，不含窗口收藏）                                |
+| user_hash      | char(64)        | HMAC-SHA256 去重用户哈希，不保存明文用户编号                             |
+| source_version | bigint unsigned | 来源 outbox 自增编号；历史快照无事件时可为 0                             |
+| active         | tinyint(1)      | 当前是否仍收藏：1 收藏、0 已取消（保留取消墓碑防乱序复活）               |
+| changed_at     | datetime(3)     | 最近一次状态变更业务时间，按 UTC+8 解释                                  |
+| created_at     | datetime        | 统计库首次记录该关系时间                                                 |
+| updated_at     | datetime        | 统计行最后更新时间                                                       |
+
+主键 `(product_id, user_hash)`；索引 `idx_fav_state_active_product(active, product_id)`。版本条件 upsert 仅在 `VALUES(source_version) > source_version` 时覆盖状态。
+
+## statistics_db.statistics_favorite_events：收藏/取消事件事实（V8，2026-12-30）
+
+用于收藏月榜/周榜「当期新增收藏去重人数」；只追加不更新。
+
+| 字段           | 类型            | 中文说明                                                               |
+|----------------|-----------------|------------------------------------------------------------------------|
+| event_id       | varchar(40)     | 稳定收藏事件键，格式 `favorite:{outbox自增id}`                         |
+| source_version | bigint unsigned | outbox 自增编号，作为状态更新数值版本                                  |
+| product_id     | bigint unsigned | 被收藏菜品编号，仅记录 PRODUCT 类型                                    |
+| user_hash      | char(64)        | HMAC-SHA256 去重用户哈希                                               |
+| active         | tinyint(1)      | 本次事件动作：1 收藏、0 取消；月/周新增只统计 active=1                 |
+| changed_at     | datetime(3)     | 用户库发件箱记录的业务变更时间，UTC+8                                  |
+| created_at     | datetime        | 统计服务落库时间                                                       |
+
+主键 `event_id`；唯一键 `uk_fav_event_version(source_version)`；索引 `idx_fav_event_window(active, changed_at, product_id)`。
+
+## statistics_db.statistics_favorite_backfill_meta：收藏榜回填进度元数据（V8，2026-12-30）
+
+| 字段                  | 类型             | 中文说明                                                                 |
+|-----------------------|------------------|--------------------------------------------------------------------------|
+| meta_id               | tinyint unsigned | 固定单行主键，值为 1                                                     |
+| last_event_id         | bigint unsigned  | 已从 outbox 回放到的事件自增编号上界                                     |
+| snapshot_completed    | tinyint(1)       | 当前有效收藏快照是否已补齐（用于老收藏 sourceVersion=0）                 |
+| backfill_completed_at | datetime         | 首次全量回填完成时间，空表示尚未完成                                     |
+| updated_at            | datetime         | 元数据更新时间                                                           |
+
+> 收藏榜三张表结构以 `docs/database/migrations/statistics_db/V8__create_favorite_ranking_tables.sql` 为准；
+> 消费、回填与接口口径见 `docs/services/statistics/FAVORITE_RANKING.md`。
