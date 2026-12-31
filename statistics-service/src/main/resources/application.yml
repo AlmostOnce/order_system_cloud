@@ -62,6 +62,17 @@ statistics:
     enabled: true
   sales:
     reconcile-delay-ms: 300000
+  favorite:
+    # 收藏榜去重用户哈希密钥（HMAC-SHA256）。生产必须通过环境变量注入且上线后固定不变；
+    # 下方默认值仅限本地开发环境使用，更换密钥会导致同一用户被重新计数，需全量重建收藏统计表。
+    hash-secret: ${STATISTICS_FAVORITE_HASH_SECRET:dev-only-favorite-ranking-hash-secret-2026}
+    backfill:
+      # 启动就绪后后台执行历史回填（发件箱事件 + 当前有效收藏快照），失败指数退避重试。
+      enabled: ${STATISTICS_FAVORITE_BACKFILL_ENABLED:true}
+      page-size: ${STATISTICS_FAVORITE_BACKFILL_PAGE_SIZE:200}
+      snapshot-page-size: ${STATISTICS_FAVORITE_BACKFILL_SNAPSHOT_PAGE_SIZE:100}
+      retry-base-ms: ${STATISTICS_FAVORITE_BACKFILL_RETRY_BASE_MS:5000}
+      retry-max-ms: ${STATISTICS_FAVORITE_BACKFILL_RETRY_MAX_MS:300000}
 audit:
   # 统计服务自身也可能产生管理动作，保留上报能力；绑定见 common-web 的 audit-mq.yml。
   # 审计的消费与落库已迁到 audit-service，本服务不再持有 audit_db 的任何连接。

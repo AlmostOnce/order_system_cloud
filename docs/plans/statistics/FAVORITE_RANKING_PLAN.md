@@ -1,7 +1,7 @@
 # 学生端收藏榜单设计与实施计划
 
 - 文档日期：2026-12-29
-- 当前状态：**方案设计，已与需求方确认核心业务口径；未实施代码与迁移**
+- 当前状态：**已实施代码与迁移（2026-12-30）**：V8 迁移已执行并核验；后端 `user-service` / `statistics-service` 与前端 `order_system_cloud_user` 已实现；后端仅 javac 静态编译、前端脚本测试通过，运行期联调（启动服务 / RocketMQ / 页面实测）待授权后执行
 - 适用端：`E:/order_system_cloud_user` uni-app 学生端（仅 `CUSTOMER`）
 - 关联文档：
   - 学生端销量榜与月售读模型：`docs/services/statistics/SALES_RANKING.md`
@@ -451,11 +451,11 @@ CREATE TABLE IF NOT EXISTS statistics_db.statistics_favorite_backfill_meta
 
 ## 16. 实施任务拆解（待用户确认文档后执行）
 
-1. `[ ]` 编写并核对 `V8__create_favorite_ranking_tables.sql`，备份核对后在开发库执行、验证权限与注释 HEX。
-2. `[ ]` `user-service` 新增 `/internal/users/favorite-events` 只读导出接口与单测（未获授权不运行 Maven，用 javac 静态编译核对）。
-3. `[ ]` `statistics-service` 实现配置、MQ 消费、哈希与投影事务、聚合 SQL、查询 Controller/VO。
-4. `[ ]` `statistics-service` 实现 user-service 内部客户端与后台断点续跑回填服务。
-5. `[ ]` 后端文档同步（`DATA_DICTIONARY`、`SALES_RANKING`/新建 `FAVORITE_RANKING`、`README`、`API_DOCS` 等）。
-6. `[ ]` 前端 `product-enrich` 工具抽取复用、`api/ranking.uts` 新接口、`ranking.uvue` 类别与周期切换、文案与过滤重排。
-7. `[ ]` 前端脚本测试与文档（`DESIGN.md`、`UX-CONTRACT.md`）更新。
+1. `[x]` 编写并核对 `V8__create_favorite_ranking_tables.sql`，备份核对后在开发库执行、验证权限与注释 HEX。
+2. `[x]` `user-service` 新增 `/internal/users/favorite-events` 只读导出接口与单测（未获授权不运行 Maven，用 javac 静态编译核对）。
+3. `[x]` `statistics-service` 实现配置、MQ 消费、哈希与投影事务、聚合 SQL、查询 Controller/VO。
+4. `[x]` `statistics-service` 实现 user-service 内部客户端与后台断点续跑回填服务。
+5. `[x]` 后端文档同步（`DATA_DICTIONARY`、`SALES_RANKING`/新建 `FAVORITE_RANKING`、`README`、`API_DOCS` 等）。
+6. `[x]` 前端 `product-enrich` 工具抽取复用、`api/ranking.uts` 新接口、`ranking.uvue` 类别与周期切换、文案与过滤重排。
+7. `[x]` 前端脚本测试与文档（`DESIGN.md`、`UX-CONTRACT.md`）更新。
 8. `[ ]` 在用户授权运行 / 重启服务后执行运行期端到端联调，并如实记录验证结果。

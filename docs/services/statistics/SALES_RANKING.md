@@ -1,5 +1,8 @@
 # 学生端销量榜与月售读模型
 
+> 学生端「收藏榜」与销量榜共用排行榜页与 `/statistics/rankings` 路径前缀，口径与实现见
+> [FAVORITE_RANKING.md](FAVORITE_RANKING.md)。
+
 ## 当前实现
 
 销量查询归 `statistics-service`（9111），不再由订单服务直接汇总订单或维护活动排行榜。订单服务仍是订单及首次支付事实的所有者，并通过本地事务

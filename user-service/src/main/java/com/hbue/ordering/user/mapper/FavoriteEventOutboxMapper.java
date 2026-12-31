@@ -1,6 +1,7 @@
 package com.hbue.ordering.user.mapper;
 
 import com.hbue.ordering.user.messaging.FavoriteEventOutboxRow;
+import com.hbue.ordering.user.model.FavoriteEventExportRow;
 import org.apache.ibatis.annotations.*;
 
 import java.util.List;
@@ -40,4 +41,36 @@ public interface FavoriteEventOutboxMapper {
      */
     @Update("UPDATE user_favorite_event_outbox SET next_attempt_at=TIMESTAMPADD(SECOND, LEAST(300, POW(2, LEAST(attempts, 8))), CURRENT_TIMESTAMP(3)), attempts=attempts+1, last_error=#{error} WHERE id=#{id} AND published_at IS NULL")
     int retryLater(@Param("id") Long id, @Param("error") String error);
+
+    /**
+     * 读取首屏可见的发件箱最大编号，作为本次回填扫描的固定上界。
+     *
+     * <p>空表返回 0；自增编号的分配顺序不等于提交顺序，回填只把该值当作扫描上界，
+     * 迟提交的小编号事件仍会被后续轮次或实时消费补齐，不会因上界被丢弃。</p>
+     *
+     * @return 当前可见的最大发件箱编号，空表为 0
+     */
+    @Select("SELECT COALESCE(MAX(id), 0) FROM user_favorite_event_outbox")
+    long selectMaxId();
+
+    /**
+     * 按发件箱编号递增读取固定上界内的一页历史事件，用于统计服务收藏榜冷启动回填。
+     *
+     * <p>只读查询，全部参数使用参数绑定；调用方多查一条用于判断下一页，探测行不返回。</p>
+     *
+     * @param afterId   上一页末条编号，首屏传 0
+     * @param watermark 首屏固定的发件箱编号上界（含）
+     * @param limit     查询条数，最多 501
+     * @return 按编号递增的事件列表
+     */
+    @Select("""
+            SELECT id, user_id AS userId, target_type AS targetType, target_id AS targetId,
+                   active, changed_at AS changedAt
+            FROM user_favorite_event_outbox
+            WHERE id > #{afterId} AND id <= #{watermark}
+            ORDER BY id ASC LIMIT #{limit}
+            """)
+    List<FavoriteEventExportRow> selectExportPage(@Param("afterId") long afterId,
+                                                  @Param("watermark") long watermark,
+                                                  @Param("limit") int limit);
 }

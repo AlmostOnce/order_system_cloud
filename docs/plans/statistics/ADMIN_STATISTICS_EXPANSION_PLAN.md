@@ -389,6 +389,8 @@ LIMIT #{limit}
 | 订单状态 | `GET /orders/admin/status-summary?from&to&windowId`（order-service） | 各状态订单数、取消率、退款申请待处理数/平均处理时长 | 基于 `orders` 状态与 `order_refunds`；与统计服务支付口径互补，不混用 |
 | 账号/新客 | 现有 `/users/admin/**` 账号汇总（user-service） | 现有 `SYSTEM_ADMIN` 账号指标 | 新客/复购需要跨订单与账号，且统计事件有意不存用户 ID，列为 P3 待评估，不在本期实现 |
 
+> 收藏偏好（学生端收藏榜）属于学生端独立需求，已另行设计与实施，见 `docs/plans/statistics/FAVORITE_RANKING_PLAN.md` 与 `docs/services/statistics/FAVORITE_RANKING.md`；本期不提供管理端收藏报表，不改变本节跨域指标归属边界。
+
 ### 6.4 P2 迁移与回填清单
 
 | 库 | 脚本 | 内容 | 幂等与回填 |

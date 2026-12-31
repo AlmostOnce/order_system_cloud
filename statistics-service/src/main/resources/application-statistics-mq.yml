@@ -5,8 +5,8 @@ spring:
         size: 2
   cloud:
     function:
-      # 本服务消费销量投影（新旧两个主题）与退款完成事件三类消息。
-      definition: salesStatisticsPaid;legacySalesStatisticsPaid;statisticsRefund
+      # 本服务消费销量投影（新旧两个主题）、退款完成事件与收藏变更事件四类消息。
+      definition: salesStatisticsPaid;legacySalesStatisticsPaid;statisticsRefund;favoriteStatisticsChanged
     stream:
       bindings:
         salesStatisticsPaid-in-0:
@@ -31,6 +31,14 @@ spring:
           error-handler-definition: salesStatisticsRetryError
           consumer:
             max-attempts: 1
+        # 收藏变更事件：独立消费组，不与推荐服务争抢消息；按 eventId 幂等落库，失败重投 16 次后进死信。
+        favoriteStatisticsChanged-in-0:
+          destination: user-favorite-changed-v1
+          group: statistics-favorite-ranking-v1
+          content-type: application/json
+          error-handler-definition: salesStatisticsRetryError
+          consumer:
+            max-attempts: 1
       rocketmq:
         binder:
           name-server: ${ROCKETMQ_NAMESERVER:127.0.0.1:9876}
@@ -48,6 +56,12 @@ spring:
                 orderly: false
                 max-reconsume-times: 16
           statisticsRefund-in-0:
+            consumer:
+              consume-from-where: CONSUME_FROM_FIRST_OFFSET
+              push:
+                orderly: false
+                max-reconsume-times: 16
+          favoriteStatisticsChanged-in-0:
             consumer:
               consume-from-where: CONSUME_FROM_FIRST_OFFSET
               push:

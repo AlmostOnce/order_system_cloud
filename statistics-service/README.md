@@ -1,12 +1,13 @@
 # statistics-service 销量统计服务
 
-> 已支付订单销量与销售额的读模型投影服务：MySQL 事实表 + 累计/月度汇总 + 日/月预聚合 + Redis ZSet 排行缓存 + 管理端报表短时缓存。默认端口 `9111`，数据库 `statistics_db`，消费订单支付销量事件，是全系统唯一销量口径所有者（退款不减少销量），并统一提供管理端经营报表；推荐服务只读其内部接口。
+> 已支付订单销量与销售额的读模型投影服务：MySQL 事实表 + 累计/月度汇总 + 日/月预聚合 + Redis ZSet 排行缓存 + 管理端报表短时缓存。默认端口 `9111`，数据库 `statistics_db`，消费订单支付销量事件与收藏变更事件，是全系统唯一销量口径所有者（退款不减少销量），并统一提供管理端经营报表与学生端销量榜/收藏榜；推荐服务只读其内部接口。
 
 ## 模块定位与职责边界
 
 - 销量事实的唯一口径：累计榜（ALL）与自然月（MONTH）双周期，按窗口与菜品两级汇总；原始购买份数不因退款减少。
 - 经营报表的唯一口径：按首次支付时间与操作者数据范围聚合销售额、订单数、份数与客单价，退款不冲减。
-- 对外只输出销量榜、月售数字与经营报表聚合值，不返回订单、用户或支付明细。
+- 对外只输出销量榜、收藏榜、月售数字与经营报表聚合值，不返回订单、用户或支付明细。
+- 收藏榜口径：总榜为当前净收藏人数（`active=1` 状态行数，取消即减），月榜/周榜为当期新增收藏去重人数（事实表 `active=1` 按 `user_hash` 去重）；只统计 `PRODUCT` 菜品收藏，统计库不存明文 `user_id`（只存 HMAC-SHA256 哈希）。详见 `docs/services/statistics/FAVORITE_RANKING.md`。
 - Redis ZSet 榜单是缓存而非事实：版本对账失败即从 MySQL 全量重建。
 - 日/月预聚合表（`statistics_preagg_*`）是事实表的派生读模型：事实表始终是权威口径，预聚合只覆盖已封账的完整自然日/自然月，未覆盖区间自动回退事实表实时聚合；对账任务发现差异时告警日志并重算修复。
 - 管理端报表短时缓存按「范围指纹 + 区间 + 粒度 + 对比项」做键，支付/退款投影提交后递增版本使旧缓存失效；缓存不可用时直接回源数据库，不影响正确性。
@@ -17,7 +18,7 @@
 |---|---|
 | 框架 | Spring Boot Web / Security / OAuth2 Resource Server（jose）、Actuator |
 | 微服务 | Nacos Discovery、OpenFeign + LoadBalancer、Spring Cloud Stream RocketMQ |
-| 数据 | MyBatis-Plus 3.5.8（11 张表全部注解 SQL）、Druid、MySQL `statistics_db`（默认 `127.0.0.1:9095`） |
+| 数据 | MyBatis-Plus 3.5.8（14 张表全部注解 SQL）、Druid、MySQL `statistics_db`（默认 `127.0.0.1:9095`） |
 | 缓存 | Redis + Redisson（显式引入 `redisson-spring-boot-starter` 与 `redisson-spring-data-35`，榜单重建依赖其锁实现） |
 | 定时任务 | `@EnableScheduling`；榜单对账默认 300 秒；预聚合回填/增量/近端重建/对账四类任务（见「配置项清单」） |
 
@@ -30,6 +31,13 @@
 | 类 | 职责 |
 |---|---|
 | `SalesStatisticsController` | 学生查询端点：销量榜、窗口月售、菜品月售 |
+| `FavoriteStatisticsController` | 学生收藏榜端点（`/statistics/rankings/favorites`），仅 `CUSTOMER`，支持 `period=ALL|MONTH|WEEK` 与 `limit=1-100` |
+| `FavoriteRankingService` | 收藏榜查询：周期校验、`Asia/Shanghai` 自然月/ISO 自然周区间计算、聚合结果装配 VO |
+| `FavoriteProjectionService` | 收藏事件与历史快照投影：HMAC 哈希、事实表 `INSERT IGNORE` + 载荷比对、状态表版本条件 upsert |
+| `FavoriteBackfillService` | 启动后台回填：发件箱历史事件分页回放 + 当前有效收藏快照补齐老收藏，断点续跑与指数退避重试 |
+| `FavoriteRankingMapper` / `FavoriteBackfillMapper` | 收藏事实/状态 upsert、总榜与月周聚合 SQL、回填元数据读写 SQL |
+| `FavoriteStatisticsMessaging` | 收藏变更事件 Consumer（`user-favorite-changed-v1` / `statistics-favorite-ranking-v1`），校验格式并过滤 `WINDOW` |
+| `FavoriteStatisticsSourceClient` | 调用 user-service 内部导出接口（`favorite-events` 与 `recommendations/favorites`）的 Feign 契约 |
 | `AdminSalesReportController` | 管理端经营报表、轻量概览与 CSV 导出端点（`/statistics/admin/sales-report`、`/overview`、`/sales-report/export`），按角色与数据范围授权 |
 | `AdminProductRankingController` | 管理端菜品销量排行端点（`/statistics/admin/product-ranking`），支持 `sort=quantity|amount` |
 | `AdminHourlyDistributionController` | 管理端时段与餐次分布端点（`/statistics/admin/hourly-distribution`） |
@@ -53,7 +61,7 @@
 | `SalesProjectionService` | MySQL 事务投影：事实表 + 汇总表 + 投影版本递增，重复载荷逐字段一致性校验 |
 | `RefundProjectionService` | 退款事实幂等投影：`statistics_refund_events` 只追加，重复 `refund_id` 逐字段比对 |
 | `SalesRankingCacheService` | Redis ZSet 榜单：Lua 增量/读取/重建 + Redisson 锁 + fencing generation |
-| `SalesStatisticsMessaging` | 3 个 Consumer（销量新旧主题 + 退款完成事件）与显式重抛的错误处理器 |
+| `SalesStatisticsMessaging` | 3 个 Consumer（销量新旧主题 + 退款完成事件）与显式重抛的错误处理器；收藏榜 Consumer 见 `FavoriteStatisticsMessaging` |
 | `SalesPaidEvent` | V1/V2/V3/V4 事件反序列化契约，校验 eventId=`order-paid-sales:{orderId}`；V4 带渠道与行金额 |
 | `RefundedEvent` | 退款完成事件（`order-refunded-v1`）反序列化契约，校验 eventId=`order-refunded:{refundId}` |
 | `SalesProjectionMapper` | 全部销量投影 SQL |
@@ -64,7 +72,7 @@
 
 ## 领域模型与数据表
 
-迁移脚本：`docs/database/migrations/statistics_db/V1`（含从订单/支付库的历史迁移与幂等重算汇总）、`V2`（注释修正）、`V3`（补充 `payable_amount` 金额快照并从订单库回填）、`V4`（补充 `channel_code` 与 `line_amount` 并从订单库回填）、`V5`（新建 `statistics_refund_events` 退款事实表）、`V6`（新建 5 张日/月预聚合表与元数据表）。人工全量重建预聚合的运维脚本为同目录 `rebuild_preagg.sql`（清空四张维度预聚合表后按完整自然日/月从事实表重算并更新元数据版本）。
+迁移脚本：`docs/database/migrations/statistics_db/V1`（含从订单/支付库的历史迁移与幂等重算汇总）、`V2`（注释修正）、`V3`（补充 `payable_amount` 金额快照并从订单库回填）、`V4`（补充 `channel_code` 与 `line_amount` 并从订单库回填）、`V5`（新建 `statistics_refund_events` 退款事实表）、`V6`（新建 5 张日/月预聚合表与元数据表）、`V7`（周榜 `period_key` 放宽并回填历史 WEEK 汇总）、`V8`（新建收藏榜三张表：`statistics_favorite_states`、`statistics_favorite_events`、`statistics_favorite_backfill_meta`）。人工全量重建预聚合的运维脚本为同目录 `rebuild_preagg.sql`（清空四张维度预聚合表后按完整自然日/月从事实表重算并更新元数据版本）。
 
 ### statistics_sales_events（已支付订单销量事实）
 
@@ -159,6 +167,14 @@
 | `statistics_preagg_channel` | `window_id`、`channel_code`（空渠道归 `UNKNOWN`） | `order_count`、`gross_amount`、`paid_quantity` | 渠道分布数据源 |
 | `statistics_preagg_meta` | 固定单行 `meta_id=1` | `first_materialized_date`、`last_materialized_date`、`version`、`last_reconciled_at`、`last_diff_count` | 已物化日期边界、版本（重建/修复后递增）与最近对账结果 |
 
+### 收藏榜表（V8）
+
+| 表 | 主键/索引 | 说明 |
+|---|---|---|
+| `statistics_favorite_states` | 主键 `(product_id, user_hash)`；索引 `(active, product_id)` | 当前收藏状态投影；`active=0` 为取消墓碑；`source_version` 版本条件 upsert |
+| `statistics_favorite_events` | 主键 `event_id`；唯一键 `source_version`；索引 `(active, changed_at, product_id)` | 收藏/取消不可变事件事实，月/周新增按 `COUNT(DISTINCT user_hash)` 统计 |
+| `statistics_favorite_backfill_meta` | 主键固定单行 `meta_id=1` | `last_event_id`、`snapshot_completed`、`backfill_completed_at` 断点续跑元数据 |
+
 **Redis 键（前缀 `statistics:ranking:{sales:v3}:`）**：`data`（ZSet，成员 `productId:windowId`）、`meta`（Hash，成员含菜名 JSON）、`seen`（订单去重 Set）、`ready`（缓存版本）、`generation`（fencing token）、`lock`（Redisson 键）。三个 Lua 脚本：`apply-sales-v3`（generation 校验、版本必须连续 +1、`seen` 幂等、数量上限 2^53-1、按明细 ID 前缀防菜名回退）、`rebuild-sales-v3`（全量重建）、`read-sales-v3`（版本匹配才返回）。
 
 ## 核心业务流程
@@ -185,6 +201,12 @@
 - 累计总榜（`period=ALL`，默认）：Lua 按版本读取 Redis 累计 ZSet；版本不匹配触发锁内重建后再读；重建失败抛「销量榜暂时无法获取，请稍后下拉刷新」，不做降级假数据。
 - 月榜（`period=MONTH`）/周榜（`period=WEEK`）：直接读 MySQL `MONTH`/`WEEK` 当期汇总行（周为 ISO 自然周 `YYYY-Www`，周一至周日），数据库即权威、不经 Redis；新事件同事务写入三套周期汇总，历史 WEEK 由 V7 迁移回填。
 - 月售：直接读 MONTH 汇总行，数据库即权威，无缓存兜底。
+
+### 收藏榜消费与回填
+
+1. 消费 `user-favorite-changed-v1`（独立消费组 `statistics-favorite-ranking-v1`）：校验事件键 `favorite:{outboxId}`，`WINDOW` 直接确认跳过；`PRODUCT` 事件在同一本地事务写事实表（`INSERT IGNORE` + 冲突逐字段比对）与状态表（SQL 内版本比较 upsert，旧事件与取消墓碑防乱序）。
+2. 启动就绪后后台回填：先从 user-service `/internal/users/favorite-events` 分页回放发件箱历史事件并推进 `last_event_id`，再从 `/internal/users/recommendations/favorites` 补齐当前有效收藏快照（`sourceVersion=0` 老收藏只写状态表贡献总榜，不进入月/周新增）；每页独立事务，失败指数退避重试，可中断续跑。
+3. 查询：总榜 `COUNT(*) WHERE active=1 GROUP BY product_id`；月/周 `COUNT(DISTINCT user_hash) WHERE active=1 AND changed_at 落在当期区间`；一期不经 Redis，MySQL 即权威。
 
 ### 预聚合维护与对账（P3）
 
@@ -234,6 +256,7 @@
 | GET | `/statistics/admin/product-ranking` | JWT + 管理三业务角色 | 菜品销量排行：`sort=quantity`（默认，按份数）或 `amount`（按明细行金额合计），`limit` 1-100 默认 20，区间上限 366 天；返回 `grossAmount` 与 `amountComplete` |
 | GET | `/statistics/admin/hourly-distribution` | JWT + 管理三业务角色 | 0-23 小时与早餐/午餐/晚餐/其他时段分布，区间上限 366 天 |
 | GET | `/statistics/admin/channel-distribution` | JWT + 管理三业务角色 | 支付渠道分布：各渠道订单数、销售额、份数、销售额占比（两位小数），无渠道归 `UNKNOWN`，区间上限 366 天 |
+| GET | `/statistics/rankings/favorites` | JWT + CUSTOMER | 学生端菜品收藏榜：`period=ALL|MONTH|WEEK`（默认 ALL），`limit` 1-100 默认 50；总榜为当前净收藏人数，月/周为当期新增收藏去重人数 |
 | GET | `/internal/statistics/rankings/sales` | X-Internal-Token | 供推荐服务读取累计总榜（固定 `ALL`），网关不路由 |
 
 管理端端点共同约定：`from`/`to` 为 ISO 日期时间左闭右开；`windowId` 必须落在操作者范围内，
@@ -251,6 +274,7 @@
 | salesStatisticsPaid-in-0 | `order-paid-sales-v2` | `statistics-sales-v2` | 订单服务 Outbox（同步发送），含 V3/V4 事件 |
 | legacySalesStatisticsPaid-in-0 | `order-paid-sales-v1` | `statistics-sales-v1` | 历史 topic，仅消费存量 |
 | statisticsRefund-in-0 | `order-refunded-v1` | `statistics-refund-v1` | 订单服务退款 Outbox（同步发送），退款完成事件 V1 |
+| favoriteStatisticsChanged-in-0 | `user-favorite-changed-v1` | `statistics-favorite-ranking-v1` | 用户服务收藏发件箱，收藏/取消墓碑事件；独立消费组，不影响推荐服务 |
 
 - 幂等链：eventId + 数据库双唯一键 + Lua `seen` Set + 投影版本比对。
 - 错误处理：任何 MySQL/Redis 故障抛异常不确认消息，RocketMQ 重投 16 次后进死信；对账任务兜底。
@@ -265,6 +289,11 @@
 | 配置 | 默认 | 说明 |
 |---|---|---|
 | `statistics.sales.reconcile-delay-ms` | 300000 | 榜单对账间隔 |
+| `statistics.favorite.hash-secret` | `dev-only-favorite-ranking-hash-secret-2026`（仅本地开发） | 收藏榜 HMAC-SHA256 密钥，生产必须通过 `STATISTICS_FAVORITE_HASH_SECRET` 注入且固定不变 |
+| `statistics.favorite.backfill.enabled` | true | 启动后台回填开关 |
+| `statistics.favorite.backfill.page-size` | 200 | 发件箱导出每页条数（1-500） |
+| `statistics.favorite.backfill.snapshot-page-size` | 100 | 当前有效收藏快照每页条数（1-100） |
+| `statistics.favorite.backfill.retry-base-ms` / `retry-max-ms` | 5000 / 300000 | 回填失败指数退避基础与上限（毫秒） |
 | `statistics.messaging.enabled` | true | 消息消费开关 |
 | `statistics.aggregation.enabled` | true | 预聚合定时任务总开关（`matchIfMissing=true`） |
 | `statistics.aggregation.initial-delay-ms` / `incremental-delay-ms` | 60000 / 600000 | 按日增量任务首次延迟与间隔 |
@@ -310,11 +339,13 @@
 - 预聚合表是派生数据，迁移脚本 `V6` 未创建外键与级联清理，人工重建请使用 `rebuild_preagg.sql`（整表清空后重算并更新元数据版本）。
 - 报表缓存为短时缓存（默认 TTL 60 秒）：投影提交后通过版本递增立即失效；定时重建、对账修复、人工重建也会递增版本并失效缓存，但若版本递增失败仅告警，最坏情况多陈旧一个 TTL 周期。
 - 导出限流为单操作者固定窗口计数（默认 10 次 / 600 秒），Redis 不可用时放行；导出审计只记录参数快照与字节数，不保存导出文件内容。
+- 收藏榜（V8，2026-12-30）：迁移已在开发库执行并核验注释编码与幂等，后端仅 javac 静态编译，前端脚本测试通过；RocketMQ 消费、回填与页面展示运行期联调尚未执行。
 - 运行联调与对账任务的实际修复效果未验证；P2 与 P3 后端代码及迁移脚本（含 `statistics_db/V6`、`rebuild_preagg.sql`）尚未运行 Maven 与开发库迁移验证。
 
 ## 关联文档
 
 - `docs/services/statistics/STATISTICS_CALIBER.md`：统计口径文档（字段定义、时间归属、退款口径、餐次划分、权限与范围、预聚合与缓存约定）。
+- `docs/services/statistics/FAVORITE_RANKING.md`：学生端菜品收藏榜口径、表结构、消费与回填说明。
 - `docs/plans/statistics/ADMIN_STATISTICS_EXPANSION_PLAN.md`：管理端统计扩展计划（P1–P3）。
 - `docs/database/migrations/statistics_db/`：建表、历史数据迁移与预聚合重建脚本。
 - `recommendation-service/README.md`：热榜消费方。

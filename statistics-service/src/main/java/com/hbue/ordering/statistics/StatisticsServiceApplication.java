@@ -20,7 +20,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @EnableFeignClients(clients = {
         com.hbue.ordering.order.api.client.OrderSalesInternalClient.class,
         com.hbue.ordering.user.api.client.UserScopeInternalClient.class,
-        com.hbue.ordering.product.api.client.WindowInternalClient.class
+        com.hbue.ordering.product.api.client.WindowInternalClient.class,
+        com.hbue.ordering.statistics.client.FavoriteStatisticsSourceClient.class
 })
 // Feign 客户端位于 user-api / product-api 包下，而本服务只扫描 statistics 与 common 包，
 // 不会被组件扫描发现的降级工厂必须显式导入；否则启用 Sentinel Feign 时上下文缺少
