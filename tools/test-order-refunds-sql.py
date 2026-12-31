@@ -31,7 +31,7 @@ def check(name, query, value):
 
 # 使用独立临时表名，断开连接后测试数据自动消失。
 for database, tables, migration in [
-    ('order_db', ['orders','order_items'], 'V7__create_item_refunds.sql'),
+    ('order_db', ['orders','order_items'], 'V11__create_item_refunds.sql'),
     ('user_db', ['balance_records'], 'V10__balance_refund_origin.sql'),
     ('stock_db', ['stock_flow'], 'V3__partial_refund_origin.sql')]:
     commands.append('USE '+database+';')

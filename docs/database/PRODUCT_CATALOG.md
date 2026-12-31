@@ -18,7 +18,7 @@
 
 - `migrations/product_db/V1__create_product_catalog_tables.sql`：创建 `product_db` 及窗口、分类、菜品表。
 - `migrations/product_db/V6__add_window_description_and_sort_order.sql`：在已执行 V1、V2、V4、V5 的商品库上增加窗口简介和排序。
-- `migrations/V3__create_order_items_table.sql`：在已有 `order_db` 中创建订单明细表。
+- `migrations/order_db/V3__create_order_items_table.sql`：在已有 `order_db` 中创建订单明细表。
 
 项目当前不自动执行 SQL 迁移。首次创建商品库时，需要用具有建库权限的 MySQL 账号执行商品库迁移；订单明细迁移针对已应用 V1、V2
 的 `order_db` 执行。Docker 开发环境可从 MySQL 容器内运行：
@@ -28,7 +28,7 @@ docker exec -i order-system-cloud-mysql-1 sh -lc 'MYSQL_PWD="$MYSQL_ROOT_PASSWOR
   < docs/database/migrations/product_db/V1__create_product_catalog_tables.sql
 
 docker exec -i order-system-cloud-mysql-1 sh -lc 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot order_db' \
-  < docs/database/migrations/V3__create_order_items_table.sql
+  < docs/database/migrations/order_db/V3__create_order_items_table.sql
 ```
 
 V1 的建库建表语句使用 `IF NOT EXISTS`；V6 等 `ALTER TABLE` 迁移只执行一次，执行前须确认列和约束未存在。V6
@@ -195,8 +195,8 @@ docker exec -i order-system-cloud-mysql-1 sh -lc 'MYSQL_PWD="$MYSQL_ROOT_PASSWOR
 作为无选择兼容，两字段只能提交一个非空列表。商品服务实时校验当前启用规格、所属菜品、单组单选、必选完整性及重复编号；选择错误整体返回400，商品不可售仍沿用省略该商品报价的原协议。核价结果含服务端最终单价、升序选项编号、
 `selectionKey` 以及 `specificationText`。无选择的键为 `base`，否则为升序ID以 `-` 连接；文字按组显示顺序生成“组名：选项名”，以“；”连接。
 
-订单明细将核价后的选择键、规格文字和最终单价保存为自身快照；`order_db/V9__add_order_item_specification_snapshot.sql` 新增
+订单明细将核价后的选择键、规格文字和最终单价保存为自身快照；`order_db/V13__add_order_item_specification_snapshot.sql` 新增
 `selection_key_snapshot` 和 `specification_text_snapshot`，旧订单通过 `base`
 和空文字保持原义。商品规格后续改名、涨价或停用不改写历史订单，商品库不跨库建立订单外键。开发库已执行商品 V12 与订单
-V9，并对表、索引、外键、默认值和中文注释完成核验；现有商品 77 行、订单明细 20 行未改变。开发演示数据由
+V13，并对表、索引、外键、默认值和中文注释完成核验；现有商品 77 行、订单明细 20 行未改变。开发演示数据由
 `docs/database/seeds/product_specifications_dev.sql` 初始化 69 道菜、94 个规格组和 260 个选项；真实商品编码未被该脚本触及。

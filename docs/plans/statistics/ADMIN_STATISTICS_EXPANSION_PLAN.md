@@ -290,7 +290,7 @@ LIMIT #{limit}
 
 **事件生产（order-service）**：
 
-- 新增 `order_refund_outbox` 表（`order_db` V13 迁移），字段：`event_id`（PK，`order-refunded:{refundId}`）、`refund_id`（唯一键）、`payload`、`status`、`attempts`、`next_attempt_at`、`created_at`、`published_at`，与现有 `order-paid-sales` outbox 同构。
+- 新增 `order_refund_outbox` 表（`order_db` V18 迁移），字段：`event_id`（PK，`order-refunded:{refundId}`）、`refund_id`（唯一键）、`payload`、`status`、`attempts`、`next_attempt_at`、`created_at`、`published_at`，与现有 `order-paid-sales` outbox 同构。
 - 在 `OrderRefundServiceImpl` 将退款置为 `SUCCESS` 的**同一本地事务**写入 outbox，复用现有 outbox 发布器模式：同步发送等待 Broker 确认，失败保留记录退避重试。
 - 主题：`order-refunded-v1`，消费组 `statistics-refund-v1`；事件体：
 
@@ -367,7 +367,7 @@ LIMIT #{limit}
 **支付渠道的来源**：
 
 - `payment_db.payments` 已有 `channel_code`；当前支付成功回调到订单内部接口 `PATCH /orders/internal/{orderId}/paid` 只传 `paidAt`。
-- 方案：`orders` 表增加 `pay_channel VARCHAR(32) NULL` 快照列（`order_db` V13）；支付服务回调时一并传入 `channelCode`（`OrderInternalController#markOrderPaid` 请求体加字段，允许为空兼容旧调用）；订单首次支付 CAS 成功时写入，后续不改写；销量 outbox V4 从订单行读取。
+- 方案：`orders` 表增加 `pay_channel VARCHAR(32) NULL` 快照列（`order_db` V18）；支付服务回调时一并传入 `channelCode`（`OrderInternalController#markOrderPaid` 请求体加字段，允许为空兼容旧调用）；订单首次支付 CAS 成功时写入，后续不改写；销量 outbox V4 从订单行读取。
 - 历史回填：用 `payment_db.payments` 中 `status='SUCCESS'` 的记录按 `order_id` 回填 `orders.pay_channel`，再回填 `statistics_sales_events.channel_code`。
 
 **报表扩展**：
@@ -395,7 +395,7 @@ LIMIT #{limit}
 
 | 库 | 脚本 | 内容 | 幂等与回填 |
 |---|---|---|---|
-| `order_db` | `V13__add_pay_channel_and_refund_outbox.sql` | `orders` 加 `pay_channel`；新建 `order_refund_outbox`；索引 | 首条可执行语句 `SET NAMES utf8mb4;`；列存在性检查后再 `ALTER`；`pay_channel` 从 `payment_db.payments` 成功记录回填；outbox 表 `CREATE TABLE IF NOT EXISTS` |
+| `order_db` | `V18__add_pay_channel_and_refund_outbox.sql` | `orders` 加 `pay_channel`；新建 `order_refund_outbox`；索引 | 首条可执行语句 `SET NAMES utf8mb4;`；列存在性检查后再 `ALTER`；`pay_channel` 从 `payment_db.payments` 成功记录回填；outbox 表 `CREATE TABLE IF NOT EXISTS` |
 | `statistics_db` | `V4__add_admin_analytics_fields.sql` | `statistics_sales_events` 加 `channel_code`；`statistics_sales_event_items` 加 `line_amount` | 从 `order_db.orders.pay_channel`、`order_db.order_items.line_amount` 按 `order_id`/`item_id` 回填；只更新不一致或为空的行 |
 | `statistics_db` | `V5__create_refund_events.sql` | 新建 `statistics_refund_events` | `CREATE TABLE IF NOT EXISTS`；含中文注释与最小权限账号授权检查 |
 | `product_db` | 无表变更 | 仅新增内部接口 `/internal/restaurants/names` | 接口层改动，无迁移 |
@@ -500,14 +500,14 @@ LIMIT #{limit}
 
 ### P2（扩事件与消费）
 
-- [x] `order-service`：`order_db` V13（`orders.pay_channel`、`order_refund_outbox`）；支付回调接口接收 `channelCode` 并写订单快照；退款 `SUCCESS` 同事务写 outbox 与发布器；销量事件 V4（明细 `lineAmount` + `channelCode`）。
+- [x] `order-service`：`order_db` V18（`orders.pay_channel`、`order_refund_outbox`）；支付回调接口接收 `channelCode` 并写订单快照；退款 `SUCCESS` 同事务写 outbox 与发布器；销量事件 V4（明细 `lineAmount` + `channelCode`）。
 - [x] `payment-service`：回调/查询链路把 `channel_code` 传给订单内部接口（`OrderPaidCommand.channelCode`）；渠道成功率管理端汇总接口仍为待确认项，未实现。
 - [x] `statistics-service`：`statistics_db` V4/V5 迁移与回填；`SalesPaidEvent` 支持 V4；新增退款消费者与 `statistics_refund_events` 写入；`sales-report` 追加退款/净额字段；`product-ranking` 支持 `sort=amount` 与 `grossAmount/amountComplete`；新增 `/statistics/admin/channel-distribution`。
 - [x] 契约测试与单元测试（V3/V4 混合、退款幂等、跨期口径、`amountComplete`）。
 - [x] 管理端：报表退款/净额列、菜品排行按销售额切换、渠道分布面板、类型与测试。
 - [ ] 跨域指标：`comment-service` / `coupon-service` / `stock-service` / `order-service` 各自新增管理端汇总接口（独立排期，不在统计服务内实现）。
 
-> 2026-12-29 P2 执行说明：后端按项目约定未运行 Maven，仅做源码静态核对；三份迁移脚本（`order_db/V13`、`statistics_db/V4`、`statistics_db/V5`）已编写并检查，未在开发库执行。管理端 `npm run type-check`、`npm run test`（22 文件 117 用例）、`npm run build` 全部通过。新增 MQ 绑定：`order-refunded-v1`（生产组 `order-refund-outbox-v1`，消费组 `statistics-refund-v1`，重试 16 次进死信）；销量事件 V4 与 V3 共用 `order-paid-sales-v2` 主题，由 `version` 区分，消费侧 `SalesProjectionServiceImpl` 对旧消息缺失的渠道/行金额按兼容规则跳过比较。`payment-service` 渠道成功率汇总接口仍待确认，未纳入本次实施。
+> 2026-12-29 P2 执行说明：后端按项目约定未运行 Maven，仅做源码静态核对；三份迁移脚本（`order_db/V18`、`statistics_db/V4`、`statistics_db/V5`）已编写并检查，未在开发库执行。管理端 `npm run type-check`、`npm run test`（22 文件 117 用例）、`npm run build` 全部通过。新增 MQ 绑定：`order-refunded-v1`（生产组 `order-refund-outbox-v1`，消费组 `statistics-refund-v1`，重试 16 次进死信）；销量事件 V4 与 V3 共用 `order-paid-sales-v2` 主题，由 `version` 区分，消费侧 `SalesProjectionServiceImpl` 对旧消息缺失的渠道/行金额按兼容规则跳过比较。`payment-service` 渠道成功率汇总接口仍待确认，未纳入本次实施。
 
 ### P3（架构治理）
 

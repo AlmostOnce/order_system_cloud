@@ -40,7 +40,7 @@
 - Create: coupon-service/src/main/java/com/hbue/ordering/coupon/config/CouponSecurityConfig.java
 - Create: coupon-service/src/main/resources/application.yml
 - Create: docs/database/migrations/coupon_db/V1__create_coupon_tables.sql
-- Create: docs/database/migrations/order_db/V10__add_coupon_amount_snapshots.sql
+- Create: docs/database/migrations/order_db/V15__add_coupon_amount_snapshots.sql
 - Modify: pom.xml, order-service/pom.xml, .env.example
 - Modify: gateway-service/src/main/resources/application.yml and README.md
 
@@ -161,7 +161,7 @@
 - Modify: README.md, docs/architecture/system/ARCHITECTURE.md, docs/architecture/api/API_DOCS.md, .env.example,
   gateway-service/src/main/resources/application.yml, docs/nacos/gateway-service.yaml
 - Create/Modify: docs/database/migrations/coupon_db/V1__create_coupon_tables.sql and
-  docs/database/migrations/order_db/V10__add_coupon_amount_snapshots.sql
+  docs/database/migrations/order_db/V15__add_coupon_amount_snapshots.sql
 
 - [x] 更新服务目录、端口、coupon_db、外部接口清单、架构与数据字段说明；注明 Vue 管理端仓库待接入。
 - [ ] 检查脚本目标库、当前表/列/索引、重复执行风险及备份；只为已确认的本地开发数据库迁移。当前开发库端口不可连接、Windows

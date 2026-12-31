@@ -70,7 +70,7 @@ Gateway → CUSTOMER 学生端
 
 ## 开发库迁移及本次核对
 
-- `docs/database/migrations/order_db/V8__order_paid_at.sql` 为订单添加 nullable `paid_at`，只用真实成功支付记录回填空值；脚本固定
+- `docs/database/migrations/order_db/V12__order_paid_at.sql` 为订单添加 nullable `paid_at`，只用真实成功支付记录回填空值；脚本固定
   `utf8mb4`，避免命令行字符集导致中文状态筛选漏记。
 - `docs/database/migrations/statistics_db/V1__create_sales_read_model.sql`
   创建事实表、明细表、窗口/菜品汇总、投影版本及最小权限服务账号，并从已有订单与支付事实初始化读模型。
@@ -83,7 +83,7 @@ Gateway → CUSTOMER 学生端
   核验结果：WEEK 菜品汇总总份数 31 与 ALL 累计 31 一致，WEEK 窗口汇总与菜品汇总逐周合计一致；`period_type`/`period_key` 中文注释
   `HEX(LEFT(column_comment,2))` 分别为 `E6B187`（汇）与 `E591A8`（周），无二次编码；脚本连续重跑退出码均为 0。
   另已用 javac 静态编译本次修改的 8 个后端源码文件（未运行 Maven），并用脚本测试验证前端三周期接口与切换逻辑。
-- P2 迁移脚本已编写但尚未在开发库执行：`order_db/V13__add_pay_channel_and_refund_outbox.sql`（`orders.pay_channel`、`order_refund_outbox` 与渠道回填）、
+- P2 迁移脚本已编写但尚未在开发库执行：`order_db/V18__add_pay_channel_and_refund_outbox.sql`（`orders.pay_channel`、`order_refund_outbox` 与渠道回填）、
   `statistics_db/V4__add_admin_analytics_fields.sql`（`channel_code`、`line_amount` 与回填）、`statistics_db/V5__create_refund_events.sql`（退款事实表）。
   执行后需按 `HEX(column_comment)` 核验中文注释并确认旧行回填覆盖率。
 - 2026-11-13 已备份 `order_db`、`payment_db` 后执行两份脚本。最终核验：18 笔订单中 12 笔成功支付可关联，`paid_at`

@@ -189,7 +189,7 @@
   Redisson 锁。
 - 新增 `COMMON_409` 到 HTTP 409 的统一异常映射，以及订单幂等单元测试。
 - 新增订单表初始建表和幂等字段 SQL 迁移说明；之后已在 Docker MySQL 开发库 `order_db` 上执行
-  `docs/database/migrations/V2__add_order_idempotency.sql`，此前“尚未应用”的事项已完成。
+  `docs/database/migrations/order_db/V2__add_order_idempotency.sql`，此前“尚未应用”的事项已完成。
 - 迁移后确认 `idempotency_key`、`request_hash` 两列及 `(user_id, idempotency_key)` 唯一索引均已创建；迁移前后 `orders`
   行数均为 0。
 - Docker daemon 及 MySQL 连通性已验证：MySQL 8.0.46 容器为 healthy，宿主机 `127.0.0.1:3307` 和 Compose 网络 `mysql:3306`
@@ -953,7 +953,7 @@ Maven、依赖解析、编译、测试或重启；尚不能据此断言实际启
   原子维护规格行并兼容历史 `base` 行；订单创建按服务端报价保存规格键和文字快照，库存、销量、评价仍按菜品聚合。
 - 学生端新增规格底部选择面板，支持单组选一、必选/可选、加价预览、同菜多规格购物车行、结算草稿与订单历史规格展示；管理页面仍由独立
   Vue 管理端承载。
-- 开发库在 `127.0.0.1:9095` 的 MySQL 8.0.46 已备份后执行商品 V12 与订单 V9。规格表
+- 开发库在 `127.0.0.1:9095` 的 MySQL 8.0.46 已备份后执行商品 V12 与订单 V13。规格表
   InnoDB、字段注释、唯一/读取索引、外键和检查约束核验通过；订单快照列默认值为 `base` 与空文字。执行前后商品 77 行、订单明细 20
   行不变。
 - 演示规格脚本第一次因 MySQL 同一语句重复读取临时表报错，错误发生在持久化事务前；核实两张规格表仍为 0 行后修正为单次

@@ -37,7 +37,7 @@ RocketMQ，持久化订单销量事实与 ALL/MONTH 汇总，再以 Redis ZSet �
 
 - Create: `statistics-service/pom.xml`、启动类、`application.yml`、`application-mq.yml`
 - Modify: 根 `pom.xml`
-- Create: `docs/database/migrations/order_db/V8__order_paid_at.sql`
+- Create: `docs/database/migrations/order_db/V12__order_paid_at.sql`
 - Create: `docs/database/migrations/statistics_db/V1__create_sales_read_model.sql`
 - Modify: 数据库服务清单及 `docs/architecture/system/ARCHITECTURE.md`
 

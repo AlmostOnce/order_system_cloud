@@ -17,7 +17,7 @@
 ## 已完成
 
 1. 创建 `comment_db` 四张表（comments、comment_rating_stats、comment_rating_outbox、window_reviews）及 `notification_db.notifications`；新增应用账号并验证仅有对应库 SELECT/INSERT/UPDATE 权限。
-2. 执行商品 V8/V9、缺失字段检查后的 V10，补齐评分投影、搜索 outbox 和 product_id；执行订单 V2/V3，补齐通知 outbox/TCC；执行库存 V2，补齐事件 outbox 和消费去重表。共 **8 个业务库、27 张表**，新增迁移 92 个基础字段及 product_id 均与数据库逐项核对通过。
+2. 执行商品 V8/V9、缺失字段检查后的 V10，补齐评分投影、搜索 outbox 和 product_id；执行订单 V6/V7，补齐通知 outbox/TCC；执行库存 V2，补齐事件 outbox 和消费去重表。共 **8 个业务库、27 张表**，新增迁移 92 个基础字段及 product_id 均与数据库逐项核对通过。
 3. 按图片工具执行用户头像、食堂、窗口、菜品 URL→fileKey 迁移；迁移前端口 9092/9093/9105 无业务监听。逐行核对及迁移后只读预检通过，旧 URL 列已移除，新列均为 CHAR(32)。本机原图片引用均为空，不伪造另一设备的头像记录。
 4. 原数据数量保持：19 用户、12 条范围授权、3 食堂、9 窗口、21 分类、77 商品、77 库存。未生成订单、支付、库存流水或评论测试数据。
 5. Nacos 的 `gateway-service.yaml` 由旧 6 条路由更新为仓库完整 21 条路由；同名路由无差异，没有丢失自定义路由。发布后回读与仓库文件逐字一致；未覆盖 Sentinel 规则。

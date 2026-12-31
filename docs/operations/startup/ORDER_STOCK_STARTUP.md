@@ -31,7 +31,7 @@ STOCK_DB_USERNAME / STOCK_DB_PASSWORD，必须先确认实际数据库账号与�
 
 ```bash
 docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --default-character-set=utf8mb4 -uroot' < docs/database/migrations/stock_db/V1__create_stock_tables.sql
-docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --default-character-set=utf8mb4 -uroot order_db' < docs/database/migrations/V4__add_undo_log.sql
+docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --default-character-set=utf8mb4 -uroot order_db' < docs/database/migrations/order_db/V4__add_undo_log.sql
 ```
 
 执行后应存在：

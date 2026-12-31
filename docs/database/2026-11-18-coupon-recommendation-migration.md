@@ -6,7 +6,7 @@
 ## 执行前检查
 
 - 初次执行前，`coupon_db`、`recommendation_db` 及对应服务账号均不存在，因此无需备份这两个新库的业务数据。
-- 后续执行订单库配套迁移前，确认目标是同一 MySQL 8.0.46 开发实例；`order_db` 原有 9 张表、18 笔订单和 20 条明细。`orders.order_id` 为主键，V9 的 `specification_text_snapshot` 列已存在；优惠券快照列、结构化规格快照列及两个 Outbox 表均不存在。
+- 后续执行订单库配套迁移前，确认目标是同一 MySQL 8.0.46 开发实例；`order_db` 原有 9 张表、18 笔订单和 20 条明细。`orders.order_id` 为主键，V13 的 `specification_text_snapshot` 列已存在；优惠券快照列、结构化规格快照列及两个 Outbox 表均不存在。
 - 订单库迁移前使用 `mysqldump --single-transaction` 备份至 `C:\Users\DELL\AppData\Local\Temp\order_db-before-coupon-recommendation-20261118.sql`（31,587 字节，SHA-256：`826AA29B96192F03534870DF6E34253097E18B308A7AFA1FBF8F3E22E9FD32B8`）。
 - 收藏 Outbox 迁移前确认 `user_db.user_favorites` 已存在且为 0 行，`user_favorite_event_outbox` 不存在；`user_service` 对 `user_db` 有建表权限。V12 只执行 `CREATE TABLE IF NOT EXISTS`，不改动已有收藏，因此无需额外备份。
 - 已检查订单库脚本：推荐迁移只补结构化规格快照列并建 Outbox，不生成历史事件；优惠券迁移为既有订单及明细回填应付金额，不删除订单或重置业务数据。
@@ -18,8 +18,8 @@
 1. `coupon_db/V1__create_coupon_tables.sql`
 2. `recommendation_db/V1__create_recommendation_tables.sql`
 3. `recommendation_db/V2__create_recommendation_source_cursors.sql`
-4. `order_db/V10__recommendation_purchase_snapshots.sql`
-5. `order_db/V10__add_coupon_amount_snapshots.sql`
+4. `order_db/V14__recommendation_purchase_snapshots.sql`
+5. `order_db/V15__add_coupon_amount_snapshots.sql`
 6. `user_db/V12__create_favorite_event_outbox.sql`
 
 以上路径均相对于 `docs/database/migrations/`。

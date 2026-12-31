@@ -40,7 +40,7 @@
 
 - Modify `docker-compose.yml`（新增 `seata` 服务）
 - Add `docs/database/migrations/stock_db/V1__create_stock_tables.sql`
-- Add `docs/database/migrations/V4__add_undo_log.sql`（order_db 的补表脚本，与既有 order_db 脚本同目录）
+- Add `docs/database/migrations/order_db/V4__add_undo_log.sql`（order_db 的补表脚本，与既有 order_db 脚本同目录）
 - Modify `.env`、`.env.example`（新增 `STOCK_DB_*`）
 
 - [x] 编写 `stock_db` 迁移脚本（建库 + `stock_service` 账号 + 三张表，DDL 见文末「参考结构」）。

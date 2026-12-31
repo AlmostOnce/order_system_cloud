@@ -36,7 +36,7 @@ def page(user=7, statuses=None, cursor=None, size=21):
 
 
 statements = ['SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;', 'CREATE TEMPORARY TABLE ' + TABLE + ' LIKE orders;']
-migration = (ROOT / 'docs/database/migrations/order_db/V6__order_list_pagination_indexes.sql').read_text(encoding='utf-8')
+migration = (ROOT / 'docs/database/migrations/order_db/V10__order_list_pagination_indexes.sql').read_text(encoding='utf-8')
 # 先填充临时样本再建索引，模拟业务库给既有订单加索引的真实顺序。
 statuses = ['待支付', '已支付', '制作中', '待取货', '已完成', '已取消']
 fixtures = [(i, 8 if i % 5 == 0 else 7, statuses[i % 6]) for i in range(1, 1201)]

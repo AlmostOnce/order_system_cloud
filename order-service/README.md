@@ -47,7 +47,7 @@
 
 ## 领域模型与数据表
 
-迁移脚本：`docs/database/migrations/order_db/`（V1–V13，含两个并列 V10；V13 新增 `orders.pay_channel` 与 `order_refund_outbox`，未执行）。
+迁移脚本：`docs/database/migrations/order_db/`（V1–V18 连续编号且版本号唯一；V18 新增 `orders.pay_channel` 与 `order_refund_outbox`，未执行）。
 
 ### orders（订单表）
 
@@ -65,7 +65,7 @@
 | request_hash | CHAR(64) | 可空 | — | 请求内容哈希，同键不同内容拒绝 |
 | active_pickup_code | VARCHAR(32) | VIRTUAL 生成列，终态自动为 NULL | uk_order_active_pickup_code | 活跃订单取餐码，自动随终态释放，仅用于唯一约束与核销定位 |
 | paid_at | DATETIME | 可空 | — | 支付首次成功时间，来源于支付服务 success_time，UTC+8 |
-| pay_channel | VARCHAR(32) | 可空 | — | 首次支付成功时的支付渠道编码快照（V13）；只写一次不回写，历史订单为空；销量事件 V4 从该列读取 |
+| pay_channel | VARCHAR(32) | 可空 | — | 首次支付成功时的支付渠道编码快照（V18）；只写一次不回写，历史订单为空；销量事件 V4 从该列读取 |
 | expires_at | DATETIME | 可空 | — | 创建时固定的支付截止时间 |
 | completed_at | DATETIME | 可空 | — | 首次取餐完成时间，售后 72 小时期限依据 |
 | user_coupon_id | BIGINT UNSIGNED | 可空 | — | 下单锁定的用户券 ID，不建跨库外键 |
@@ -156,7 +156,7 @@
 
 **recommendation_purchase_outbox（推荐购买快照）**：主键 `event_id`（recommendation-purchase:订单ID:源版本）；`order_id + order_version` 唯一键（一版订单最多一份不可变快照）+ 外键；`payload` JSON 含全部规格明细与退款份数；重试字段；待发布索引 `(published_at, next_attempt_at)`。
 
-**order_refund_outbox（退款完成事件，V13）**：主键 `event_id`（`order-refunded:{refundId}`）；`refund_id` 唯一键；`payload` JSON；`attempts`、`next_attempt_at`、`published_at`、`last_error`、`created_at`；待发布索引 `(published_at, next_attempt_at)`。与退款单置 SUCCESS 同事务写入，发布器租约 30 秒、指数退避上限 300 秒。
+**order_refund_outbox（退款完成事件，V18）**：主键 `event_id`（`order-refunded:{refundId}`）；`refund_id` 唯一键；`payload` JSON；`attempts`、`next_attempt_at`、`published_at`、`last_error`、`created_at`；待发布索引 `(published_at, next_attempt_at)`。与退款单置 SUCCESS 同事务写入，发布器租约 30 秒、指数退避上限 300 秒。
 
 ### undo_log（Seata AT 回滚日志）
 

@@ -31,13 +31,15 @@ HTTP 400。订单金额由服务端按基础售价加规格选项加价后乘数
 行。库存仍按菜品粒度计算，下单扣减和待支付取消回补会先把同菜的不同规格份数合并。核价接口要求有效的 CUSTOMER JWT，并校验
 Access Token 黑名单。
 
-订单明细规格快照由 `order_db/V9__add_order_item_specification_snapshot.sql` 新增的 `selection_key_snapshot` 与
+订单明细规格快照由 `order_db/V13__add_order_item_specification_snapshot.sql` 新增的 `selection_key_snapshot` 与
 `specification_text_snapshot` 保存。历史订单默认 `base` 和空规格文字，不按当前商品配置回填。
 
 ## 应用数据库迁移
 
-当前项目没有自动执行数据库迁移的依赖。现有 `order_db` 已有 `orders` 表时，按需执行 `V2__add_order_idempotency.sql` 和
-`V3__create_order_items_table.sql`。全新数据库则按顺序执行 `V1__create_orders_table.sql`、`V2__add_order_idempotency.sql`
-和 `V3__create_order_items_table.sql`。
+全部订单库迁移脚本统一位于 `docs/database/migrations/order_db/`，由 Windows 部署脚本 `order-system.ps1` 按
+`schema_migration` 记录表执行（全新库按版本号顺序执行；已有业务表的存量库需先确认结构后执行 `order-system.ps1 adopt`
+登记基线）。手工执行时，现有 `order_db` 已有 `orders` 表时，按需执行 `order_db/V2__add_order_idempotency.sql` 和
+`order_db/V3__create_order_items_table.sql`。全新数据库则按顺序执行 `order_db/V1__create_orders_table.sql`、
+`order_db/V2__add_order_idempotency.sql` 和 `order_db/V3__create_order_items_table.sql`。
 
 迁移完成后再启动新版 `order-service`。`idempotency_key` 和 `request_hash` 对历史订单保留为 `NULL`；新订单由服务写入这两个字段。

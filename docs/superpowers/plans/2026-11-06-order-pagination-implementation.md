@@ -7,7 +7,7 @@
 1. 已查证仅学生订单列表调用fetchOrders，后端全量方法仅该Controller使用；移除全量方法，不保留隐藏的无限查询入口。
 2. Ruling: 在现有工作区实施 — 前后端已有本次聊天工作及用户其他未提交变更，保留原状且只修改任务文件 —
    错误隔离会增加后续按功能提交的核对工作，当前不自动操作Git历史。
-3. 已只读检查真实开发库SHOW INDEX及EXPLAIN，缺少本次组合索引；提供V6，未执行。只在单连接TEMPORARY
+3. 已只读检查真实开发库SHOW INDEX及EXPLAIN，缺少本次组合索引；提供V10，未执行。只在单连接TEMPORARY
    TABLE上加载1200个固定样本检查SQL，连接退出销毁样本，不写业务orders。
 4. 前端test-order-pagination.cjs先失败于“filter must reach backend”，实现后通过；覆盖有界响应、五状态调用、追加去重/串行、游标保留重试、失败刷新保留、旧筛选与账号响应隔离。
 5. 后端OrderPaginationTest覆盖参数、状态映射、本人游标与limit+1；测试源码已写，未运行。Java侧只能记录静态检查，不能标成运行通过。
@@ -24,14 +24,14 @@
 
 ## 交付边界
 
-前端、后端与OpenAPI快照需要同步部署，新版学生端拒绝旧全量数组。V6业务库索引迁移已执行；Java运行、Android真机/实际HTTP联调、Nginx发布未执行。独立审查针对任务5，不代表此前聊天模块已联调验收。
+前端、后端与OpenAPI快照需要同步部署，新版学生端拒绝旧全量数组。V10业务库索引迁移已执行；Java运行、Android真机/实际HTTP联调、Nginx发布未执行。独立审查针对任务5，不代表此前聊天模块已联调验收。
 
 ## 2026-11-06业务库迁移结果
 
 用户明确要求确认无误的迁移默认直接执行。已先备份order_db.orders及product_db.dining_windows，备份与结果记录：
 `C:/Users/DELL/.codex/backups/order-system-cloud/20261106-101122`。
 
-- 已执行order_db/V6，两个索引列顺序核验为user_id,order_id及user_id,status,order_id。
+- 已执行order_db/V10，两个索引列顺序核验为user_id,order_id及user_id,status,order_id。
 - 已执行product_db/V11，9个窗口均完成图片数组回填，未回填、非法数组及封面不一致计数均为0；CHECK约束ENFORCED=YES。
 - 订单SELECT全部字段迁移前后逐行一致，窗口原封面逐行一致，未删除业务记录或文件。
 - 实际小样本EXPLAIN（user_id=1）全部/待支付仍选用户幂等键并filesort；不强制索引，不据此声称完成大规模性能验收。

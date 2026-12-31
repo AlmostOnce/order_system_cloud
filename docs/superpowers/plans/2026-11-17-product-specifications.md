@@ -68,7 +68,7 @@
 
 **Files:**
 
-- Create: `docs/database/migrations/order_db/V9__add_order_item_specification_snapshot.sql`
+- Create: `docs/database/migrations/order_db/V13__add_order_item_specification_snapshot.sql`
 - Modify: `order-api` 的已购商品投影；`order-service` 创建请求、订单明细 DO/VO、订单创建/取消与购物车核对服务、库存构造和详情投影。
 - Modify: `docs/services/order/ORDER_PAGINATION.md` 或相关订单 API 文档及 `docs/database/PRODUCT_CATALOG.md` 的订单快照说明。
 
@@ -106,7 +106,7 @@ selectionKey。
 - Create: `docs/database/seeds/product_specifications_dev.sql`，只为在售 DEV-/DEMO- 演示菜品初始化属性规格。
 - Modify: `docs/superpowers/plans/2026-11-17-product-specifications.md` 与 `docs/project/progress/PROJECT_PROGRESS.md`，记录迁移/剩余管理端页面验收状态。
 
-- [x] 检查开发库目标、已有表/列与重复执行风险，完成临时逻辑备份后执行 product_db V12、order_db V9。
+- [x] 检查开发库目标、已有表/列与重复执行风险，完成临时逻辑备份后执行 product_db V12、order_db V13。
 - [x] 执行演示规格初始化并验证可重复执行；69 个菜品、94 个规格组、260 个选项。
 - [x] 查询并记录表结构、索引、外键、字段默认值和中文注释；原商品 77 行、订单明细 20 行保持不变。
 - [x] 对两仓库执行 `git diff --check`、契约名称静态扫描和 SQL 静态核对；不运行 Maven、构建或测试。

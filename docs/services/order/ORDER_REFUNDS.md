@@ -82,7 +82,7 @@ order_items的refund_reserved_quantity含有效申请及已成功份数；refund
 
 ## 迁移和验证记录（2026-11-06）
 
-已执行并核验user_db/V10__balance_refund_origin.sql、stock_db/V3__partial_refund_origin.sql、order_db/V7__create_item_refunds.sql。备份位于C:
+已执行并核验user_db/V10__balance_refund_origin.sql、stock_db/V3__partial_refund_origin.sql、order_db/V11__create_item_refunds.sql。备份位于C:
 /Users/DELL/.codex/backups/order-system-cloud/20261106-105952-refunds。原业务字段逐字节一致：10条余额流水、21条库存流水、17笔订单、18条订单明细；退款计数初值0、两张新表为空，历史已完成时间用原updated_at回填。脚本是单次迁移，不能盲目重复执行。
 
 临时表执行真实Mapper

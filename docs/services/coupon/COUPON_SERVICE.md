@@ -141,7 +141,7 @@ stateDiagram-v2
 
 - [`coupon_db/V1__create_coupon_tables.sql`](../../database/migrations/coupon_db/V1__create_coupon_tables.sql)
   ：创建独立数据库、账号、表和索引；表使用 `IF NOT EXISTS`，执行前仍需核对账号权限及已有 schema。
-- [`order_db/V10__add_coupon_amount_snapshots.sql`](../../database/migrations/order_db/V10__add_coupon_amount_snapshots.sql)
+- [`order_db/V15__add_coupon_amount_snapshots.sql`](../../database/migrations/order_db/V15__add_coupon_amount_snapshots.sql)
   ：为订单与订单行增加金额快照、回填旧订单，并创建 Outbox。`ALTER TABLE` 是一次性迁移，不能不检查就重复执行。
 
 执行顺序应为：核对目标确为开发库、对照现有表列和索引、准备可恢复备份，然后执行迁移并查询字段、约束、索引及 `undo_log`
@@ -177,7 +177,7 @@ uni-app；需在专用 Vue 管理端仓库接入后再做管理界面。
 | 阶段                   | 内容                                                                                                            | 验收                                                           |
 |------------------------|-----------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------|
 | 首期源码（已实现）     | 独立券服务、平台预算满减券、学生领取与选券、订单金额快照、Seata 锁券/释放、支付 Outbox 与核销确认、退款实付上限 | 静态检查通过；尚未构建、测试、启动或迁移数据库                 |
-| 开发库迁移（待完成）   | 检查 `coupon_db` 和 `order_db` 现状、备份、执行 V1/V10 并复核                                                   | 表、字段、索引、历史回填及 `undo_log` 与模型一致               |
+| 开发库迁移（待完成）   | 检查 `coupon_db` 和 `order_db` 现状、备份、执行 V1/V15 并复核                                                   | 表、字段、索引、历史回填及 `undo_log` 与模型一致               |
 | 运行联调（待完成）     | 发布 Nacos 配置，启动基础设施和服务，验证 JWT、Feign、Seata、RocketMQ                                           | 业务失败回滚券锁；支付成功最终核销；取消只释放 CLOSED 订单的券 |
 | 管理端接入（待接入）   | 在用户专用 Vue 管理端接入总经理平台范围的模板创建和生命周期操作                                                 | 后端角色及数据范围仍是授权最终防线                             |
 | 后续业务扩展（待评估） | 店铺券、联合出资、自动派券或更多优惠类型                                                                        | 先确定发行权限、承担方结算、撤销和并发规则，再增加字段与状态   |
@@ -193,7 +193,7 @@ Wrapper、Java 测试、前端构建或服务启动。
 
 此前实施时开发 MySQL 不可连接，因此当时未执行迁移。2026-11-18 已通过 WSL Docker 连接本机 `127.0.0.1:9095`，确认目标库和账号不存在后成功执行
 coupon_db V1，核验 6 张表及服务账号登录；同批完成推荐库
-V1/V2。实际结果见[开发库迁移记录](../../database/2026-11-18-coupon-recommendation-migration.md)。order_db V10
+V1/V2。实际结果见[开发库迁移记录](../../database/2026-11-18-coupon-recommendation-migration.md)。order_db V15
 本次仍未执行，服务运行及全链路验证仍待完成。
 
 静态 Nacos 配置尚未发布到运行环境。还需在目标环境验证：订单全局事务 XID 能否跨 Feign 回滚锁券、窗口范围读取和平台范围授权、Outbox

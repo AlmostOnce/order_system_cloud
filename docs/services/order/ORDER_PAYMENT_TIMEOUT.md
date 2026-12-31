@@ -55,8 +55,8 @@ user_db.balance_settlement_guard 与余额和流水同库事务、同一业务�
 
 1. 备份，核对历史订单、成功支付单及余额流水；确认没有旧扣款或建单请求继续运行。不能混跑不识别关闭屏障的旧代码后直接开启自动取消。
 2. 按版本管理执行
-   user_db/V8__balance_settlement_guard.sql、payment_db/V2__order_payment_gate.sql、order_db/V5__order_payment_timeout.sql。V5列变更是单次迁移，不要盲目重复执行。
-3. V5只补历史截止时间及待支付订单Outbox，不直接改订单状态。历史已经超时的待支付订单，在启用发布后会进入同一安全关单流程；历史数据量大时分批回填，不直接在生产运行大事务脚本。
+   user_db/V8__balance_settlement_guard.sql、payment_db/V2__order_payment_gate.sql、order_db/V9__order_payment_timeout.sql。V9列变更是单次迁移，不要盲目重复执行。
+3. V9只补历史截止时间及待支付订单Outbox，不直接改订单状态。历史已经超时的待支付订单，在启用发布后会进入同一安全关单流程；历史数据量大时分批回填，不直接在生产运行大事务脚本。
 4. 用户、支付、订单服务加载全部新代码；同步更新user-api调用方。先验证扣款/关闭及取消，不提前激活自动消息处理。
 5. 使docker/rocketmq/broker.conf新延迟等级生效，并通过现有rocketmq-init创建 order-payment-timeout-v1 和
    %DLQ%order-payment-timeout-v1。只改文件不会让运行中的Broker自动加载配置；没有验证第19级生效前不得启用发布。
@@ -86,7 +86,7 @@ ORDER BY next_attempt_at LIMIT 100;
 
 ## 本次迁移与MQ配置执行记录
 
-- user_db/V8、payment_db/V2、order_db/V5均已执行；14笔订单全部正确回填十五分钟截止时间。
+- user_db/V8、payment_db/V2、order_db/V9均已执行；14笔订单全部正确回填十五分钟截止时间。
 - 迁移前后用户18、余额总额80.50、资金流水8、订单14、支付单10均未变化。
 - 当前待支付订单0，历史超时Outbox为0，不会因开启功能立即取消旧订单。
 - 备份：C:/Users/DELL/.codex/backups/order_system_cloud/order_timeout_20261104_171843/before.sql；仅本机私有备份，不纳入Git。

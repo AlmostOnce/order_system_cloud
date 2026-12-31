@@ -30,7 +30,7 @@ try:
     sql('CREATE TABLE ledger(ref VARCHAR(64) PRIMARY KEY, amount DECIMAL(10,2));')
     sql((root/'docs/database/migrations/payment_db/V2__order_payment_gate.sql').read_text(encoding='utf-8'))
     sql("CREATE TABLE orders(order_id BIGINT PRIMARY KEY,status VARCHAR(20),created_at DATETIME);INSERT INTO orders VALUES(1,'待支付','2026-11-04 12:00:00');")
-    sql((root/'docs/database/migrations/order_db/V5__order_payment_timeout.sql').read_text(encoding='utf-8'))
+    sql((root/'docs/database/migrations/order_db/V9__order_payment_timeout.sql').read_text(encoding='utf-8'))
     assert sql("SELECT TIMESTAMPDIFF(SECOND,created_at,expires_at) FROM orders WHERE order_id=1;")=='900'
     from datetime import datetime,timezone,timedelta
     expected=int(datetime(2026,11,4,12,15,tzinfo=timezone(timedelta(hours=8))).timestamp()*1000)

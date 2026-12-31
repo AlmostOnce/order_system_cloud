@@ -40,7 +40,7 @@ PUT
 用户明确要求确认无误的迁移默认直接执行。已先备份order_db.orders及product_db.dining_windows，备份与结果记录：
 `C:/Users/DELL/.codex/backups/order-system-cloud/20261106-101122`。
 
-- 已执行order_db/V6，两个索引列顺序核验为user_id,order_id及user_id,status,order_id。
+- 已执行order_db/V10，两个索引列顺序核验为user_id,order_id及user_id,status,order_id。
 - 已执行product_db/V11，9个窗口均完成图片数组回填，未回填、非法数组及封面不一致计数均为0；CHECK约束ENFORCED=YES。
 - 订单SELECT全部字段迁移前后逐行一致，窗口原封面逐行一致，未删除业务记录或文件。
 - 实际小样本EXPLAIN（user_id=1）全部/待支付仍选用户幂等键并filesort；不强制索引，不据此声称完成大规模性能验收。
