@@ -1391,37 +1391,6 @@
         }
       }
     },
-    "/api/payments/{paymentId}": {
-      "get": {
-        "tags": [
-          "支付服务 · 支付接口"
-        ],
-        "operationId": "getPaymentStatus",
-        "parameters": [
-          {
-            "name": "paymentId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "*/*": {
-                "schema": {
-                  "$ref": "#/components/schemas/payment_ApiResponsePaymentStatusVO"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/payments/order/{orderId}": {
       "get": {
         "tags": [
